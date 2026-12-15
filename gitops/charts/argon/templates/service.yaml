@@ -1,0 +1,12 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "argon.name" . }}
+  labels: {{- include "argon.labels" . | nindent 4 }}
+spec:
+  type: ClusterIP
+  selector: {{- include "argon.selectorLabels" . | nindent 4 }}
+  ports:
+    - name: http
+      port: {{ .Values.service.port }}
+      targetPort: http

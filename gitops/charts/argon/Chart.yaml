@@ -1,0 +1,10 @@
+apiVersion: v2
+name: nitrite-argon
+description: >-
+  Stop-gap deploy chart for argon (SnatcherSeal Next.js site) on the starter
+  cluster. argon's repo has no deploy chart yet (its infra/chart only pulls
+  zinc/tin/helium for local dev). Move this into AtomiCloud/nitrite.argon
+  when that repo grows its own chart.
+type: application
+version: 0.1.0
+appVersion: "0.0.0"

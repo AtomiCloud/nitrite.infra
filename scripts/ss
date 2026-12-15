@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+# Run any command as the SnatcherSeal AWS IAM user (owner's credits account).
+#
+#   scripts/ss aws sts get-caller-identity
+#   scripts/ss terraform -chdir=terraform/cluster plan
+#   scripts/ss kubectl get nodes
+#
+# The key comes from `fy secret` by NAME; it is never written to disk or shown.
+# Output is masked by fy.
+set -euo pipefail
+REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$REPO_ROOT"
+exec fy secret use \
+  -w SNATCHERSEAL_AWS_ACCESS_KEY_ID \
+  -w SNATCHERSEAL_AWS_SECRET_ACCESS_KEY \
+  -- "$REPO_ROOT/scripts/aws-env" "$@"

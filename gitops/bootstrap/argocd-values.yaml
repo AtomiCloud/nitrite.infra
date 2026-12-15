@@ -1,0 +1,110 @@
+# Argo CD, installed ONCE by hand (RUNBOOK step 6) with:
+#   helm upgrade --install argocd argo-cd --repo https://argoproj.github.io/argo-helm \
+#     --version 10.20.12 -n argocd --create-namespace -f gitops/bootstrap/argocd-values.yaml
+# After that, Argo CD manages everything else from git (gitops/clusters/raichu-emerald).
+#
+# Minimal on purpose: one replica of everything, no Dex, no notifications,
+# no ApplicationSet controller, UI reached only by `kubectl port-forward`.
+
+global:
+  domain: localhost:8080
+  podLabels:
+    durian.cloud/landscape: raichu
+    durian.cloud/platform: argocd
+    durian.cloud/service: argocd
+    durian.cloud/module: server
+
+configs:
+  params:
+    # TLS is not needed behind port-forward.
+    server.insecure: true
+  cm:
+    # No public UI, no SSO yet; admin password from the initial secret.
+    admin.enabled: true
+    exec.enabled: false
+    # App-of-apps ordering: Argo CD only waits on a child Application's sync
+    # wave if it can see the child's health. Restore the Application health check.
+    resource.customizations.health.argoproj.io_Application: |
+      hs = {}
+      hs.status = "Progressing"
+      hs.message = ""
+      if obj.status ~= nil then
+        if obj.status.health ~= nil then
+          hs.status = obj.status.health.status
+          if obj.status.health.message ~= nil then
+            hs.message = obj.status.health.message
+          end
+        end
+      end
+      return hs
+    # CNPG Cluster health (Argo has no built-in check for it).
+    resource.customizations.health.postgresql.cnpg.io_Cluster: |
+      hs = {}
+      if obj.status ~= nil and obj.status.phase ~= nil then
+        if obj.status.phase == "Cluster in healthy state" then
+          hs.status = "Healthy"
+        else
+          hs.status = "Progressing"
+        end
+        hs.message = obj.status.phase
+        return hs
+      end
+      hs.status = "Progressing"
+      hs.message = "Waiting for cluster"
+      return hs
+  repositories:
+    # Public chart sources (no credentials). The nitrite.* service repos are public.
+    nitrite-zinc:
+      type: git
+      url: https://github.com/AtomiCloud/nitrite.zinc.git
+    nitrite-tin:
+      type: git
+      url: https://github.com/AtomiCloud/nitrite.tin.git
+    nitrite-helium:
+      type: git
+      url: https://github.com/AtomiCloud/nitrite.helium.git
+    nitrite-argon:
+      type: git
+      url: https://github.com/AtomiCloud/nitrite.argon.git
+    # OCI registries the service charts pull dependencies from.
+    ghcr-oci:
+      type: helm
+      name: ghcr
+      url: ghcr.io
+      enableOCI: "true"
+    dockerhub-bitnami-oci:
+      type: helm
+      name: bitnamicharts
+      url: registry-1.docker.io/bitnamicharts
+      enableOCI: "true"
+  # The infra repo itself (this repo) is PRIVATE: its read-only deploy key is
+  # added by RUNBOOK step 6 with `argocd repo add` / a labelled Secret, never here.
+
+dex:
+  enabled: false
+
+notifications:
+  enabled: false
+
+applicationSet:
+  replicas: 0
+
+redis:
+  resources:
+    requests: { cpu: 20m, memory: 64Mi }
+    limits: { memory: 128Mi }
+
+controller:
+  resources:
+    requests: { cpu: 100m, memory: 384Mi }
+    limits: { memory: 768Mi }
+
+repoServer:
+  resources:
+    requests: { cpu: 50m, memory: 256Mi }
+    limits: { memory: 768Mi }
+
+server:
+  resources:
+    requests: { cpu: 25m, memory: 96Mi }
+    limits: { memory: 256Mi }

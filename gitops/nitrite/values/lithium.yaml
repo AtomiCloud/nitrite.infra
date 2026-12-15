@@ -1,0 +1,70 @@
+# Self-hosted Logto (aldehyde.lithium chart v1.4.0, AtomiCloud Logto fork 1.46.0)
+# for SnatcherSeal, as the nitrite platform's own issuer (carbon bundle =
+# zinc + lithium). LPSM: nitrite / lithium / auth.
+#
+# The chart's serviceTree says platform "aldehyde" and emits only atomi.cloud/*
+# labels, so we override the tree here. durian.cloud/* POD labels need a small
+# chart change upstream (docs/APP-DEPLOY-PLAN.md, gap G6).
+serviceTree:
+  platform: nitrite
+  service: lithium
+  landscape: raichu
+  module: auth
+
+tags:
+  atomi.cloud/platform: nitrite
+  atomi.cloud/service: lithium
+
+bromine:
+  enable: false
+
+fullnameOverride: lithium
+
+# Secret "lithium" (DB_URL from the CNPG app user) is made by
+# gitops/nitrite/data/secrets.yaml; the chart must not create one.
+secrets:
+  create: false
+  nameOverride: lithium
+
+maindb:
+  enable: false # CNPG lithium-maindb instead
+
+app:
+  endpoint: https://auth.lithium.nitrite.raichu.cluster.durian.cloud
+  # Admin console is not public. Reach it with:
+  #   scripts/ss kubectl -n nitrite port-forward svc/lithium 3002:3002
+  adminEndpoint: http://localhost:3002
+  trustProxyHeader: 1
+
+replicaCount: 1
+resources:
+  requests: { cpu: 100m, memory: 256Mi }
+  limits: { cpu: "1", memory: 768Mi }
+
+ingress:
+  enabled: true
+  className: alb
+  annotations:
+    alb.ingress.kubernetes.io/target-type: ip
+    alb.ingress.kubernetes.io/listen-ports: '[{"HTTP":80},{"HTTPS":443}]'
+    alb.ingress.kubernetes.io/ssl-redirect: "443"
+    alb.ingress.kubernetes.io/healthcheck-path: /api/status
+  hosts:
+    - host: auth.lithium.nitrite.raichu.cluster.durian.cloud
+      paths:
+        - path: /
+          pathType: Prefix
+  tls: []
+
+adminIngress:
+  enabled: false
+
+maincache:
+  storage:
+    enabled: false
+  resources:
+    requests: { cpu: 25m, memory: 128Mi }
+    limits: { memory: 256Mi }
+
+bootstrap:
+  enable: false # Logto apps are created once by hand (RUNBOOK step 8)

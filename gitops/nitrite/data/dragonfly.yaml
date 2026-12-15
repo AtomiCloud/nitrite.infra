@@ -1,0 +1,103 @@
+# Redis-compatible stores, all Dragonfly (operator v1.9.0). They replace the
+# charts' bundled bitnami redis (bitnamilegacy images get no fixes) and the
+# off-in-raichu zinc maincache:
+#
+#   zinc-maincache   zinc Cache.MAIN + tin cache.MAIN   accelerator only (cache-and-drain.md): no persistence
+#   zinc-streamcache zinc Cache.STREAM + tin STREAM     durable signals (queues): snapshot to a PVC
+#   tin-livecache    tin cache.LIVE + helium kv.live    live availability + pub/sub: snapshot to a PVC
+#
+# Passwords come from the generated Secret nitrite-cache-passwords (secrets.yaml).
+---
+apiVersion: dragonflydb.io/v1alpha1
+kind: Dragonfly
+metadata:
+  name: zinc-maincache
+  namespace: nitrite
+  labels:
+    durian.cloud/landscape: raichu
+    durian.cloud/platform: nitrite
+    durian.cloud/service: zinc
+    durian.cloud/module: maincache
+spec:
+  replicas: 1
+  labels:
+    durian.cloud/landscape: raichu
+    durian.cloud/platform: nitrite
+    durian.cloud/service: zinc
+    durian.cloud/module: maincache
+  authentication:
+    passwordFromSecret:
+      name: nitrite-cache-passwords
+      key: MAINCACHE
+  args: ["--cache_mode=true", "--maxmemory=200mb", "--proactor_threads=1"]
+  resources:
+    requests: { cpu: 50m, memory: 256Mi }
+    limits: { memory: 320Mi }
+---
+apiVersion: dragonflydb.io/v1alpha1
+kind: Dragonfly
+metadata:
+  name: zinc-streamcache
+  namespace: nitrite
+  labels:
+    durian.cloud/landscape: raichu
+    durian.cloud/platform: nitrite
+    durian.cloud/service: zinc
+    durian.cloud/module: streamcache
+spec:
+  replicas: 1
+  labels:
+    durian.cloud/landscape: raichu
+    durian.cloud/platform: nitrite
+    durian.cloud/service: zinc
+    durian.cloud/module: streamcache
+  authentication:
+    passwordFromSecret:
+      name: nitrite-cache-passwords
+      key: STREAMCACHE
+  args: ["--maxmemory=200mb", "--proactor_threads=1"]
+  snapshot:
+    cron: "*/5 * * * *"
+    persistentVolumeClaimSpec:
+      storageClassName: gp3
+      accessModes: [ReadWriteOnce]
+      resources:
+        requests:
+          storage: 1Gi
+  resources:
+    requests: { cpu: 50m, memory: 256Mi }
+    limits: { memory: 320Mi }
+---
+apiVersion: dragonflydb.io/v1alpha1
+kind: Dragonfly
+metadata:
+  name: tin-livecache
+  namespace: nitrite
+  labels:
+    durian.cloud/landscape: raichu
+    durian.cloud/platform: nitrite
+    durian.cloud/service: tin
+    durian.cloud/module: livecache
+spec:
+  replicas: 1
+  labels:
+    durian.cloud/landscape: raichu
+    durian.cloud/platform: nitrite
+    durian.cloud/service: tin
+    durian.cloud/module: livecache
+  authentication:
+    passwordFromSecret:
+      name: nitrite-cache-passwords
+      key: LIVECACHE
+  args: ["--maxmemory=200mb", "--proactor_threads=1"]
+  snapshot:
+    cron: "*/5 * * * *"
+    persistentVolumeClaimSpec:
+      storageClassName: gp3
+      accessModes: [ReadWriteOnce]
+      resources:
+        requests:
+          storage: 1Gi
+  resources:
+    requests: { cpu: 50m, memory: 256Mi }
+    limits: { memory: 320Mi }

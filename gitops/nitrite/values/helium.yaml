@@ -1,0 +1,87 @@
+# helium on raichu-emerald. Layered ON TOP OF the chart's values.yaml only.
+#
+# ============ EFFECT FENCES (owner ruling 2026-12-15) ============
+#   ON   scheduler  real KTMB schedule READS (SnatcherSeal robot account context)
+#   ON   pollee     (rendered here as config only; tin's poller starts the Jobs)
+#   OFF  refunder   posts refunds to zinc (demo Airwallex). Turn on after the
+#                   first booking smoke test; it is demo money only.
+#   OFF  reverter   reverts bookings in zinc. Same as refunder.
+# helium's code fence allows raichu, so these flags are the fence.
+# =================================================================
+serviceTree:
+  landscape: &landscape raichu
+
+fullnameOverride: helium-pollee # -> ConfigMap helium-pollee-config (tin poller configRef)
+
+zinc:
+  enable: false # dev-only sub-chart
+
+# The chart's ExternalSecrets expect an Infisical-backed SecretStore "nitrite".
+# Off: Secret "helium" comes from gitops/nitrite/data/secrets.yaml instead.
+secrets:
+  enabled: false
+
+podSecurityContext: &podSecurityContext
+  runAsUser: 1000
+  runAsGroup: 1000
+  fsGroup: 1000
+  runAsNonRoot: true
+securityContext: &securityContext
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  runAsNonRoot: true
+  runAsUser: 1000
+  runAsGroup: 1000
+  capabilities: { drop: [ALL] }
+
+# Merged over app/raichu.config.yaml (pollee ConfigMap and every CronJob).
+appSettings: &appSettings
+  app:
+    landscape: raichu
+  kv:
+    live:
+      endpoints: { 0: "tin-livecache:6379" }
+      tls: false
+  auth:
+    logto:
+      tokenEndpoint: https://auth.lithium.nitrite.raichu.cluster.durian.cloud/oidc/token
+      resource: https://api.zinc.nitrite.raichu.cluster.durian.cloud
+      scopes: tin
+      timeoutSeconds: 10
+  otel:
+    metrics:
+      exporter: { use: none }
+    trace:
+      exporter: { use: none }
+
+image: &image
+  repository: ghcr.io/atomicloud/nitrite.helium/nitrite-helium
+  tag: __HELIUM_TAG__ # image-tag:helium
+
+job: &job
+  image: *image
+  serviceTree:
+    landscape: *landscape
+  securityContext: *securityContext
+  podSecurityContext: *podSecurityContext
+  appSettings: *appSettings
+  # Gives the jobs ATOMI_KV__LIVE__PASSWORD (the chart default '' left no way in).
+  envFromSecret: helium
+
+scheduler:
+  <<: *job
+  enabled: true
+  fullnameOverride: helium-scheduler
+  resources:
+    requests: { cpu: 50m, memory: 64Mi }
+    limits: { cpu: 250m, memory: 512Mi }
+
+refunder:
+  <<: *job
+  enabled: false
+  fullnameOverride: helium-refunder
+
+reverter:
+  <<: *job
+  enabled: false
+  fullnameOverride: helium-reverter

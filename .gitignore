@@ -1,0 +1,29 @@
+# Terraform
+**/.terraform/*
+*.tfstate
+*.tfstate.*
+crash.log
+crash.*.log
+*.tfplan
+tfplan
+override.tf
+override.tf.json
+*_override.tf
+*_override.tf.json
+# Never commit real variable files (they may hold account ids, emails, domains)
+*.auto.tfvars
+terraform.tfvars
+!*.example.tfvars
+
+# Kubeconfig written by scripts/ss aws eks update-kubeconfig
+.kube/
+
+# Secrets of any kind
+*.env
+.env*
+*.pem
+*.key
+secrets/
+
+# Partial backend config generated from bootstrap outputs (holds the account id)
+terraform/*/backend.hcl

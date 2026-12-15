@@ -1,0 +1,176 @@
+# SnatcherSeal (platform nitrite) on raichu-emerald. Waves:
+#    0 data: CNPG clusters + backups, Dragonfly, ExternalSecrets
+#    1 lithium (Logto)  - zinc validates its tokens
+#    2 zinc             - its migration Job runs as a Sync hook first
+#    3 helium, tin, argon
+#
+# Service charts come straight from the PUBLIC nitrite.* repos; values come
+# from THIS repo ($values). The repos' own values.raichu.yaml is never used.
+# Pin targetRevision to a commit SHA once images are tagged (RUNBOOK step 7).
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: nitrite-data
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "0"
+  labels: &labels
+    durian.cloud/landscape: raichu
+    durian.cloud/platform: nitrite
+spec:
+  project: default
+  source:
+    repoURL: git@github.com:AtomiCloud/nitrite.infra.git # OWNER DECISION D7
+    targetRevision: main
+    path: gitops/nitrite/data
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: nitrite
+  syncPolicy:
+    automated: { prune: false, selfHeal: true } # never auto-prune databases
+    syncOptions: [ServerSideApply=true]
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: nitrite-lithium
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
+  labels:
+    durian.cloud/landscape: raichu
+    durian.cloud/platform: nitrite
+    durian.cloud/service: lithium
+spec:
+  project: default
+  sources:
+    - repoURL: ghcr.io/atomicloud/aldehyde.lithium
+      chart: aldehyde-lithium
+      targetRevision: v1.4.0
+      helm:
+        releaseName: lithium
+        valueFiles: [$values/gitops/nitrite/values/lithium.yaml]
+    - repoURL: git@github.com:AtomiCloud/nitrite.infra.git
+      targetRevision: main
+      ref: values
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: nitrite
+  syncPolicy:
+    automated: { prune: true, selfHeal: true }
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: nitrite-zinc
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "2"
+  labels:
+    durian.cloud/landscape: raichu
+    durian.cloud/platform: nitrite
+    durian.cloud/service: zinc
+spec:
+  project: default
+  sources:
+    - repoURL: https://github.com/AtomiCloud/nitrite.zinc.git
+      targetRevision: main
+      path: infra/root_chart
+      helm:
+        releaseName: zinc
+        valueFiles: [$values/gitops/nitrite/values/zinc.yaml]
+    - repoURL: git@github.com:AtomiCloud/nitrite.infra.git
+      targetRevision: main
+      ref: values
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: nitrite
+  syncPolicy:
+    automated: { prune: true, selfHeal: true }
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: nitrite-helium
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "3"
+  labels:
+    durian.cloud/landscape: raichu
+    durian.cloud/platform: nitrite
+    durian.cloud/service: helium
+spec:
+  project: default
+  sources:
+    - repoURL: https://github.com/AtomiCloud/nitrite.helium.git
+      targetRevision: main # BLOCKED until gap G1 is fixed (unpublished OCI dependency)
+      path: infra/root_chart
+      helm:
+        releaseName: helium
+        valueFiles: [$values/gitops/nitrite/values/helium.yaml]
+    - repoURL: git@github.com:AtomiCloud/nitrite.infra.git
+      targetRevision: main
+      ref: values
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: nitrite
+  syncPolicy:
+    automated: { prune: true, selfHeal: true }
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: nitrite-tin
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "3"
+  labels:
+    durian.cloud/landscape: raichu
+    durian.cloud/platform: nitrite
+    durian.cloud/service: tin
+spec:
+  project: default
+  sources:
+    - repoURL: https://github.com/AtomiCloud/nitrite.tin.git
+      targetRevision: main # BLOCKED until gap G1 is fixed (unpublished OCI dependency)
+      path: infra/root_chart
+      helm:
+        releaseName: tin
+        valueFiles: [$values/gitops/nitrite/values/tin.yaml]
+    - repoURL: git@github.com:AtomiCloud/nitrite.infra.git
+      targetRevision: main
+      ref: values
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: nitrite
+  # tin drives real KTMB holds: NO automated sync. A human presses Sync after
+  # reading the diff (RUNBOOK step 9).
+  syncPolicy:
+    syncOptions: [CreateNamespace=false]
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: nitrite-argon
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "3"
+  labels:
+    durian.cloud/landscape: raichu
+    durian.cloud/platform: nitrite
+    durian.cloud/service: argon
+spec:
+  project: default
+  source:
+    repoURL: git@github.com:AtomiCloud/nitrite.infra.git
+    targetRevision: main
+    path: gitops/charts/argon
+    helm:
+      releaseName: argon
+      valueFiles: [../../nitrite/values/argon.yaml]
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: nitrite
+  syncPolicy:
+    automated: { prune: true, selfHeal: true }

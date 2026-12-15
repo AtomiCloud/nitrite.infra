@@ -1,0 +1,151 @@
+# zinc on raichu-emerald. Layered ON TOP OF the chart's values.yaml only.
+# The repo's values.raichu.yaml is deliberately NOT used (it is the BunnyBooker
+# era production overlay: Infisical/bromine, nginx, HPA 3-30, live landscape).
+serviceTree:
+  landscape: &landscape raichu
+
+bromine:
+  enable: false # secrets come from the ExternalSecret "zinc" (gitops/nitrite/data/secrets.yaml)
+
+# Bundled stores OFF: Dragonfly + CNPG run beside the chart (gitops/nitrite/data).
+maindb: { enable: false }
+maincache: { enable: false }
+streamcache: { enable: false }
+streamcachepv: { enable: false }
+mainstorage: { enable: false }
+
+podSecurityContext: &podSecurityContext
+  runAsUser: 1000
+  runAsGroup: 1000
+  fsGroup: 1000
+  runAsNonRoot: true
+securityContext: &securityContext
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  runAsNonRoot: true
+  runAsUser: 1000
+  runAsGroup: 1000
+  capabilities: { drop: [ALL] }
+
+# Non-secret settings shared by the API and the migration job. They are merged
+# over the chart's app/settings.raichu.yaml (appSettings wins).
+appSettings: &appSettings
+  App:
+    Landscape: raichu
+    EnableSwagger: false
+  # No collector on this cluster yet: log to stdout, no OTLP export.
+  Logs:
+    Exporter:
+      Console: { Enabled: true }
+      Otlp: { Enabled: false }
+  Trace:
+    Exporter:
+      Otlp: { Enabled: false }
+  Metrics:
+    Exporter:
+      Otlp: { Enabled: false }
+  Database:
+    MAIN:
+      Host: zinc-maindb-rw
+      Port: 5432
+      User: zinc
+      Database: nitrite-zinc
+      AutoMigrate: false
+  Cache:
+    MAIN:
+      Endpoints: ["zinc-maincache:6379"]
+      SSL: false
+    STREAM:
+      Endpoints: ["zinc-streamcache:6379"]
+      SSL: false
+  BlockStorage:
+    MAIN:
+      Bucket: __STORE_BUCKET__
+      Read: { Host: s3.ap-southeast-1.amazonaws.com, Port: 443, Scheme: https }
+      Write: { Host: s3.ap-southeast-1.amazonaws.com, Port: 443, Scheme: https }
+      UseSSL: true
+      EnsureBucketCreation: false
+  Auth:
+    Settings:
+      Issuer: https://auth.lithium.nitrite.raichu.cluster.durian.cloud/oidc
+      Audience: https://api.zinc.nitrite.raichu.cluster.durian.cloud
+  # ---- EFFECT FENCE: money ----
+  # Airwallex DEMO only. AllowLive stays false: raichu is zinc's "live"
+  # landscape, so this flag is the only thing refusing live keys.
+  Payment:
+    Airwallex:
+      Enabled: true
+      Binding: sandbox
+      TargetLandscape: raichu
+      AllowLive: false
+      BaseAddress: https://api-demo.airwallex.com
+    Card:
+      Enabled: false
+      BookingsEnabled: false
+  HttpClient:
+    Airwallex:
+      BaseAddress: https://api-demo.airwallex.com
+  # ---- EFFECT FENCE: email ----
+  # No real sending until the owner supplies SMTP + a verified sender domain.
+  Notification:
+    Enabled: false
+    AllowAnyRecipient: false
+
+api:
+  enabled: true
+  fullnameOverride: zinc-api
+  aspNetEnv: Production
+  envFromSecret: zinc
+  serviceTree:
+    landscape: *landscape
+  appSettings: *appSettings
+  image:
+    repository: ghcr.io/atomicloud/nitrite.zinc/api
+    tag: __ZINC_TAG__ # image-tag:zinc (scripts/set-image-tags; nothing is published yet)
+  securityContext: *securityContext
+  podSecurityContext: *podSecurityContext
+  replicaCount: 1
+  autoscaling: { enabled: false }
+  resources:
+    requests: { cpu: 200m, memory: 384Mi }
+    limits: { cpu: "1", memory: 1Gi }
+  configMountPath: /app/Config
+  service:
+    type: ClusterIP
+    port: 80
+    containerPort: 9050
+  ingress:
+    enabled: true
+    className: alb
+    annotations:
+      alb.ingress.kubernetes.io/target-type: ip
+      alb.ingress.kubernetes.io/listen-ports: '[{"HTTP":80},{"HTTPS":443}]'
+      alb.ingress.kubernetes.io/ssl-redirect: "443"
+      alb.ingress.kubernetes.io/healthcheck-path: /health/ready
+    hosts:
+      - host: api.zinc.nitrite.raichu.cluster.durian.cloud
+        paths:
+          - path: /
+            pathType: Prefix
+    tls: [] # TLS ends at the ALB (ACM certificate on the IngressClassParams)
+
+migration:
+  enabled: true
+  fullnameOverride: zinc-migration
+  aspNetEnv: Production
+  envFromSecret: zinc
+  serviceTree:
+    landscape: *landscape
+  appSettings:
+    <<: *appSettings
+    App:
+      Landscape: raichu
+      Mode: Migration
+  image:
+    repository: ghcr.io/atomicloud/nitrite.zinc/migrate
+    tag: __ZINC_TAG__ # image-tag:zinc (scripts/set-image-tags; nothing is published yet)
+  securityContext:
+    <<: *securityContext
+    readOnlyRootFilesystem: false
+  podSecurityContext: *podSecurityContext
+  configMountPath: /app/Config

@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+# Pin image tags in the gitops values (RUNBOOK step 7). Tags must already be
+# pushed to ghcr.io/atomicloud/nitrite.<service>/... (no CI publishes them).
+# Every pinned line carries a "# image-tag:<service>" marker.
+#
+#   scripts/set-image-tags zinc=<tag> tin=<tag> helium=<tag> argon=<tag>
+set -euo pipefail
+REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+V="$REPO_ROOT/gitops/nitrite/values"
+
+for kv in "$@"; do
+  svc="${kv%%=*}"
+  tag="${kv#*=}"
+  case "$svc" in zinc|tin|helium|argon) ;; *) echo "unknown service $svc (zinc|tin|helium|argon)" >&2; exit 1 ;; esac
+  [[ "$tag" =~ ^[A-Za-z0-9_.-]+$ ]] || { echo "bad tag for $svc: $tag" >&2; exit 1; }
+  # helium's tag also appears in tin.yaml (poller.pollee.version).
+  sed -i -E "s~^([[:space:]]*(tag|version): )[^ ]+( # image-tag:$svc\b.*)$~\1$tag\3~" "$V"/*.yaml
+  echo "pinned $svc -> $tag:"
+  grep -n "# image-tag:$svc" "$V"/*.yaml | sed 's|^.*/values/|  |'
+done

@@ -1,0 +1,47 @@
+# The ONLY workload NodePool (terraform turns the built-in general-purpose pool
+# off). Cheap amd64 on-demand burstable/general types, 2-4 vCPU per node, and a
+# hard cap so a runaway HPA or a bad replica count cannot run up the bill.
+apiVersion: karpenter.sh/v1
+kind: NodePool
+metadata:
+  name: nitrite
+  labels:
+    durian.cloud/landscape: raichu
+    durian.cloud/cluster: raichu-emerald
+spec:
+  template:
+    metadata:
+      labels:
+        durian.cloud/landscape: raichu
+    spec:
+      nodeClassRef:
+        group: eks.amazonaws.com
+        kind: NodeClass
+        name: default
+      expireAfter: 480h # Auto Mode maximum is 21 days; rotate a bit sooner
+      requirements:
+        - key: eks.amazonaws.com/instance-category
+          operator: In
+          values: ["t", "m", "c"]
+        - key: eks.amazonaws.com/instance-generation
+          operator: Gt
+          values: ["2"]
+        - key: eks.amazonaws.com/instance-cpu
+          operator: In
+          values: ["2", "4"]
+        - key: kubernetes.io/arch
+          operator: In
+          values: ["amd64"]
+        # Spot would save ~60% but the reserver/CNPG dislike surprise evictions.
+        # Owner may add "spot" here later (docs/COST.md).
+        - key: karpenter.sh/capacity-type
+          operator: In
+          values: ["on-demand"]
+  limits:
+    cpu: "12"
+    memory: 48Gi
+  disruption:
+    consolidationPolicy: WhenEmptyOrUnderutilized
+    consolidateAfter: 10m
+    budgets:
+      - nodes: "1"

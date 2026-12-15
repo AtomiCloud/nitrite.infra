@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+# Put terraform outputs (bucket names, ACM cert ARN) into the gitops files.
+# None are secrets, but they hold the AWS account id, which is why this repo
+# stays PRIVATE. Run after `terraform apply` (RUNBOOK step 5), then commit.
+#
+#   scripts/ss scripts/fill-gitops
+set -euo pipefail
+REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$REPO_ROOT"
+
+out="$(terraform -chdir=terraform/cluster output -json gitops_values)"
+store="$(jq -r .storeBucket <<<"$out")"
+backup="$(jq -r .backupBucket <<<"$out")"
+cert="$(jq -r .certificateArn <<<"$out")"
+
+[[ -n "$store" && -n "$backup" ]] || { echo "terraform outputs missing; apply first" >&2; exit 1; }
+if [[ -z "$cert" ]]; then
+  echo "WARNING: no ACM certificate (var.domain is empty). Ingresses will not get TLS." >&2
+fi
+
+files="$(grep -rlE '__(STORE_BUCKET|BACKUP_BUCKET|ACM_CERT_ARN)__' gitops || true)"
+[[ -n "$files" ]] || { echo "nothing to fill (already done?)"; exit 0; }
+for f in $files; do
+  sed -i \
+    -e "s|__STORE_BUCKET__|$store|g" \
+    -e "s|__BACKUP_BUCKET__|$backup|g" \
+    -e "s|__ACM_CERT_ARN__|$cert|g" \
+    "$f"
+  echo "filled $f"
+done

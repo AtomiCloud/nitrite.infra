@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+# Map the fy-secret names onto the standard AWS env vars, then run the command.
+#
+# Never call this directly. Use scripts/ss, which wraps it in `fy secret use`
+# so the key only ever lives in this one process's environment:
+#
+#   fy secret use -w SNATCHERSEAL_AWS_ACCESS_KEY_ID -w SNATCHERSEAL_AWS_SECRET_ACCESS_KEY \
+#     -- ./scripts/aws-env <command...>
+set -euo pipefail
+
+: "${SNATCHERSEAL_AWS_ACCESS_KEY_ID:?run through scripts/ss (fy secret use), not directly}"
+: "${SNATCHERSEAL_AWS_SECRET_ACCESS_KEY:?run through scripts/ss (fy secret use), not directly}"
+
+# Do not let any other AWS identity on this machine leak in.
+unset AWS_PROFILE AWS_DEFAULT_PROFILE AWS_SESSION_TOKEN AWS_SECURITY_TOKEN
+
+export AWS_ACCESS_KEY_ID="$SNATCHERSEAL_AWS_ACCESS_KEY_ID"
+export AWS_SECRET_ACCESS_KEY="$SNATCHERSEAL_AWS_SECRET_ACCESS_KEY"
+unset SNATCHERSEAL_AWS_ACCESS_KEY_ID SNATCHERSEAL_AWS_SECRET_ACCESS_KEY
+
+export AWS_REGION="${AWS_REGION:-ap-southeast-1}"
+export AWS_DEFAULT_REGION="$AWS_REGION"
+# Shared config/credential files are ignored so only the key above is used.
+export AWS_CONFIG_FILE=/dev/null
+export AWS_SHARED_CREDENTIALS_FILE=/dev/null
+# Kubeconfig for this cluster only (kept inside the repo, gitignored).
+REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+export KUBECONFIG="${KUBECONFIG_OVERRIDE:-$REPO_ROOT/.kube/config}"
+
+exec "$@"
