@@ -13,12 +13,15 @@
 #   ON   reserver   real KTMB seat HOLDS (allowed). Holds expire on KTMB's side
 #                   because nothing buys them; the Reserver queue just drains/ages.
 #   OFF  buyer      THE FINAL BUY (BookStart->Pay->Complete). OFF until the owner flips it.
+#                   Two fences: buyer.enabled (no pod) AND appSettings.buyer.payEnabled
+#                   (KTMB Pay refused in code). Both false.
 #   OFF  terminator refunds real KTMB tickets
 #   OFF  recoverer  force-completes / marks Duplicate (refund) against KTMB + zinc
 #   OFF  withdrawer approves payouts through zinc
 #   OFF  ktmbcostbackfill, spawner
 #
-# To enable buying (OWNER ONLY): set buyer.enabled: true in a reviewed commit.
+# To enable buying (OWNER ONLY): set buyer.enabled: true AND
+# appSettings.buyer.payEnabled: true in one reviewed commit.
 # ========================================================================================
 serviceTree:
   landscape: &landscape raichu
@@ -76,7 +79,12 @@ appSettings: &appSettings
       version: __HELIUM_TAG__ # image-tag:helium (must equal helium.yaml image.tag)
       secretRef: helium
       configRef: helium-pollee-config
+      authKeyPrefix: HELIUM_ # canonical helium Secret keys (HELIUM_NITRITE_AUTH__*)
   # Belt and braces for money paths even though their workers are off.
+  buyer:
+    # SECOND buy fence (tin lib/buyer): KTMB Pay is refused unless true, even
+    # if buyer.enabled is flipped. Owner flips BOTH to buy; nobody else.
+    payEnabled: false
   recoverer:
     repairEnable: false
   withdrawer:

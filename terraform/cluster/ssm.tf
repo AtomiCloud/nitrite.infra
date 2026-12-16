@@ -5,7 +5,7 @@
 #
 # Three kinds of secret (docs/SECRETS.md has the full list):
 #   1. GENERATED HERE: random keys nobody needs to know (encryption keys,
-#      cookie secrets) and the zinc S3 key. Values exist only in AWS + the
+#      cookie secrets). Values exist only in AWS + the
 #      encrypted state bucket; never in git, never printed.
 #   2. OWNER-SUPPLIED: synced from `fy secret` by scripts/sync-secrets.
 #      Terraform never sees them.
@@ -15,8 +15,9 @@
 # ---------- 1a. random keys ----------
 locals {
   generated = {
-    # zinc: AES key for data at rest (required at startup).
-    "zinc/ATOMI_Encryption__Secret" = 48
+    # zinc: AES-256 key for data at rest (required at startup; must be exactly
+    # 16, 24 or 32 ASCII chars, zinc EncryptionOption).
+    "zinc/ATOMI_Encryption__Secret" = 32
     # zinc: HMAC key for "I have updated my card" email links (>= 16 chars).
     "zinc/ATOMI_Payment__Card__EmailTokenKey" = 32
     # tin: key that encrypts FindStore / ReserveDto payloads in the KV stores.
@@ -51,48 +52,5 @@ resource "aws_ssm_parameter" "generated" {
   }
 }
 
-# ---------- 1b. zinc ticket-store S3 key ----------
-# zinc's BlockStorage client takes a static access key (MinIO-style), so it
-# cannot use Pod Identity yet. This IAM user can ONLY touch the store bucket.
-# Drop it once zinc reads the default AWS credential chain.
-resource "aws_iam_user" "zinc_store" {
-  name = "${local.cluster_name}-zinc-ticketstore"
-  tags = local.svc_tags.ticketstore
-}
-
-data "aws_iam_policy_document" "zinc_store" {
-  statement {
-    actions   = ["s3:ListBucket", "s3:GetBucketLocation"]
-    resources = [aws_s3_bucket.this["store"].arn]
-  }
-  statement {
-    actions   = ["s3:GetObject", "s3:PutObject", "s3:DeleteObject"]
-    resources = ["${aws_s3_bucket.this["store"].arn}/*"]
-  }
-}
-
-resource "aws_iam_user_policy" "zinc_store" {
-  name   = "ticketstore"
-  user   = aws_iam_user.zinc_store.name
-  policy = data.aws_iam_policy_document.zinc_store.json
-}
-
-resource "aws_iam_access_key" "zinc_store" {
-  user = aws_iam_user.zinc_store.name
-}
-
-resource "aws_ssm_parameter" "zinc_store_key" {
-  for_each = {
-    "zinc/ATOMI_BlockStorage__MAIN__AccessKey" = aws_iam_access_key.zinc_store.id
-    "zinc/ATOMI_BlockStorage__MAIN__SecretKey" = aws_iam_access_key.zinc_store.secret
-  }
-
-  name  = "${local.ssm_prefix}/${each.key}"
-  type  = "SecureString"
-  value = each.value
-  tags = {
-    "durian.cloud/service" = "zinc"
-    "durian.cloud/module"  = "ticketstore"
-    "durian.cloud/secret"  = "generated"
-  }
-}
+# zinc ticket PDFs need no key: zinc uses the default AWS credential chain
+# (EKS Pod Identity, pod_identity.tf role "zinc_api").

@@ -104,7 +104,7 @@ spec:
   project: default
   sources:
     - repoURL: https://github.com/AtomiCloud/nitrite.helium.git
-      targetRevision: main # BLOCKED until gap G1 is fixed (unpublished OCI dependency)
+      targetRevision: main
       path: infra/root_chart
       helm:
         releaseName: helium
@@ -133,7 +133,7 @@ spec:
   project: default
   sources:
     - repoURL: https://github.com/AtomiCloud/nitrite.tin.git
-      targetRevision: main # BLOCKED until gap G1 is fixed (unpublished OCI dependency)
+      targetRevision: main
       path: infra/root_chart
       helm:
         releaseName: tin

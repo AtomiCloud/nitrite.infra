@@ -13,7 +13,7 @@ DurianCloud landscape `raichu`, cluster `raichu-emerald`.
 | [RUNBOOK.md](RUNBOOK.md) | exact ordered commands: bootstrap → apply → Argo CD → apps → teardown |
 | [docs/DECISIONS.md](docs/DECISIONS.md) | every choice, and the ones the **owner** must make |
 | [docs/SECRETS.md](docs/SECRETS.md) | every secret by NAME, who supplies it |
-| [docs/APP-DEPLOY-PLAN.md](docs/APP-DEPLOY-PLAN.md) | what runs, effect fences, repo gaps (blockers G1, G2) |
+| [docs/APP-DEPLOY-PLAN.md](docs/APP-DEPLOY-PLAN.md) | what runs, effect fences, repo gaps (blocker G2: images) |
 | [docs/COST.md](docs/COST.md) | ≈ $325/month at minimum size |
 | [docs/MIGRATION-TO-DURIANCLOUD.md](docs/MIGRATION-TO-DURIANCLOUD.md) | what moves, what is thrown away |
 
