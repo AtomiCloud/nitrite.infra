@@ -570,3 +570,33 @@ esac
     expect(tf.stdout.toString()).toContain('aws=ambient-id');
   });
 });
+
+// .githooks/pre-push must judge "already on the destination" by what the
+// destination REALLY has (ls-remote), not by a stale remote-tracking ref.
+describe('pre-push hook', () => {
+  t('a stale origin/* ref does not hide an unpublished leaking commit', () => {
+    const base = mkdtempSync(join(tmpdir(), 'nitrite-prepush-'));
+    try {
+      const work = join(base, 'work');
+      const dest = join(base, 'dest.git');
+      mkdirSync(work);
+      const sh = (cmd: string, cwd = work) => Bun.spawnSync(['bash', '-c', cmd], { cwd, stdout: 'pipe', stderr: 'pipe' });
+      expect(sh(`git -C "${repoRoot}" archive HEAD | tar -x -C "${work}"`).exitCode).toBe(0);
+      copyFileSync(join(repoRoot, '.githooks/pre-push'), join(work, '.githooks/pre-push')); // the hook under test
+      const git = 'git -c user.email=t@example.test -c user.name=t -c commit.gpgsign=false';
+      expect(sh(`git init -q -b main && ${git} add -A && ${git} commit -qm A && git init -q --bare "${dest}" && git remote add origin "${dest}" && git -c core.hooksPath=/dev/null push -q origin main`).exitCode).toBe(0);
+      // the leak: a terraform state (fake), committed, then a STALE origin/main pointing at it
+      writeFileSync(join(work, 'terraform.tfstate'), '{"version":4,"terraform_version":"1.9.0","serial":1,"lineage":"x"}\n');
+      expect(sh(`${git} add -f terraform.tfstate && ${git} commit -qm leak && git update-ref refs/remotes/origin/main HEAD`).exitCode).toBe(0);
+      for (const target of ['main', 'refs/heads/new-branch']) {
+        const r = sh(`git -c core.hooksPath=.githooks push --dry-run origin HEAD:${target}`);
+        expect(r.exitCode).not.toBe(0);
+        expect(r.stderr.toString()).toContain('looks like a terraform state');
+      }
+      // without the leak the same push passes
+      expect(sh('git reset -q --hard HEAD~1 && git -c core.hooksPath=.githooks push --dry-run origin HEAD:refs/heads/clean').exitCode).toBe(0);
+    } finally {
+      rmSync(base, { recursive: true, force: true });
+    }
+  });
+});
