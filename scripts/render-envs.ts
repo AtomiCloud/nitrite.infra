@@ -85,7 +85,13 @@ function gitChart(cache: string, repoURL: string, rev: string, path: string, val
         run(['helm', 'dependency', 'update', '--skip-refresh', chart]);
         break;
       } catch (e) {
-        if (i >= 4 || !/429|Too Many Requests|401|Unauthorized|timeout|EOF/i.test(String(e))) throw e;
+        // Never leave a partial dependency set behind: a later run would see a
+        // non-empty charts/ and render with missing dependencies.
+        rmSync(join(chart, 'charts'), { recursive: true, force: true });
+        if (i >= 4 || !/429|Too Many Requests|401|Unauthorized|timeout|EOF/i.test(String(e))) {
+          rmSync(dir, { recursive: true, force: true }); // next run starts from a fresh copy
+          throw e;
+        }
         console.error(`helm dependency build: attempt ${i} failed (rate limit?), retrying in ${15 * i}s`);
         Bun.sleepSync(15_000 * i);
       }
