@@ -1,0 +1,43 @@
+#!/usr/bin/env bash
+# Whole platform from a clean checkout, in order. Terraform asks before every
+# apply (pass -auto-approve through TF_APPLY_ARGS only if you mean it).
+#
+#   scripts/up
+#
+# Needs: AWS creds (fy SNATCHERSEAL_AWS_* or ambient), a sops key (age in
+# ~/.config/sops/age/keys.txt, or KMS access) and secrets/secrets.sops.yaml.
+#
+#   1. terraform/bootstrap   state bucket + lock + sops KMS key (state moves into the bucket)
+#   2. terraform/cluster     VPC, EKS Auto Mode, IAM, S3, ACM, SSM (secrets from sops)
+#      -> writeback          generated keys -> secrets/derived.sops.yaml (commit it)
+#   3. kubeconfig            .kube/config (gitignored)
+#   4. terraform/platform    Argo CD + root Application -> GitOps does the rest
+set -euo pipefail
+REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+TF="$REPO_ROOT/scripts/tf"
+read -r -a APPLY <<<"${TF_APPLY_ARGS:-}"
+
+bun "$REPO_ROOT/scripts/secrets/check.ts"
+
+echo "== 1/4 bootstrap" >&2
+"$TF" bootstrap init -input=false
+"$TF" bootstrap apply "${APPLY[@]}"
+# first run: the bucket exists now, so move the local state into it
+"$TF" bootstrap init -input=false
+
+echo "== 2/4 cluster" >&2
+"$TF" cluster init -input=false
+"$TF" cluster apply "${APPLY[@]}"
+"$REPO_ROOT/scripts/ss" bun "$REPO_ROOT/scripts/secrets/writeback.ts"
+
+echo "== 3/4 kubeconfig" >&2
+"$REPO_ROOT/scripts/kubeconfig"
+
+echo "== 4/4 platform" >&2
+"$TF" platform init -input=false
+"$TF" platform apply "${APPLY[@]}"
+
+if ! git -C "$REPO_ROOT" diff --quiet -- secrets/; then
+  echo "secrets/ changed (derived keys / recipients): review, then commit and push." >&2
+fi
+echo "done. Argo CD now syncs gitops/. Next: RUNBOOK step 4." >&2

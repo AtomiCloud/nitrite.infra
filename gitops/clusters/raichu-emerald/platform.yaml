@@ -1,8 +1,32 @@
 # Platform baseline for raichu-emerald. Sync waves order the install:
+#   -30 the workload NodePool (only Auto Mode CRDs needed; nothing else can
+#       schedule before it: the built-in "system" pool is tainted
+#       CriticalAddonsOnly, which only Argo CD tolerates)
 #   -20 operators with CRDs (cert-manager, CNPG, ESO, Dragonfly, metrics-server)
 #   -15 barman-cloud plugin (needs cert-manager + CNPG)
-#   -10 cluster config (NodePool, StorageClass, IngressClass, ClusterSecretStore)
+#   -10 cluster config (StorageClass, IngressClass, ClusterSecretStore,
+#       external-dns token ExternalSecret)
+#    -5 external-dns (brand CNAMEs in Cloudflare from the Ingress hosts)
 # Versions are pinned; bump them deliberately.
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: platform-nodes
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "-30"
+spec:
+  project: default
+  source:
+    repoURL: https://github.com/AtomiCloud/nitrite.infra.git
+    targetRevision: main
+    path: gitops/platform/nodes
+  destination:
+    server: https://kubernetes.default.svc
+  syncPolicy:
+    automated: { prune: true, selfHeal: true }
+    syncOptions: [ServerSideApply=true]
 ---
 apiVersion: argoproj.io/v1alpha1
 kind: Application
@@ -182,7 +206,7 @@ spec:
     path: gitops/platform/config
   destination:
     server: https://kubernetes.default.svc
-  # RUNBOOK step 10 fallback: the cert ARN is patched in-cluster, never in git.
+  # RUNBOOK step 8 fallback: the cert ARN is patched in-cluster, never in git.
   ignoreDifferences:
     - group: eks.amazonaws.com
       kind: IngressClassParams
@@ -191,3 +215,61 @@ spec:
   syncPolicy:
     automated: { prune: true, selfHeal: true }
     syncOptions: [ServerSideApply=true, RespectIgnoreDifferences=true]
+---
+# Brand DNS: CNAMEs snatcherseal.com / www / auth / api -> the shared ALB,
+# written from the Ingress hosts. Replaces the old "copy the ALB name into
+# terraform.tfvars" hand step. Token: SOPS cloudflare.dns_token -> SSM
+# /nitrite/raichu/external-dns/CF_API_TOKEN -> ExternalSecret cloudflare-dns
+# (gitops/platform/config/external-dns.yaml). Only snatcherseal.com is touched
+# (domainFilters + the token's zone scope); records it did not create are left
+# alone (TXT ownership registry, owner id = the cluster name).
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: external-dns
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "-5"
+spec:
+  project: default
+  source:
+    repoURL: https://kubernetes-sigs.github.io/external-dns
+    chart: external-dns
+    targetRevision: 1.24.0 # external-dns v0.24.0
+    helm:
+      valuesObject:
+        provider:
+          name: cloudflare
+        env:
+          - name: CF_API_TOKEN
+            valueFrom:
+              secretKeyRef:
+                name: cloudflare-dns
+                key: CF_API_TOKEN
+        sources: [ingress]
+        domainFilters: [snatcherseal.com]
+        # sync = also delete records whose Ingress is gone, but ONLY records
+        # this cluster owns (TXT registry). Hand-made records are never touched.
+        policy: sync
+        registry: txt
+        txtOwnerId: raichu-emerald
+        # Keeps the ownership TXT off the CNAME names (an apex CNAME cannot share
+        # its name with a TXT record).
+        txtPrefix: "_extdns.%{record_type}."
+        extraArgs:
+          - --cloudflare-dns-records-per-page=5000
+        interval: 1m
+        podLabels:
+          durian.cloud/landscape: raichu
+          durian.cloud/platform: external-dns
+          durian.cloud/service: external-dns
+          durian.cloud/module: controller
+        resources:
+          requests: { cpu: 10m, memory: 48Mi }
+          limits: { memory: 128Mi }
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: external-dns
+  syncPolicy:
+    automated: { prune: true, selfHeal: true }
+    syncOptions: [CreateNamespace=true, ServerSideApply=true]

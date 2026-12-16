@@ -17,7 +17,7 @@ parameters:
 # TLS: the ACM certificates terraform made (acm.tf) are found by HOSTNAME
 # (certificate discovery), so no certificate ARN (it holds the account id) is
 # in this public repo. Fallback if discovery does not work under Auto Mode:
-# RUNBOOK step 10 patches spec.certificateARNs in-cluster; Argo CD ignores
+# RUNBOOK step 8 patches spec.certificateARNs in-cluster; Argo CD ignores
 # that field (platform.yaml, ignoreDifferences).
 apiVersion: eks.amazonaws.com/v1
 kind: IngressClassParams

@@ -1,0 +1,28 @@
+# Cloudflare token for external-dns (Zone:Read + DNS:Edit on snatcherseal.com
+# only). Value: SOPS cloudflare.dns_token -> terraform (terraform/cluster/secrets.tf)
+# -> SSM /nitrite/raichu/external-dns/CF_API_TOKEN -> this ExternalSecret.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: external-dns
+  labels:
+    durian.cloud/landscape: raichu
+    durian.cloud/platform: external-dns
+---
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: cloudflare-dns
+  namespace: external-dns
+spec:
+  refreshInterval: 1h
+  secretStoreRef:
+    kind: ClusterSecretStore
+    name: aws-ssm
+  target:
+    name: cloudflare-dns
+    creationPolicy: Owner
+  data:
+    - secretKey: CF_API_TOKEN
+      remoteRef:
+        key: /nitrite/raichu/external-dns/CF_API_TOKEN

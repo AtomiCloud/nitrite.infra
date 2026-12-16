@@ -77,7 +77,7 @@ resource "aws_eks_cluster" "this" {
     enabled = true
     # Only the built-in "system" pool (tainted CriticalAddonsOnly; it also makes
     # EKS create the "default" NodeClass). The built-in general-purpose pool is
-    # OFF on purpose: every workload lands on gitops/platform/config/nodepool.yaml,
+    # OFF on purpose: every workload lands on gitops/platform/nodes/nodepool.yaml,
     # which allows cheap burstable types and carries a hard CPU/memory cap.
     node_pools    = ["system"]
     node_role_arn = aws_iam_role.node.arn
@@ -116,4 +116,26 @@ resource "aws_eks_cluster" "this" {
     aws_route_table_association.private,
     aws_route.private_nat,
   ]
+}
+
+# ---------- Extra cluster admins (optional) ----------
+resource "aws_eks_access_entry" "admin" {
+  for_each = toset(var.cluster_admin_arns)
+
+  cluster_name  = aws_eks_cluster.this.name
+  principal_arn = each.value
+}
+
+resource "aws_eks_access_policy_association" "admin" {
+  for_each = toset(var.cluster_admin_arns)
+
+  cluster_name  = aws_eks_cluster.this.name
+  principal_arn = each.value
+  policy_arn    = "arn:${local.partition}:eks::aws:cluster-access-policy/AmazonEKSClusterAdminPolicy"
+
+  access_scope {
+    type = "cluster"
+  }
+
+  depends_on = [aws_eks_access_entry.admin]
 }

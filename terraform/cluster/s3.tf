@@ -16,12 +16,12 @@ resource "aws_s3_bucket" "this" {
   bucket = each.value.name
   tags   = each.value.tags
 
-  # Only for the final teardown (RUNBOOK step 12, phase B): lets destroy empty
+  # Only for the final teardown (RUNBOOK step 10, phase B): lets destroy empty
   # a versioned bucket. Also requires removing prevent_destroy below.
   force_destroy = var.force_destroy_data
 
   # Ticket PDFs and backups are customer data: never let a destroy wipe them.
-  # Final teardown (RUNBOOK step 12 phase B) removes them deliberately.
+  # Final teardown (RUNBOOK step 10 phase B) removes them deliberately.
   lifecycle {
     prevent_destroy = true
   }

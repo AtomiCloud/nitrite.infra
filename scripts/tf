@@ -1,0 +1,70 @@
+#!/usr/bin/env bash
+# terraform for one stack, with AWS creds (scripts/ss), the SOPS secrets as
+# TF_VAR_* (scripts/secrets/tfenv.ts) and a generated backend config.
+#
+#   scripts/tf bootstrap|cluster|platform <terraform args...>
+#   scripts/tf cluster plan -out=tfplan
+#
+# backend.hcl (gitignored, holds the account id) is written on every run from
+# `aws sts get-caller-identity`, so a clean checkout needs no hand wiring:
+#   bucket nitrite-raichu-tfstate-<account>, key nitrite/raichu/<stack>.tfstate,
+#   DynamoDB lock nitrite-raichu-tflock + S3 lockfile.
+# bootstrap: local state until its bucket exists; the first `init` after that
+# migrates the local state into the bucket (generated backend_override.tf).
+set -euo pipefail
+REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+STACK="${1:?usage: scripts/tf <bootstrap|cluster|platform> <terraform args...>}"
+shift
+case "$STACK" in bootstrap|cluster|platform) ;; *) echo "unknown stack: $STACK" >&2; exit 2 ;; esac
+DIR="$REPO_ROOT/terraform/$STACK"
+PLATFORM=nitrite LANDSCAPE=raichu
+
+if [[ "${TF_INNER:-}" != "1" ]]; then
+  exec "$REPO_ROOT/scripts/ss" env TF_INNER=1 bun "$REPO_ROOT/scripts/secrets/tfenv.ts" -- "$REPO_ROOT/scripts/tf" "$STACK" "$@"
+fi
+
+ACCOUNT="$(aws sts get-caller-identity --query Account --output text)"
+BUCKET="$PLATFORM-$LANDSCAPE-tfstate-$ACCOUNT"
+write_backend() {
+  cat >"$DIR/backend.hcl" <<HCL
+bucket         = "$BUCKET"
+key            = "$PLATFORM/$LANDSCAPE/$STACK.tfstate"
+region         = "${AWS_REGION:-ap-southeast-1}"
+dynamodb_table = "$PLATFORM-$LANDSCAPE-tflock"
+use_lockfile   = true
+encrypt        = true
+HCL
+}
+
+EXTRA=()
+if [[ "$STACK" == "bootstrap" ]]; then
+  if aws s3api head-bucket --bucket "$BUCKET" >/dev/null 2>&1; then
+    printf 'terraform {\n  backend "s3" {}\n}\n' >"$DIR/backend_override.tf"
+    write_backend
+    if [[ "${1:-}" == "init" ]]; then
+      EXTRA+=(-backend-config=backend.hcl)
+      if [[ -s "$DIR/terraform.tfstate" ]]; then
+        echo "scripts/tf: moving bootstrap state into s3://$BUCKET" >&2
+        EXTRA+=(-migrate-state -force-copy)
+      fi
+    fi
+  else
+    rm -f "$DIR/backend_override.tf" "$DIR/backend.hcl"
+  fi
+else
+  write_backend
+  if [[ "${1:-}" == "init" ]]; then EXTRA+=(-backend-config=backend.hcl -reconfigure); fi
+fi
+
+cd "$DIR"
+set +e
+terraform "$@" "${EXTRA[@]}"
+rc=$?
+set -e
+# After a successful migration terraform empties terraform.tfstate and keeps
+# terraform.tfstate.backup; keep that only as a gitignored, dated copy.
+if [[ $rc -eq 0 && "$STACK" == "bootstrap" && " ${EXTRA[*]} " == *" -migrate-state "* ]]; then
+  rm -f terraform.tfstate
+  [[ -f terraform.tfstate.backup ]] && mv terraform.tfstate.backup "terraform.tfstate.migrated.$(date +%s)"
+fi
+exit $rc

@@ -1,18 +1,34 @@
 # RUNBOOK — SnatcherSeal starter cluster `raichu-emerald`
 
-Exact, ordered commands. Run everything from the repo root
-(`/home/kirin/Workspace/atomi/snatcherseal/infra`).
+Everything is code. The target is: **clean checkout + sops key + AWS creds →
+`scripts/up` → the whole platform is up**. The few steps that stay manual are
+listed at the end, each with the reason.
+
+Run everything from the repo root. Rules:
 
 - **Only the lead applies cloud changes.** Steps that create, change or delete
   AWS resources (cost money) are marked 💸.
-- Every AWS/kubectl command goes through `scripts/ss`. It runs the command with
-  the owner's IAM key taken from `fy secret` by NAME
+- AWS access goes through `scripts/ss`. It takes the owner's IAM key from `fy secret` by NAME
   (`SNATCHERSEAL_AWS_ACCESS_KEY_ID`, `SNATCHERSEAL_AWS_SECRET_ACCESS_KEY`).
-  The key is never on disk, in argv or in git; output is masked.
-- `scripts/ss` sets `KUBECONFIG=.kube/config` (gitignored), so it never touches
-  any other cluster's kubeconfig (BunnyBooker's `raichu-ruby` etc. are unreachable from here).
+  Without fy (another machine, CI), it uses the AWS credentials already in the
+  environment. The key is never on disk, in argv or in git.
+- Terraform always goes through `scripts/tf <stack>`. It adds the SOPS secrets as
+  `TF_VAR_*` and writes the gitignored `backend.hcl` itself.
+- `KUBECONFIG` is the repo's gitignored `.kube/config`. It never touches another
+  cluster's kubeconfig, so BunnyBooker's `raichu-ruby` etc. are unreachable from here.
 
-Time budget, first build: ~60–90 min (EKS ~15 min, the rest is waiting on syncs).
+Time budget, first build: ~60–90 min. EKS takes ~15 min; the rest is waiting on syncs.
+
+## Stack order
+
+| # | What | Holds |
+|---|---|---|
+| 0 | `secrets/secrets.sops.yaml` | user secrets, encrypted (age + KMS) |
+| 1 | `terraform/bootstrap` | state bucket, lock table, SOPS KMS key. State starts local, then moves into its own bucket |
+| 2 | `terraform/cluster` | VPC, EKS Auto Mode, IAM, pod identity, S3, ACM + its Cloudflare validation, **all SSM secrets** |
+| 2b | `secrets/derived.sops.yaml` | the generated keys, written back from the cluster outputs |
+| 3 | `terraform/platform` | Argo CD + the root Application |
+| 4 | GitOps (Argo CD) | NodePool → operators → config → external-dns → data → lithium → zinc → helium/argon (tin: manual) |
 
 ---
 
@@ -21,134 +37,123 @@ Time budget, first build: ~60–90 min (EKS ~15 min, the rest is waiting on sync
 | What | Who | How |
 |---|---|---|
 | IAM user key for the credits account | owner | `fy secret set SNATCHERSEAL_AWS_ACCESS_KEY_ID`, `fy secret set SNATCHERSEAL_AWS_SECRET_ACCESS_KEY` |
-| Cloudflare DNS token (Zone:DNS:Edit, snatcherseal.com only) | owner | `fy secret set SNATCHERSEAL_CLOUDFLARE_DNS_TOKEN` |
-| Images published to GHCR (gap G2, D8 CI) | repo workers | `docs/APP-DEPLOY-PLAN.md` §4 |
-| Tools | — | terraform ≥ 1.11 (have 1.15.3), aws CLI v2, kubectl, helm 3, jq, yq |
-
-Check the key works and is the right account:
+| App + DNS secrets | owner | `fy secret set <NAME>` for each name in `docs/SECRETS.md` §1 |
+| Images on GHCR (gap G2, D8 CI) | repo workers | `docs/APP-DEPLOY-PLAN.md` §4 |
+| Tools | — | terraform ≥ 1.11, aws CLI v2, kubectl, helm 3, bun ≥ 1.3, sops ≥ 3.9, age, jq |
 
 ```bash
-scripts/ss aws sts get-caller-identity
+scripts/ss aws sts get-caller-identity     # right account?
 ```
 
-## 1. Push the repo (decision D7: PUBLIC)
+## 1. Secrets into SOPS
 
-The lead creates the public repo `AtomiCloud/nitrite.infra`, then:
+1. **Age key** (lead, on this machine). The private key is appended to
+   `~/.config/sops/age/keys.txt` (0600) and never printed. Only the public
+   recipient is shown.
+
+   ```bash
+   bun scripts/secrets/keygen.ts
+   echo '<the printed age1… public key>' >> secrets/age.pub
+   bun scripts/secrets/recipients.ts          # writes secrets/.sops.yaml
+   ```
+
+   The owner backs up `~/.config/sops/age/keys.txt` somewhere offline. Without
+   that key or the KMS key (step 3), the secrets cannot be read.
+
+2. **Import** every fy secret the schema knows. Values flow fy → env → sops stdin:
+
+   ```bash
+   bun scripts/secrets/import.ts      # lists (by NAME) any fy secret not set yet
+   bun scripts/secrets/check.ts       # no plaintext, no .dec files, schema == terraform
+   git add secrets/ && git commit -m "secrets: seal" && git push
+   ```
+
+   The Logto ones do not exist yet (step 6). Missing keys are fine: their
+   SSM parameter is simply not created yet.
+
+## 2. 💸 Stand it all up
 
 ```bash
-git remote add origin git@github.com:AtomiCloud/nitrite.infra.git
-git push -u origin main
+scripts/up
 ```
 
-Argo CD reads it anonymously over `https://github.com/AtomiCloud/nitrite.infra.git`.
-The repo holds **no secrets and no account id**. Keep it that way: never
-commit `terraform.tfvars`, `backend.hcl`, state, or the ACM ARN (all gitignored or kept in-cluster).
-
-## 2. 💸 Bootstrap remote state (S3 bucket + DynamoDB lock)
+Terraform shows each plan and asks before applying. `scripts/up` runs these, which you can also run one by one:
 
 ```bash
-scripts/ss terraform -chdir=terraform/bootstrap init
-scripts/ss terraform -chdir=terraform/bootstrap plan -out=tfplan
-scripts/ss terraform -chdir=terraform/bootstrap apply tfplan
+scripts/tf bootstrap init && scripts/tf bootstrap apply
+scripts/tf bootstrap init                 # first run: moves the local state INTO the new bucket
+scripts/tf cluster init && scripts/tf cluster apply
+#   review: NO aws_eks_node_group, ONE aws_nat_gateway, 4 cloudflare_dns_record.acm_validation,
+#   0 brand records (external-dns makes those), aws_ssm_parameter.user = the keys you sealed
+scripts/ss bun scripts/secrets/writeback.ts   # generated keys -> secrets/derived.sops.yaml
+scripts/kubeconfig                        # .kube/config, from the cluster output
+scripts/tf platform init && scripts/tf platform apply   # Argo CD + root Application
 ```
 
-Keeps local state in `terraform/bootstrap/terraform.tfstate` (gitignored). Back
-it up somewhere private, or re-adopt later with `terraform import`.
-
-## 3. Wire the cluster stack to the remote state
+Then commit `secrets/derived.sops.yaml`. **It holds the zinc data key: lose it
+and the state, and the encrypted data is gone.**
 
 ```bash
-scripts/ss terraform -chdir=terraform/bootstrap output -raw cluster_backend_hcl > terraform/cluster/backend.hcl
-scripts/ss terraform -chdir=terraform/cluster init -backend-config=backend.hcl
+git add secrets/derived.sops.yaml && git commit -m "secrets: derived keys" && git push
 ```
 
-## 4. 💸 Plan and apply the cluster
+Notes:
+- The cluster apply waits until the ACM certificate is ISSUED (a few minutes, timeout 30 min).
+- Bucket names are fixed (`snatcherseal-nitrite-raichu-{store,backup}`). If AWS
+  says a name is taken, set `bucket_prefix` in a gitignored `terraform/cluster/terraform.tfvars`
+  and update `values/zinc.yaml` + `data/postgres.yaml`.
+- Someone other than the cluster creator must run `platform` or kubectl? Add their ARN to
+  `cluster_admin_arns` in the gitignored `terraform/cluster/terraform.tfvars` and apply the cluster.
 
-Needs the Cloudflare token too: the owner sets
-`fy secret set SNATCHERSEAL_CLOUDFLARE_DNS_TOKEN` (API token, permission
-**Zone → DNS → Edit**, zone resources **snatcherseal.com only**).
-`scripts/ss` passes it to Terraform as `CLOUDFLARE_API_TOKEN`.
+## 3. KMS recipient (decision D-SOPS-KMS, see docs/SECRETS.md)
 
-Local, gitignored overrides (only if needed):
+This lets anyone with `kms:Decrypt` on the bootstrap key read the secrets without the age key.
+**The KMS ARN holds the AWS account id, and it lands in `.sops.yaml` and in the
+metadata of every `*.sops.yaml`** (this repo is public). Do this only after the
+lead accepts that:
 
 ```bash
-cat > terraform/cluster/terraform.tfvars <<'EOF2'
-# mark = "emerald"                        # D2
-# public_access_cidrs = ["<your IP>/32"]  # optional hardening
-# alias_domain = "raichu.cluster.durian.cloud"  # optional LPSM alias cert (step 10b)
-EOF2
-scripts/ss terraform -chdir=terraform/cluster plan -out=tfplan
-#   review: ~55 resources; NO aws_eks_node_group, NO addons, ONE aws_nat_gateway,
-#   4 cloudflare_dns_record.acm_validation, 0 cloudflare_dns_record.brand (no ALB yet)
-scripts/ss terraform -chdir=terraform/cluster apply tfplan
+scripts/ss bun scripts/secrets/recipients.ts --kms-from-bootstrap   # rewrites .sops.yaml + sops updatekeys
+git add secrets/ && git commit -m "secrets: add KMS recipient" && git push
 ```
 
-The apply writes the ACM validation CNAMEs into Cloudflare and **waits until
-the brand certificate is ISSUED** (usually a few minutes; timeout 30 min).
-Bucket names are fixed (`snatcherseal-nitrite-raichu-{store,backup}`); if
-AWS says a name is taken, set `bucket_prefix` and update the two gitops files
-that mention it (`values/zinc.yaml`, `data/postgres.yaml`).
-
-## 5. Kubeconfig
-
-```bash
-scripts/ss aws eks update-kubeconfig --region ap-southeast-1 --name raichu-emerald --alias raichu-emerald
-scripts/ss kubectl get nodeclass default          # must exist (Auto Mode built-in)
-scripts/ss kubectl get nodes                      # empty is fine: nodes appear on demand
-```
-
-## 6. 💸 Install Argo CD and point it at this repo
-
-```bash
-scripts/ss helm upgrade --install argocd argo-cd \
-  --repo https://argoproj.github.io/argo-helm --version 10.20.12 \
-  -n argocd --create-namespace -f gitops/bootstrap/argocd-values.yaml --wait
-
-scripts/ss kubectl apply -f gitops/bootstrap/root.yaml   # public repo: no credentials
-```
-
-UI (no public endpoint):
-
-```bash
-scripts/ss kubectl -n argocd port-forward svc/argocd-server 8080:80
-# user admin; password: read it in your own terminal, not in chat:
-#   scripts/ss kubectl -n argocd get secret argocd-initial-admin-secret -o jsonpath='{.data.password}' | base64 -d
-```
-
-Wait for the platform layer (waves −20 → −10) to go Healthy:
+## 4. Watch GitOps come up
 
 ```bash
 scripts/ss kubectl -n argocd get applications
+scripts/ss kubectl -n argocd port-forward svc/argocd-server 8080:80   # UI, user admin
+#   password, in your own terminal only:
+#   scripts/ss kubectl -n argocd get secret argocd-initial-admin-secret -o jsonpath='{.data.password}' | base64 -d
 ```
 
-`nitrite-data` will show ExternalSecrets **SecretSyncedError** until step 7 —
-expected. CNPG and Dragonfly come up on their own.
+Order:
+1. `platform-nodes` (−30): the workload NodePool. Argo CD itself runs on the built-in system pool.
+2. Operators (−20): cert-manager, CNPG, ESO, Dragonfly, metrics-server.
+3. barman (−15).
+4. `platform-config` (−10).
+5. `external-dns` (−5): it writes the four brand CNAMEs once the ALB exists.
+6. `nitrite-data`, then the apps.
 
-## 7. Secrets (pre) + image tags
+ExternalSecrets that need the Logto keys show **SecretSyncedError** until step 6. That is expected.
 
-1. Owner sets the `pre` secrets (names in `docs/SECRETS.md` §2): `fy secret set <NAME>` each.
-2. Copy them into SSM:
+## 5. Image tags
 
-   ```bash
-   scripts/sync-secrets pre
-   ```
+Images must already be on GHCR (gap G2):
 
-3. Pin image tags (images must already be on GHCR — gap G2):
+```bash
+scripts/set-image-tags zinc=<tag> tin=<tag> helium=<tag> argon=<tag>
+git commit -am "pin image tags" && git push
+```
 
-   ```bash
-   scripts/set-image-tags zinc=<tag> tin=<tag> helium=<tag> argon=<tag>
-   git commit -am "pin image tags" && git push
-   ```
+## 6. Logto first boot → apps → secrets
 
-## 8. Logto first boot → apps → secrets (logto)
-
-`nitrite-lithium` syncs (wave 1). Open the admin console:
+`nitrite-lithium` syncs (wave 1). Open the admin console and create the first admin:
 
 ```bash
 scripts/ss kubectl -n nitrite port-forward svc/lithium 3002:3002   # http://localhost:3002
 ```
 
-Create (names matter; see zinc `infra/local/logto/README.md`):
+Create these (names matter; see zinc `infra/local/logto/README.md`):
 
 | Logto object | Type | Notes |
 |---|---|---|
@@ -160,55 +165,46 @@ Create (names matter; see zinc `infra/local/logto/README.md`):
 | `nitrite-helium` | Machine-to-machine | role `tin` |
 | custom JWT claim `roles` | Access token | zinc authorises on the `roles` claim |
 
-Store the generated ids/secrets with `fy secret set SNATCHERSEAL_LOGTO_*`
-(names in `docs/SECRETS.md` §3), then:
+The owner stores the ids and secrets: `fy secret set SNATCHERSEAL_LOGTO_*` (names in `docs/SECRETS.md` §1). Then:
 
 ```bash
-scripts/sync-secrets logto
+bun scripts/secrets/import.ts logto
+scripts/tf cluster apply                  # 💸 creates the logto SSM parameters
 scripts/ss kubectl -n nitrite annotate externalsecret --all force-sync=$(date +%s) --overwrite
+git add secrets/ && git commit -m "secrets: logto" && git push
 ```
 
-## 9. App sync
-
-zinc, helium and argon sync automatically (waves 2–3). **tin is manual on
-purpose** (it holds real KTMB seats):
+## 7. tin sync (manual on purpose: it holds real KTMB seats)
 
 ```bash
-scripts/ss kubectl -n argocd get applications
 # In the Argo CD UI: nitrite-tin -> App Diff. Confirm in the diff:
 #   - Deployments: tin-cdc, tin-poller, tin-enricher, tin-loginer; StatefulSet tin-reserver
 #   - NO tin-buyer, tin-terminator, tin-recoverer, tin-withdrawer
 #   - ConfigMap tin-*-config: buyer.payEnabled: false
-#   - Secret tin has ATOMI_ENRICHER__EMAIL = the SnatcherSeal robot account (check in Logto/KTMB, not chat)
 # then press Sync.
 ```
 
-## 10. 💸 DNS, TLS check + smoke test
+## 8. TLS check + smoke test
 
-1. Get the shared ALB name and give it to Terraform (local, gitignored tfvars):
+1. DNS is automatic. external-dns writes DNS-only CNAMEs (TTL 60) for `snatcherseal.com`
+   (flattened apex), `www`, `auth` and `api` → the ALB, plus `_extdns.cname.*` TXT ownership records:
 
    ```bash
-   ALB=$(scripts/ss kubectl -n nitrite get ingress zinc-api -o jsonpath='{.status.loadBalancer.ingress[0].hostname}')
-   echo "alb_dns_name = \"$ALB\"" >> terraform/cluster/terraform.tfvars
-   scripts/ss terraform -chdir=terraform/cluster plan -out=tfplan   # +4 cloudflare_dns_record.brand
-   scripts/ss terraform -chdir=terraform/cluster apply tfplan
+   scripts/ss kubectl -n external-dns logs deploy/external-dns | tail
    ```
 
-   This creates DNS-only CNAMEs (TTL 60) in Cloudflare: `snatcherseal.com`
-   (flattened apex), `www`, `auth`, `api` → the ALB.
-
-2. Check the ALB found the ACM certificate by hostname (certificate discovery):
+2. Check that the ALB found the ACM certificate by hostname (certificate discovery):
 
    ```bash
    curl -fsS https://api.snatcherseal.com/health/ready
    ```
 
-   **If TLS fails** (no HTTPS listener or wrong certificate), discovery is not
-   working under Auto Mode. Fallback, in-cluster only (the ARN holds the account
-   id, so it never goes in git; Argo CD ignores this field):
+   **If TLS fails** (no HTTPS listener or wrong certificate), discovery does not work
+   under Auto Mode. Fallback, in-cluster only: the ARN holds the account id, so it never
+   goes in git, and Argo CD ignores this field.
 
    ```bash
-   ARN=$(scripts/ss terraform -chdir=terraform/cluster output -raw brand_certificate_arn)
+   ARN=$(scripts/tf cluster output -raw brand_certificate_arn)
    scripts/ss kubectl patch ingressclassparams alb --type merge -p "{\"spec\":{\"certificateARNs\":[\"$ARN\"]}}"
    ```
 
@@ -223,102 +219,121 @@ scripts/ss kubectl -n argocd get applications
    scripts/ss kubectl -n nitrite get cluster,scheduledbackup,dragonfly,externalsecret,pods
    ```
 
-4. Owner registers the Airwallex **demo** webhook in the Airwallex demo dashboard:
+4. The owner registers the Airwallex **demo** webhook in the Airwallex demo dashboard:
    `https://api.snatcherseal.com/<zinc webhook path>`.
 
-### 10b. Optional: DurianCloud LPSM alias names
+### 8b. Optional: DurianCloud LPSM alias names
 
-Not needed to launch. It makes `api.zinc.nitrite.raichu.cluster.durian.cloud` and
-the other alias names work on this cluster too.
+Not needed to launch. It makes `api.zinc.nitrite.raichu.cluster.durian.cloud` and the
+other alias names work on this cluster too.
 
-1. Set `alias_domain = "raichu.cluster.durian.cloud"` in `terraform.tfvars`, then plan and apply.
-2. Get the records with `scripts/ss terraform -chdir=terraform/cluster output -json alias_acm_validation_records`.
-   Add each validation CNAME by hand in the `durian.cloud` zone at **both**
-   Cloudflare and Route 53 (owner ruling 17 Nov 2026). The DNS token cannot do
-   this, because it is scoped to snatcherseal.com only.
-3. Wait until the cert shows `ISSUED`:
-   `scripts/ss aws acm describe-certificate --certificate-arn $(scripts/ss terraform -chdir=terraform/cluster output -raw alias_certificate_arn) --query Certificate.Status`.
-4. Uncomment the alias host lines in `gitops/nitrite/values/{zinc,lithium,argon}.yaml`, commit and push.
-   Then add CNAMEs `<module>.<service>.nitrite.raichu` → the ALB in the `durian.cloud` zone.
+1. Set `alias_domain = "raichu.cluster.durian.cloud"` in `terraform/cluster/terraform.tfvars`, then `scripts/tf cluster apply`.
+2. `scripts/tf cluster output -json alias_acm_validation_records`. Add each
+   validation CNAME by hand in the `durian.cloud` zone at **both** Cloudflare and
+   Route 53 (owner ruling 17 Nov 2026). The DNS token cannot do this, because it is scoped to snatcherseal.com only.
+3. Wait for `ISSUED`, then uncomment the alias host lines in
+   `gitops/nitrite/values/{zinc,lithium,argon}.yaml`, commit and push. Add the alias CNAMEs → the ALB
+   in the `durian.cloud` zone by hand: external-dns only manages snatcherseal.com.
 
-## 11. Day-2
+## 9. Day-2
 
 | Task | Command |
 |---|---|
 | Upgrade an app | `scripts/set-image-tags zinc=<tag>` → commit → push |
+| Change / add a secret | owner `fy secret set <NAME>` → `bun scripts/secrets/import.ts` → `scripts/tf cluster apply` → commit `secrets/` → force-sync the ExternalSecret, restart the pods |
+| Edit secrets by hand | `sops --config secrets/.sops.yaml secrets/secrets.sops.yaml` (in your own terminal), or decrypt to the gitignored `secrets/secrets.dec.yaml`, edit, `bun scripts/secrets/seal.ts --dec`, delete the .dec file |
+| Add a teammate / CI key | their age public key → `secrets/age.pub` → `bun scripts/secrets/recipients.ts` → commit |
+| Rotate a generated key | `docs/SECRETS.md` §3 |
 | Flip another fence (OWNER ONLY) | edit the flag in `gitops/nitrite/values/<svc>.yaml`, reviewed commit, push, manual Sync for tin |
 | On-demand DB backup | `scripts/ss kubectl cnpg backup zinc-maindb -n nitrite --method plugin --plugin-name barman-cloud.cloudnative-pg.io` |
 | Logical dump (for moves) | `scripts/ss kubectl -n nitrite exec zinc-maindb-1 -c postgres -- pg_dump -Fc -d nitrite-zinc > zinc.dump` (keep it private, never commit) |
-| Rotate a generated key | update the SSM parameter, force-sync the ExternalSecret, restart the pods |
-| EKS upgrade | bump `kubernetes_version` one minor at a time, plan, apply |
-| Flip the buy (OWNER ONLY) | in ONE reviewed commit set BOTH `buyer.enabled: true` and `appSettings.buyer.payEnabled: true` in `values/tin.yaml`, AND remove `ATOMI_BUYER__PAYENABLED` from the `tin` ExternalSecret; push; manual Sync |
+| EKS upgrade | bump `kubernetes_version` one minor at a time, `scripts/tf cluster apply` |
+| Argo CD upgrade | bump `argocd_chart_version` in `terraform/platform/variables.tf`, `scripts/tf platform apply` |
+| Flip the buy (OWNER ONLY) | in ONE reviewed commit, set BOTH `buyer.enabled: true` and `appSettings.buyer.payEnabled: true` in `values/tin.yaml`, AND remove `ATOMI_BUYER__PAYENABLED` from the `tin` ExternalSecret; push; manual Sync |
 
 ### KTMB blocks AWS IPs (contingency, D9)
 
 There is no proxy by default. Signs: tin loginer/enricher or helium scheduler logs
 show KTMB 403/429s or timeouts, while the same calls from a home IP work.
 
-1. Owner gets a proxy (HTTP CONNECT, Malaysian or Singapore residential/ISP IP)
-   and stores it: `fy secret set SNATCHERSEAL_KTMB_PROXY`. tin splits several
-   entries on `;`.
-2. Add the line `SNATCHERSEAL_KTMB_PROXY  pre  tin/ATOMI_KTMB__PROXY` to `scripts/secrets.map`.
-   Add `- { secretKey: ATOMI_KTMB__PROXY, remoteRef: { key: /nitrite/raichu/tin/ATOMI_KTMB__PROXY } }`
-   to the `tin` ExternalSecret.
-   For helium, set `ATOMI_APP__SEARCHER__PROXY` the same way in the `helium` ExternalSecret.
-3. Run `scripts/sync-secrets pre`, commit, push, force-sync the ExternalSecrets, and restart tin + helium.
+1. The owner gets a proxy (HTTP CONNECT, Malaysian or Singapore residential/ISP IP):
+   `fy secret set SNATCHERSEAL_KTMB_PROXY` (tin splits several entries on `;`).
+2. Run `bun scripts/secrets/import.ts ktmb && scripts/tf cluster apply`. This creates
+   SSM `tin/ATOMI_KTMB__PROXY`.
+3. Add `- { secretKey: ATOMI_KTMB__PROXY, remoteRef: { key: /nitrite/raichu/tin/ATOMI_KTMB__PROXY } }`
+   to the `tin` ExternalSecret. Do the same for helium (`ATOMI_APP__SEARCHER__PROXY`).
+   Commit, push, then restart tin and helium.
 
-## 12. 💸 Teardown (safe order)
+## 10. 💸 Teardown (safe order)
 
 Orphaned load balancers and their ENIs silently block subnet/VPC deletion
 (`design/spikes-ur-t3/cluster-vpc.md`), so Kubernetes-made AWS objects go first.
 
-**Phase A — cluster down, data kept (buckets, SSM, state stay; ~$1/month):**
+**Phase A: cluster down, data kept.** Buckets, SSM, state and the KMS key stay (~$2/month).
 
 ```bash
 # 1. final backups
 scripts/ss kubectl cnpg backup zinc-maindb -n nitrite --method plugin --plugin-name barman-cloud.cloudnative-pg.io
 scripts/ss kubectl cnpg backup lithium-maindb -n nitrite --method plugin --plugin-name barman-cloud.cloudnative-pg.io
-#    + pg_dump both DBs into the backup bucket (step 11) and check they are there:
-scripts/ss aws s3 ls s3://$(scripts/ss terraform -chdir=terraform/cluster output -raw backup_bucket)/ --recursive | tail
+#    + pg_dump both DBs into the backup bucket (step 9) and check they are there:
+scripts/ss aws s3 ls s3://$(scripts/tf cluster output -raw backup_bucket)/ --recursive | tail
 
-# 1b. take the brand names off the ALB (removes the 4 Cloudflare CNAMEs;
-#     ACM validation records stay until phase B). Delete the alb_dns_name
-#     line from terraform/cluster/terraform.tfvars, then:
-scripts/ss terraform -chdir=terraform/cluster apply
+# 2. stop Argo CD from recreating things (the root app is a helm release of terraform/platform)
+scripts/ss kubectl -n argocd patch application root --type merge -p '{"spec":{"syncPolicy":null}}'
 
-# 2. stop Argo CD from recreating things
-scripts/ss kubectl -n argocd delete application root --cascade=orphan
-
-# 3. delete what made AWS objects: Ingresses (ALB) first, then PVC owners (EBS)
+# 3. delete what made AWS objects: Ingresses (ALB) first. external-dns is still
+#    running, so it removes its brand CNAMEs. Then PVC owners (EBS).
 scripts/ss kubectl -n argocd delete application nitrite-argon nitrite-zinc nitrite-lithium nitrite-tin nitrite-helium
 scripts/ss kubectl -n nitrite delete ingress --all
+sleep 120   # let external-dns delete the records
 scripts/ss kubectl -n argocd delete application nitrite-data
 scripts/ss kubectl -n nitrite delete cluster.postgresql.cnpg.io --all
 scripts/ss kubectl -n nitrite delete dragonfly --all
 scripts/ss kubectl -n nitrite delete pvc --all
 
 # 4. verify nothing is left behind (all three must print nothing)
-VPC=$(scripts/ss terraform -chdir=terraform/cluster output -raw vpc_id)
+VPC=$(scripts/tf cluster output -raw vpc_id)
 scripts/ss aws elbv2 describe-load-balancers --query "LoadBalancers[?VpcId=='$VPC'].LoadBalancerArn" --output text
 scripts/ss aws ec2 describe-network-interfaces --filters Name=vpc-id,Values=$VPC Name=status,Values=available --query 'NetworkInterfaces[].NetworkInterfaceId' --output text
 scripts/ss aws ec2 describe-volumes --filters Name=tag:eks:cluster-name,Values=raichu-emerald --query 'Volumes[].VolumeId' --output text
 
-# 5. let Auto Mode drain its nodes, then remove Argo CD
+# 5. let Auto Mode drain its nodes, then remove Argo CD + the root app
 scripts/ss kubectl delete nodepool nitrite
-scripts/ss helm uninstall argocd -n argocd
+scripts/tf platform destroy
 
 # 6. destroy cluster, then network (keeps buckets and SSM params)
-scripts/ss terraform -chdir=terraform/cluster destroy -target=aws_eks_cluster.this
-scripts/ss terraform -chdir=terraform/cluster destroy -target=aws_nat_gateway.this -target=aws_eip.nat
-scripts/ss terraform -chdir=terraform/cluster destroy -target=aws_vpc.this
+scripts/tf cluster destroy -target=aws_eks_cluster.this
+scripts/tf cluster destroy -target=aws_nat_gateway.this -target=aws_eip.nat
+scripts/tf cluster destroy -target=aws_vpc.this
 ```
 
-**Phase B — delete everything (only after the data is safe in DurianCloud):**
+**Phase B: delete everything.** Only after the data is safe in DurianCloud.
 
-1. In `terraform/cluster/s3.tf` and `ssm.tf` change `prevent_destroy = true` → `false`.
+1. In `terraform/cluster/s3.tf` and `ssm.tf`, change `prevent_destroy = true` → `false`.
 2. ```bash
-   scripts/ss terraform -chdir=terraform/cluster apply -var force_destroy_data=true
-   scripts/ss terraform -chdir=terraform/cluster destroy -var force_destroy_data=true
+   scripts/tf cluster apply -var force_destroy_data=true
+   scripts/tf cluster destroy -var force_destroy_data=true
    ```
-3. State bucket last: set `prevent_destroy = false` in `terraform/bootstrap/main.tf`,
-   empty the bucket (all versions) and `terraform -chdir=terraform/bootstrap destroy`.
+3. Last, the state bucket and KMS key:
+   1. Copy the state objects somewhere private first.
+   2. Set `prevent_destroy = false` in `terraform/bootstrap/main.tf`.
+   3. Move the bootstrap state back to local: delete `terraform/bootstrap/backend_override.tf`, then `terraform -chdir=terraform/bootstrap init -migrate-state`.
+   4. Empty the bucket (all versions), then `scripts/tf bootstrap destroy`. The KMS key waits 30 days before it is deleted.
+
+---
+
+## Still manual, and why
+
+| Step | Why it cannot be code (yet) |
+|---|---|
+| Owner sets the secret **values** in fy (§0, §6) | Only the owner holds them (KTMB robot account, Airwallex demo, Cloudflare token). Everything after `fy secret set` is scripted |
+| Age key creation + **offline backup** (§1) | A root credential must not be made or stored by the repo. KMS (§3) is the second way in |
+| Adding the KMS recipient (§3) | It puts the account id into the public repo: a lead decision (D-SOPS-KMS) |
+| Reviewing each `terraform apply` | Deliberate: cloud spend is lead-only. `TF_APPLY_ARGS=-auto-approve scripts/up` skips it |
+| Logto admin, apps, roles (§6) | Logto's first admin must sign up in the console, and its Management API needs an M2M app that only that admin can create. Later: `bootstrap.enable` in the lithium chart with an M2M key in SOPS |
+| tin **manual sync** (§7) | Fence: tin holds real KTMB seats, so a human reads the diff first |
+| Image tag pins (§5) | Release choice. It is a git commit (GitOps), not a console step. Kargo replaces it on DurianCloud |
+| ACM certificate fallback patch (§8.2) | Only if certificate discovery fails; the ARN holds the account id, so it stays out of git |
+| Alias certificate validation records (§8b) | The `durian.cloud` zone is outside the token's scope (snatcherseal.com only) and lives in two DNS providers |
+| Airwallex demo webhook (§8.4) | Airwallex dashboard only |
+| Teardown (§10) | Destructive and rare; ordered by hand on purpose |

@@ -1,5 +1,7 @@
-# The ONE Application applied by hand (RUNBOOK step 6). It points Argo CD at
-# gitops/clusters/raichu-emerald, which holds every other Application.
+# The ONE root Application. terraform/platform installs it (helm_release
+# "root", chart argocd-apps) from THIS file, so it stays the single source.
+# It points Argo CD at gitops/clusters/raichu-emerald, which holds every
+# other Application.
 apiVersion: argoproj.io/v1alpha1
 kind: Application
 metadata:

@@ -142,13 +142,15 @@ api:
       alb.ingress.kubernetes.io/listen-ports: '[{"HTTP":80},{"HTTPS":443}]'
       alb.ingress.kubernetes.io/ssl-redirect: "443"
       alb.ingress.kubernetes.io/healthcheck-path: /health/ready
+      # external-dns writes the Cloudflare CNAME (DNS-only); TTL 60 for quick cutovers.
+      external-dns.alpha.kubernetes.io/ttl: "60"
     hosts:
       - host: api.snatcherseal.com
         paths:
           - path: /
             pathType: Prefix
       # DurianCloud LPSM alias. Uncomment once the alias ACM cert is ISSUED
-      # (terraform var alias_domain; RUNBOOK step 10b), or the ALB has no cert for it.
+      # (terraform var alias_domain; RUNBOOK step 8b), or the ALB has no cert for it.
       # - host: api.zinc.nitrite.raichu.cluster.durian.cloud
       #   paths: [{ path: /, pathType: Prefix }]
     tls: [] # TLS ends at the ALB; ACM cert found by hostname (certificate discovery)

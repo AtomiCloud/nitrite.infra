@@ -6,7 +6,7 @@
 #
 # Service charts come straight from the PUBLIC nitrite.* repos; values come
 # from THIS repo ($values). The repos' own values.raichu.yaml is never used.
-# Pin targetRevision to a commit SHA once images are tagged (RUNBOOK step 7).
+# Pin targetRevision to a commit SHA once images are tagged (RUNBOOK step 5).
 ---
 apiVersion: argoproj.io/v1alpha1
 kind: Application
@@ -145,7 +145,7 @@ spec:
     server: https://kubernetes.default.svc
     namespace: nitrite
   # tin drives real KTMB holds: NO automated sync. A human presses Sync after
-  # reading the diff (RUNBOOK step 9).
+  # reading the diff (RUNBOOK step 7).
   syncPolicy:
     syncOptions: [CreateNamespace=false]
 ---

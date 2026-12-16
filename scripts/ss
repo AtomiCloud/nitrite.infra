@@ -2,19 +2,37 @@
 # Run any command as the SnatcherSeal AWS IAM user (owner's credits account).
 #
 #   scripts/ss aws sts get-caller-identity
-#   scripts/ss terraform -chdir=terraform/cluster plan
 #   scripts/ss kubectl get nodes
 #
 # Secrets come from `fy secret` by NAME; they are never written to disk or shown.
 # The Cloudflare DNS token (SNATCHERSEAL_CLOUDFLARE_DNS_TOKEN) is added when it
-# exists; terraform/cluster needs it, kubectl/aws do not. Output is masked by fy.
+# exists. Output is masked by fy.
+#
+# No fy here (another machine, CI, DurianCloud)? Then the command runs with the
+# AWS credentials already in the environment, plus the repo kubeconfig.
 set -euo pipefail
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$REPO_ROOT"
 
-ARGS=(-w SNATCHERSEAL_AWS_ACCESS_KEY_ID -w SNATCHERSEAL_AWS_SECRET_ACCESS_KEY)
-if fy secret ls --json | jq -e '.secrets[] | select(.name == "SNATCHERSEAL_CLOUDFLARE_DNS_TOKEN")' >/dev/null; then
-  ARGS+=(-w SNATCHERSEAL_CLOUDFLARE_DNS_TOKEN)
+if [[ "${SS_INNER:-}" == "1" ]]; then
+  exec "$@"
 fi
 
-exec fy secret use "${ARGS[@]}" -- "$REPO_ROOT/scripts/aws-env" "$@"
+HAVE=""
+if command -v fy >/dev/null 2>&1; then
+  HAVE="$(fy secret ls --json 2>/dev/null | jq -r '.secrets[].name' || true)"
+fi
+
+if grep -qx SNATCHERSEAL_AWS_ACCESS_KEY_ID <<<"$HAVE" && grep -qx SNATCHERSEAL_AWS_SECRET_ACCESS_KEY <<<"$HAVE"; then
+  ARGS=(-w SNATCHERSEAL_AWS_ACCESS_KEY_ID -w SNATCHERSEAL_AWS_SECRET_ACCESS_KEY)
+  if grep -qx SNATCHERSEAL_CLOUDFLARE_DNS_TOKEN <<<"$HAVE"; then
+    ARGS+=(-w SNATCHERSEAL_CLOUDFLARE_DNS_TOKEN)
+  fi
+  exec fy secret use "${ARGS[@]}" -- env SS_INNER=1 "$REPO_ROOT/scripts/aws-env" "$@"
+fi
+
+echo "scripts/ss: no SNATCHERSEAL_AWS_* fy secrets; using the ambient AWS credentials" >&2
+export AWS_REGION="${AWS_REGION:-ap-southeast-1}"
+export AWS_DEFAULT_REGION="$AWS_REGION"
+export KUBECONFIG="${KUBECONFIG_OVERRIDE:-$REPO_ROOT/.kube/config}" SS_INNER=1
+exec "$@"

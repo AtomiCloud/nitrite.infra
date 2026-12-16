@@ -27,7 +27,7 @@ ingress:
   className: alb
   hosts:
     - snatcherseal.com
-    # DurianCloud LPSM alias: uncomment once the alias cert is ISSUED (RUNBOOK 10b).
+    # DurianCloud LPSM alias: uncomment once the alias cert is ISSUED (RUNBOOK 8b).
     # - web.argon.nitrite.raichu.cluster.durian.cloud
   redirect:
     to: snatcherseal.com
@@ -37,3 +37,5 @@ ingress:
     alb.ingress.kubernetes.io/listen-ports: '[{"HTTP":80},{"HTTPS":443}]'
     alb.ingress.kubernetes.io/ssl-redirect: "443"
     alb.ingress.kubernetes.io/healthcheck-path: /api/health
+    # external-dns writes the Cloudflare CNAME (DNS-only); TTL 60 for quick cutovers.
+    external-dns.alpha.kubernetes.io/ttl: "60"

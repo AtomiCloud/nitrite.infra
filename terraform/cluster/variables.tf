@@ -69,7 +69,7 @@ variable "brand_domain" {
 }
 
 variable "brand_hostnames" {
-  description = "Public names on the shared ALB, relative to brand_domain. \"\" = the apex."
+  description = "Public names on the brand ACM certificate, relative to brand_domain. \"\" = the apex. The DNS records themselves come from external-dns (Ingress hosts)."
   type        = map(string)
   default = {
     site = ""     # argon (SnatcherSeal site)
@@ -77,18 +77,6 @@ variable "brand_hostnames" {
     auth = "auth" # lithium / Logto
     api  = "api"  # zinc
   }
-}
-
-variable "alb_dns_name" {
-  description = "DNS name of the shared ALB (kubectl -n nitrite get ingress). Empty = no Cloudflare traffic records yet (RUNBOOK step 10)."
-  type        = string
-  default     = ""
-}
-
-variable "cloudflare_proxied" {
-  description = "Orange-cloud the brand records. false = DNS-only (DurianCloud 'gray by default'; TLS ends at the ALB with ACM)."
-  type        = bool
-  default     = false
 }
 
 variable "alias_domain" {
@@ -126,7 +114,13 @@ variable "backup_retention_days" {
 }
 
 variable "force_destroy_data" {
-  description = "Final teardown only: allow terraform to empty and delete the store/backup buckets. Also requires removing the prevent_destroy blocks (RUNBOOK step 12 phase B)."
+  description = "Final teardown only: allow terraform to empty and delete the store/backup buckets. Also requires removing the prevent_destroy blocks (RUNBOOK step 10 phase B)."
   type        = bool
   default     = false
+}
+
+variable "cluster_admin_arns" {
+  description = "Extra IAM principals (users/roles) that get cluster-admin through EKS access entries, so someone other than the creator can run terraform/platform and kubectl. Do NOT list the IAM identity that created the cluster (it already has an entry). ARNs hold the account id: set this in the gitignored terraform.tfvars, never in git."
+  type        = list(string)
+  default     = []
 }

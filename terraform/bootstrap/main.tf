@@ -1,8 +1,9 @@
-# Bootstrap stack: the remote-state bucket and lock table for terraform/cluster.
+# Bootstrap stack: the remote-state bucket + lock table for every stack, and
+# the KMS key SOPS encrypts secrets/*.sops.yaml to (next to the age key).
 #
-# This stack keeps LOCAL state (terraform/bootstrap/terraform.tfstate, gitignored).
-# It owns only two tiny, protected resources; if the local state is lost they can
-# be re-adopted with `terraform import`. See RUNBOOK.md step 2.
+# First run keeps LOCAL state; scripts/tf then moves it INTO the bucket it
+# just made (key nitrite/raichu/bootstrap.tfstate) via a generated, gitignored
+# backend_override.tf, so no state lives only on one laptop. RUNBOOK step 2.
 
 terraform {
   required_version = ">= 1.11.0"
@@ -110,4 +111,25 @@ resource "aws_dynamodb_table" "lock" {
   lifecycle {
     prevent_destroy = true
   }
+}
+
+# KMS key that SOPS encrypts secrets/*.sops.yaml to, next to the age key
+# (secrets/.sops.yaml). Anyone with kms:Decrypt on it in this account can read
+# the secrets without the age key. The default key policy hands control to IAM
+# in this account. ~$1/month.
+resource "aws_kms_key" "sops" {
+  description             = "SOPS key for ${var.platform}.infra (${var.landscape}) secrets/*.sops.yaml"
+  enable_key_rotation     = true
+  deletion_window_in_days = 30
+  tags = {
+    "durian.cloud/module" = "sops"
+  }
+  lifecycle {
+    prevent_destroy = true
+  }
+}
+
+resource "aws_kms_alias" "sops" {
+  name          = "alias/${var.platform}-${var.landscape}-sops"
+  target_key_id = aws_kms_key.sops.key_id
 }

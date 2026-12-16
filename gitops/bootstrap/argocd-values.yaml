@@ -1,6 +1,5 @@
-# Argo CD, installed ONCE by hand (RUNBOOK step 6) with:
-#   helm upgrade --install argocd argo-cd --repo https://argoproj.github.io/argo-helm \
-#     --version 10.20.12 -n argocd --create-namespace -f gitops/bootstrap/argocd-values.yaml
+# Argo CD, installed by terraform/platform (helm_release "argocd", chart
+# argo-cd 10.20.12) with these values. No hand install.
 # After that, Argo CD manages everything else from git (gitops/clusters/raichu-emerald).
 #
 # Minimal on purpose: one replica of everything, no Dex, no notifications,
@@ -8,6 +7,12 @@
 
 global:
   domain: localhost:8080
+  # Argo CD must run BEFORE any workload NodePool exists (it is what creates
+  # one, gitops/platform/nodes). The only pool at that point is Auto Mode's
+  # built-in "system" pool, tainted CriticalAddonsOnly.
+  tolerations:
+    - key: CriticalAddonsOnly
+      operator: Exists
   podLabels:
     durian.cloud/landscape: raichu
     durian.cloud/platform: argocd
