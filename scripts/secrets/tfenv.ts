@@ -11,7 +11,7 @@
 //
 // Terraform ignores TF_VAR_s a stack does not declare, so every stack can use it.
 import { existsSync } from 'node:fs';
-import { AWS_ENV, TF_NAMESPACES, decrypt, defaultSecretsDir, files, usable } from './lib';
+import { TF_NAMESPACES, decrypt, defaultSecretsDir, files, sopsAwsEnv, usable } from './lib';
 
 export function tfEnv(dir: string = defaultSecretsDir, base: Record<string, string | undefined> = process.env): Record<string, string> {
   const f = files(dir);
@@ -20,13 +20,7 @@ export function tfEnv(dir: string = defaultSecretsDir, base: Record<string, stri
   for (const ns of TF_NAMESPACES) {
     for (const [k, v] of Object.entries(user[ns] ?? {})) if (usable(v)) env[`TF_VAR_${ns}_${k}`] = v;
   }
-  if (!base.AWS_ACCESS_KEY_ID && !base.AWS_PROFILE) {
-    for (const [k, name] of Object.entries(AWS_ENV)) {
-      const [ns, key] = k.split('.') as [string, string];
-      const v = user[ns]?.[key];
-      if (usable(v)) env[name] = v;
-    }
-  }
+  if (!base.AWS_ACCESS_KEY_ID && !base.AWS_PROFILE) Object.assign(env, sopsAwsEnv(user));
   const derived = decrypt(f.derived, dir);
   if (Object.keys(derived).length > 0) env.TF_VAR_derived_secrets = JSON.stringify(derived);
   return env;

@@ -42,6 +42,17 @@ export const AWS_ENV: Record<string, string> = {
 };
 
 /** fy secret name for a user key: cloudflare.dns_token -> SNATCHERSEAL_CLOUDFLARE_DNS_TOKEN. */
+/** AWS_* env from the SOPS aws.* keys: both or nothing (a half pair is useless). */
+export function sopsAwsEnv(user: Tree): Record<string, string> {
+  const env: Record<string, string> = {};
+  for (const [k, name] of Object.entries(AWS_ENV)) {
+    const [ns, key] = k.split('.') as [string, string];
+    const v = user[ns]?.[key];
+    if (usable(v)) env[name] = v;
+  }
+  return Object.keys(env).length === Object.keys(AWS_ENV).length ? env : {};
+}
+
 export const fyName = (key: string): string => `SNATCHERSEAL_${key.replace('.', '_').toUpperCase()}`;
 /** terraform variable for a user key: ktmb.email -> ktmb_email. */
 export const tfVar = (key: string): string => key.replace('.', '_');

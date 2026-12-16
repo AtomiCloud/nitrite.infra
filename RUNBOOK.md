@@ -16,9 +16,15 @@ Run everything from the repo root. Rules:
   AWS resources (cost money) are marked 💸.
 - AWS access goes through `scripts/ss`. It takes the owner's IAM key from `fy secret` by NAME
   (`SNATCHERSEAL_AWS_ACCESS_KEY_ID`, `SNATCHERSEAL_AWS_SECRET_ACCESS_KEY`).
-  It fails closed: no fy, a failed listing or a missing name STOPS it. To use the
-  shell's own AWS credentials (another machine, CI) you must opt in: `scripts/ss --ambient ...`
-  or `SS_AMBIENT=1` (also reaches `scripts/tf` and `scripts/up`). The key is never on disk, in argv or in git.
+  It fails closed: no fy, a failed listing or a missing name STOPS it. Without fy
+  you must opt in: `scripts/ss --ambient ...` or `SS_AMBIENT=1` (also reaches `scripts/tf`,
+  `scripts/kubeconfig` and `scripts/up`). Ambient mode uses the shell's `AWS_ACCESS_KEY_ID` /
+  `AWS_PROFILE`, else the SOPS `aws.*` deploy key, never blindly the machine's instance role
+  (on the devbox that is ANOTHER AWS account). Then `sts get-caller-identity` must match the
+  nitrite account, taken from the gitignored state-bucket name (`terraform/*/backend.hcl`,
+  local bootstrap state), else from the SOPS key itself, else `SS_EXPECT_ACCOUNT=<12 digits>`.
+  Any mismatch STOPS. The account id never goes into git (public repo). The key is never on
+  disk, in argv or in git.
 - Terraform always goes through `scripts/tf <stack>`. It adds the SOPS secrets as
   `TF_VAR_*` and writes the gitignored `backend.hcl` itself. The cluster stack
   refuses to run without `secrets/secrets.sops.yaml`.

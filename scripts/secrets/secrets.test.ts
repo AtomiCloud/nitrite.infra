@@ -7,7 +7,7 @@ import { copyFileSync, cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, sym
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { check, checkSopsFile } from './check';
-import { decrypt, files, repoRoot } from './lib';
+import { decrypt, encrypt, files, repoRoot } from './lib';
 import { renderConfig } from './recipients';
 import { seal, sealDec } from './seal';
 import { parseArgs, tfEnv } from './tfenv';
@@ -457,7 +457,7 @@ describe('stack wrappers and scripts/ss', () => {
       NITRITE_SECRETS_DIR: o.secretsDir ?? dir,
       ...o.env,
     };
-    for (const k of ['SS_INNER', 'TF_INNER', 'SS_AMBIENT', 'AWS_ACCESS_KEY_ID', 'AWS_PROFILE']) if (!(o.env && k in o.env)) delete env[k];
+    for (const k of ['SS_INNER', 'TF_INNER', 'SS_AMBIENT', 'SS_EXPECT_ACCOUNT', 'AWS_ACCESS_KEY_ID', 'AWS_PROFILE', 'AWS_SESSION_TOKEN', 'AWS_CONFIG_FILE', 'KUBECONFIG']) if (!(o.env && k in o.env)) delete env[k];
     return Bun.spawnSync(cmd, { cwd: repo, stdout: 'pipe', stderr: 'pipe', env });
   };
 
@@ -553,7 +553,7 @@ esac
   });
 
   t('ambient credentials only with --ambient or SS_AMBIENT=1', () => {
-    const env = { AWS_ACCESS_KEY_ID: 'ambient-id' };
+    const env = { AWS_ACCESS_KEY_ID: 'ambient-id', SS_EXPECT_ACCOUNT: '222222222222' };
     for (const [cmd, o] of [
       [[join(repo, 'scripts/ss'), '--ambient', ...probe], { fy: list([]), env }],
       [[join(repo, 'scripts/ss'), '--ambient', ...probe], { fy: null, env }],
@@ -568,6 +568,121 @@ esac
     const tf = run([join(repo, 'scripts/tf'), 'platform', 'plan'], { fy: null, env: { ...env, SS_AMBIENT: '1' } });
     expect(tf.exitCode).toBe(0);
     expect(tf.stdout.toString()).toContain('aws=ambient-id');
+  });
+
+  // Ambient mode (scripts/secrets/ambient.ts). The fake aws answers sts with a
+  // different account per credential: fy key 000.., SOPS key 111.., shell key
+  // 222.., NO key = the instance role 333.. (the devbox's OTHER account).
+  let awsDir = ''; // secrets dir whose secrets.sops.yaml HAS aws.*
+  const amb = (env: Record<string, string>, o: { fy?: string | null; secretsDir?: string; cmd?: string[] } = {}) =>
+    run(o.cmd ?? [join(repo, 'scripts/ss'), '--ambient', ...probe2], { fy: o.fy === undefined ? null : o.fy, secretsDir: o.secretsDir ?? awsDir, env });
+  const probe2 = ['bash', '-c', 'echo "aws=${AWS_ACCESS_KEY_ID:-none} cfg=${AWS_CONFIG_FILE:-unset} kube=${KUBECONFIG##*/} inner=${SS_INNER:-}"'];
+  const clearState = () => {
+    for (const s of ['bootstrap', 'cluster', 'platform'])
+      for (const f of ['backend.hcl', 'terraform.tfstate', 'backend_override.tf']) rmSync(join(repo, 'terraform', s, f), { force: true });
+  };
+  const backend = (stack: string, acct: string) =>
+    writeFileSync(join(repo, 'terraform', stack, 'backend.hcl'), `bucket = "nitrite-raichu-tfstate-${acct}"\n`);
+
+  beforeAll(() => {
+    if (!haveTools) return;
+    awsDir = mkdtempSync(join(root, 'aws-secrets-'));
+    copyFileSync(files(dir).config, files(awsDir).config);
+    encrypt({ aws: { access_key_id: 'sops-key-id', secret_access_key: 'sops-secret' }, cloudflare: { dns_token: 'cf' } }, files(awsDir).user, awsDir);
+    const aws = `case "$1 $2" in
+  "sts get-caller-identity")
+    case "\${AWS_ACCESS_KEY_ID:-}" in
+      fake-id) echo 000000000000 ;;
+      sops-key-id) echo 111111111111 ;;
+      ambient-id) echo 222222222222 ;;
+      broken-id) echo "An error occurred (InvalidClientTokenId)" >&2; exit 254 ;;
+      "") echo 333333333333 ;;
+      *) exit 99 ;;
+    esac ;;
+  "s3api head-object"|"s3api head-bucket") echo "An error occurred (404) when calling the operation: Not Found" >&2; exit 254 ;;
+  *) exit 64 ;;
+esac
+`;
+    for (const d of ['bin', 'nofy']) writeFileSync(join(fake, d, 'aws'), `#!/usr/bin/env bash\n${aws}`, { mode: 0o755 });
+  });
+
+  t('ambient with NO AWS env uses the SOPS aws.* key, never the instance role', () => {
+    clearState();
+    const r = amb({ SS_AMBIENT: '1' }, { cmd: [join(repo, 'scripts/ss'), ...probe2] });
+    expect(r.stderr.toString()).toContain('SOPS aws.* deploy key, account …1111');
+    expect(r.exitCode).toBe(0);
+    expect(r.stdout.toString().trim()).toBe('aws=sops-key-id cfg=/dev/null kube=config inner=1');
+    expect(r.stderr.toString()).not.toContain('sops-secret');
+    // a stale session token / profile from the shell never rides along
+    const s = amb({ AWS_SESSION_TOKEN: 'stale' }, { cmd: [join(repo, 'scripts/ss'), '--ambient', 'bash', '-c', 'echo "tok=${AWS_SESSION_TOKEN:-none}"'] });
+    expect(s.stdout.toString().trim()).toBe('tok=none');
+  });
+
+  t('ambient refuses when neither the shell nor SOPS has a key (instance role = other account)', () => {
+    clearState();
+    const r = amb({}, { secretsDir: dir }); // dir: sealed secrets WITHOUT aws.*
+    expect(r.exitCode).toBe(1);
+    expect(r.stdout.toString()).toBe('');
+    expect(r.stderr.toString()).toContain('instance role is never used blindly');
+  });
+
+  t('ambient guard: the account must equal the state bucket account', () => {
+    clearState();
+    backend('bootstrap', '111111111111');
+    expect(amb({}).exitCode).toBe(0); // SOPS key, account 111 = bootstrap bucket
+    const wrong = amb({ AWS_ACCESS_KEY_ID: 'ambient-id' }); // shell key, account 222
+    expect(wrong.exitCode).toBe(1);
+    expect(wrong.stdout.toString()).toBe('');
+    expect(wrong.stderr.toString()).toContain('account …2222, but the bootstrap state bucket says …1111');
+    expect(wrong.stderr.toString()).not.toContain('111111111111'); // only the last 4 digits
+    // bootstrap state (before `migrate`) is a source too
+    clearState();
+    writeFileSync(join(repo, 'terraform/bootstrap/terraform.tfstate'), '{"resources":[{"instances":[{"attributes":{"bucket":"nitrite-raichu-tfstate-222222222222"}}]}]}');
+    expect(amb({}).stderr.toString()).toContain('account …1111, but the bootstrap state bucket says …2222');
+    expect(amb({ AWS_ACCESS_KEY_ID: 'ambient-id' }).exitCode).toBe(0);
+    // cluster/platform backend.hcl when bootstrap has nothing local
+    clearState();
+    backend('cluster', '222222222222');
+    expect(amb({}).exitCode).toBe(1);
+    expect(amb({ AWS_ACCESS_KEY_ID: 'ambient-id' }).stdout.toString()).toContain('aws=ambient-id');
+  });
+
+  t('ambient guard without local state: the SOPS key account, or SS_EXPECT_ACCOUNT', () => {
+    clearState();
+    // shell key for another account than the SOPS key: refused
+    const r = amb({ AWS_ACCESS_KEY_ID: 'ambient-id' });
+    expect(r.exitCode).toBe(1);
+    expect(r.stderr.toString()).toContain('but the SOPS aws.* key says …1111');
+    // no SOPS key and no state: needs SS_EXPECT_ACCOUNT
+    expect(amb({ AWS_ACCESS_KEY_ID: 'ambient-id' }, { secretsDir: dir }).stderr.toString()).toContain('Set SS_EXPECT_ACCOUNT');
+    const ok = amb({ AWS_ACCESS_KEY_ID: 'ambient-id', SS_EXPECT_ACCOUNT: '222222222222' }, { secretsDir: dir });
+    expect(ok.exitCode).toBe(0);
+    expect(ok.stdout.toString()).toContain('aws=ambient-id cfg=unset'); // shell creds are left as they are
+    expect(amb({ AWS_ACCESS_KEY_ID: 'ambient-id', SS_EXPECT_ACCOUNT: 'nope' }, { secretsDir: dir }).stderr.toString()).toContain('not a 12-digit');
+    // SS_EXPECT_ACCOUNT beats the state files
+    backend('bootstrap', '111111111111');
+    expect(amb({ SS_EXPECT_ACCOUNT: '222222222222' }).exitCode).toBe(1);
+    // a key that does not work is refused, not retried with something else
+    clearState();
+    const broken = amb({ AWS_ACCESS_KEY_ID: 'broken-id', SS_EXPECT_ACCOUNT: '222222222222' });
+    expect(broken.exitCode).toBe(1);
+    expect(broken.stderr.toString()).toContain('InvalidClientTokenId');
+  });
+
+  t('ambient through the wrappers: scripts/tf and scripts/kubeconfig-style nesting', () => {
+    clearState();
+    const tf = run([join(repo, 'scripts/tf'), 'platform', 'plan'], { fy: null, secretsDir: awsDir, env: { SS_AMBIENT: '1' } });
+    expect(tf.stderr.toString()).toContain('account …1111');
+    expect(tf.exitCode).toBe(0);
+    expect(tf.stdout.toString()).toContain('TF stack=platform args=plan');
+    expect(tf.stdout.toString()).toContain('aws=sops-key-id');
+    // the wrong account never reaches terraform
+    clearState();
+    backend('bootstrap', '222222222222');
+    const bad = run([join(repo, 'scripts/tf'), 'platform', 'plan'], { fy: null, secretsDir: awsDir, env: { SS_AMBIENT: '1' } });
+    expect(bad.exitCode).toBe(1);
+    expect(bad.stdout.toString()).not.toContain('TF stack');
+    clearState();
   });
 });
 
