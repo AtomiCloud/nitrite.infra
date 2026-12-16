@@ -120,7 +120,7 @@ spec:
     # Published chart (public OCI, anonymous pull). Bump with the image tag.
     - repoURL: ghcr.io/atomicloud/nitrite.helium
       chart: root-chart
-      targetRevision: 1.22.0 # chart-version:helium (= image tag without a leading "v")
+      targetRevision: 1.22.1 # chart-version:helium (= image tag without a leading "v")
       helm:
         releaseName: helium
         valueFiles: [$values/gitops/nitrite/values/helium.yaml]
