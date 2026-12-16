@@ -182,6 +182,10 @@ Order:
 6. `nitrite-data` (0): CNPG, Dragonfly, cache passwords, lithium's `DB_URL`.
 7. The apps. Each service's env Secret is an ExternalSecret inside its own app
    (`gitops/nitrite/secrets/<svc>`, wave −1 of that app). So nothing in an earlier wave waits on Logto.
+   In `nitrite-lithium`, the Sync hook Job `lithium-connect-grant` (wave 5, `gitops/nitrite/lithium`)
+   runs after `lithium-setup` seeds the Logto tenant roles and grants `CONNECT ON DATABASE logto`
+   to `logto_tenant_logto` (no hand step). If Logto logs "User does not have CONNECT privilege",
+   check that Job: `scripts/ss kubectl -n nitrite logs job/lithium-connect-grant`.
 
 ## 5. Image tags
 

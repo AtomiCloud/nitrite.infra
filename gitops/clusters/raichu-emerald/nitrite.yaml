@@ -56,6 +56,11 @@ spec:
     - repoURL: https://github.com/AtomiCloud/nitrite.infra.git
       targetRevision: main
       ref: values
+    # Logto DB CONNECT grant for its tenant roles (Sync hook, wave 5: after
+    # lithium-setup, before Logto starts). From-scratch builds need no hand step.
+    - repoURL: https://github.com/AtomiCloud/nitrite.infra.git
+      targetRevision: main
+      path: gitops/nitrite/lithium
   destination:
     server: https://kubernetes.default.svc
     namespace: nitrite
