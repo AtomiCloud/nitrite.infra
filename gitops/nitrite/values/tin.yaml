@@ -66,6 +66,12 @@ appSettings: &appSettings
     LIVE:
       ssl: false
       endpoints: { 0: "tin-livecache:6379" }
+    # Durable tin state (claims, pay markers, outbox), NON-evicting Dragonfly.
+    # tin 1.60.0 only checks it is a valid host:port and never opens it (it
+    # opens just the caches each command needs); tin PR 20 reads it.
+    STATE:
+      ssl: false
+      endpoints: { 0: "tin-statecache:6379" }
   auth:
     logto:
       tokenEndpoint: https://auth.snatcherseal.com/oidc/token
