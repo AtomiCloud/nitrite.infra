@@ -4,7 +4,7 @@
 import { describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { KEYS, UNSET } from './provision';
+import { KEYS } from './provision';
 
 const root = join(import.meta.dir, '../../../..');
 const docs = (rel: string): any[] =>
@@ -18,26 +18,27 @@ const find = (rel: string, kind: string, name: string) => {
   return d;
 };
 
-describe('Secret nitrite-logto-apps', () => {
-  const s = find('gitops/nitrite/lithium/logto-apps-secret.yaml', 'Secret', 'nitrite-logto-apps');
-
-  test('created with exactly the provisioner KEYS, every one the "__UNSET__" placeholder', () => {
-    expect(Object.keys(s.data).sort()).toEqual([...KEYS].sort());
-    for (const v of Object.values(s.data)) expect(Buffer.from(String(v), 'base64').toString()).toBe(UNSET);
-    expect(s.metadata.annotations['argocd.argoproj.io/sync-options']).toContain('Prune=false');
-  });
-
-  test('Argo never puts the placeholders back (ignore /data + RespectIgnoreDifferences)', () => {
-    const app = find('gitops/clusters/raichu-emerald/nitrite.yaml', 'Application', 'nitrite-lithium');
-    expect(app.spec.ignoreDifferences).toContainEqual({ kind: 'Secret', name: 'nitrite-logto-apps', jsonPointers: ['/data'] });
-    expect(app.spec.syncPolicy.syncOptions).toContain('RespectIgnoreDifferences=true');
-    expect(app.spec.sources.some((x: any) => x.path === 'gitops/nitrite/lithium')).toBe(true);
-  });
-
-  test('kustomization ships every manifest and the script', () => {
+describe('Secret nitrite-logto-apps: never rendered by Argo', () => {
+  test('no manifest in the repo renders it (an Argo sync would reset its data)', () => {
     const k = Bun.YAML.parse(readFileSync(join(root, 'gitops/nitrite/lithium/kustomization.yaml'), 'utf8')) as any;
-    expect(k.resources.sort()).toEqual(['connect-grant.yaml', 'logto-apps-secret.yaml', 'provisioner/job.yaml', 'provisioner/rbac.yaml']);
+    expect(k.resources.sort()).toEqual(['connect-grant.yaml', 'provisioner/job.yaml', 'provisioner/rbac.yaml', 'provisioner/seed-job.yaml']);
     expect(k.configMapGenerator[0].files).toEqual(['provisioner/provision.ts']);
+    const all = Bun.spawnSync(['git', '-C', root, 'grep', '-l', '-E', 'name: nitrite-logto-apps$', '--', 'gitops']).stdout.toString().trim();
+    expect(all).toBe('');
+  });
+
+  test('the seed hook creates it at wave -1 (before every reader), create-if-missing only', () => {
+    const seed = find('gitops/nitrite/lithium/provisioner/seed-job.yaml', 'Job', 'lithium-logto-apps-seed');
+    expect(seed.metadata.annotations['argocd.argoproj.io/hook']).toBe('Sync');
+    expect(seed.metadata.annotations['argocd.argoproj.io/sync-wave']).toBe('-1');
+    expect(seed.spec.template.spec.containers[0].command).toEqual(['bun', '/provisioner/provision.ts', 'seed']);
+    expect(seed.spec.template.spec.serviceAccountName).toBe('lithium-provisioner');
+  });
+
+  test('nitrite-lithium no longer relies on ignoreDifferences for it', () => {
+    const app = find('gitops/clusters/raichu-emerald/nitrite.yaml', 'Application', 'nitrite-lithium');
+    expect(JSON.stringify(app.spec.ignoreDifferences ?? [])).not.toContain('nitrite-logto-apps');
+    expect(app.spec.sources.some((x: any) => x.path === 'gitops/nitrite/lithium')).toBe(true);
   });
 });
 
@@ -99,11 +100,19 @@ describe('provisioner Job + RBAC', () => {
     expect(env.SIGN_IN_MODE).toBe('SignIn');
   });
 
-  test('may only get/patch its Secret and patch the consumer ExternalSecrets, by name; never create', () => {
+  test('may get/patch its Secret by name, create (pinned by admission policy), patch the consumer ExternalSecrets', () => {
     expect(role.rules).toEqual([
       { apiGroups: [''], resources: ['secrets'], resourceNames: [env.TARGET_SECRET], verbs: ['get', 'patch'] },
+      { apiGroups: [''], resources: ['secrets'], verbs: ['create'] },
       { apiGroups: ['external-secrets.io'], resources: ['externalsecrets'], resourceNames: env.CONSUMERS.split(','), verbs: ['patch'] },
     ]);
+    const vap = find('gitops/platform/config/secrets.yaml', 'ValidatingAdmissionPolicy', 'lithium-provisioner-secret-create-only');
+    const bind = find('gitops/platform/config/secrets.yaml', 'ValidatingAdmissionPolicyBinding', 'lithium-provisioner-secret-create-only');
+    expect(vap.spec.matchConstraints.resourceRules[0]).toMatchObject({ resources: ['secrets'], operations: ['CREATE'] });
+    expect(vap.spec.matchConditions[0].expression).toContain('system:serviceaccount:nitrite:lithium-provisioner');
+    expect(vap.spec.validations[0].expression).toContain(`object.metadata.name == "${env.TARGET_SECRET}"`);
+    expect(vap.spec.validations[1].expression).toContain("object.type == 'Opaque'");
+    expect(bind.spec).toEqual({ policyName: vap.metadata.name, validationActions: ['Deny'] });
   });
 
   test('its ExternalSecret patch is held to the force-sync annotation (ValidatingAdmissionPolicy)', () => {

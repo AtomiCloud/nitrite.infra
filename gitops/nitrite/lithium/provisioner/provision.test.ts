@@ -15,6 +15,7 @@ import {
   USER_JWT_SCRIPT,
   deliver,
   desired,
+  ensureSecret,
   main,
   reconcile,
 } from './provision';
@@ -147,6 +148,7 @@ class FakeLogto {
 class FakeKube {
   secret: Record<string, string> | undefined;
   annotations: Record<string, string> = {};
+  createdLabels: Record<string, string> | undefined;
   failing = new Set<string>(); // ExternalSecrets whose PATCH answers 500
   externalSecrets: Record<string, Record<string, string>> = {};
   calls: Call[] = [];
@@ -164,6 +166,14 @@ class FakeKube {
     this.calls.push({ method, path: u.pathname, body });
     expect(init.headers.authorization).toBe('Bearer sa-token');
     const json = (v: any, status = 200) => new Response(JSON.stringify(v), { status });
+    if (u.pathname === '/api/v1/namespaces/nitrite/secrets' && method === 'POST') {
+      if (this.secret) return json({}, 409);
+      expect(body.type).toBe('Opaque');
+      expect(body.metadata.name).toBe('nitrite-logto-apps');
+      this.secret = { ...body.data };
+      this.createdLabels = body.metadata.labels;
+      return json(body, 201);
+    }
     if (u.pathname === '/api/v1/namespaces/nitrite/secrets/nitrite-logto-apps') {
       if (!this.secret) return json({}, 404);
       if (method === 'GET') return json({ data: this.secret, metadata: { annotations: { ...this.annotations } } });
@@ -380,10 +390,65 @@ describe('deliver (Kubernetes)', () => {
     expect(k.plain().TIN_CLIENT_SECRET).toBe('rotated');
   });
 
-  test('missing Secret is an error (Argo creates it; the Job may not)', async () => {
+  test('deliver alone never creates the Secret (ensureSecret does, first)', async () => {
     const k = new FakeKube(undefined);
-    await expect(deliver(new Kube('https://k', 'sa-token', 'nitrite', k.fetch as any), 'nitrite-logto-apps', creds, [], () => {})).rejects.toThrow(/created by Argo/);
+    await expect(deliver(new Kube('https://k', 'sa-token', 'nitrite', k.fetch as any), 'nitrite-logto-apps', creds, [], () => {})).rejects.toThrow(/not found/);
     expect(k.calls.some((c) => c.method === 'POST')).toBe(false);
+  });
+});
+
+describe('ensureSecret (seed hook: Argo never renders the Secret)', () => {
+  const kube = (k: FakeKube) => new Kube('https://k', 'sa-token', 'nitrite', k.fetch as any);
+
+  test('missing: created Opaque with "__UNSET__" in every key', async () => {
+    const k = new FakeKube(undefined);
+    expect(await ensureSecret(kube(k), 'nitrite-logto-apps', () => {})).toBe('created');
+    expect(k.plain()).toEqual(placeholder());
+    expect(k.createdLabels?.['durian.cloud/service']).toBe('lithium');
+  });
+
+  test('present with real values: NOTHING written (every sync is a no-op)', async () => {
+    const real = Object.fromEntries(KEYS.map((x) => [x, `real-${x}`]));
+    const k = new FakeKube(real);
+    expect(await ensureSecret(kube(k), 'nitrite-logto-apps', () => {})).toBe('present');
+    expect(k.calls.map((c) => c.method)).toEqual(['GET']);
+    expect(k.plain()).toEqual(real);
+  });
+
+  test('present but still Argo-tracked (the PR 22 Secret): drops ONLY the Argo annotations, data untouched', async () => {
+    const real = Object.fromEntries(KEYS.map((x) => [x, `real-${x}`]));
+    const k = new FakeKube(real);
+    k.annotations = {
+      'argocd.argoproj.io/tracking-id': 'nitrite-lithium:/Secret:nitrite/nitrite-logto-apps',
+      'argocd.argoproj.io/sync-wave': '-1',
+      'argocd.argoproj.io/sync-options': 'ServerSideApply=true,Prune=false',
+      'keep.me/too': 'yes',
+    };
+    expect(await ensureSecret(kube(k), 'nitrite-logto-apps', () => {})).toBe('untracked');
+    expect(k.annotations).toEqual({ 'keep.me/too': 'yes' });
+    expect(k.plain()).toEqual(real);
+    const patch = k.calls.find((c) => c.method === 'PATCH')!;
+    expect(patch.body.data).toBeUndefined();
+    // and the next sync is a pure read
+    k.calls = [];
+    expect(await ensureSecret(kube(k), 'nitrite-logto-apps', () => {})).toBe('present');
+    expect(k.calls.map((c) => c.method)).toEqual(['GET']);
+  });
+
+  test('race: created by someone else meanwhile (409) is fine', async () => {
+    const k = new FakeKube(undefined);
+    const orig = k.fetch;
+    let first = true;
+    k.fetch = async (url: string, init: any = {}) => {
+      if (first && (init.method ?? 'GET') === 'GET') {
+        first = false;
+        k.secret = { SITE_APP_ID: Buffer.from('x').toString('base64') }; // appears right after our GET
+        return new Response('{}', { status: 404 });
+      }
+      return orig(url, init);
+    };
+    expect(await ensureSecret(new Kube('https://k', 'sa-token', 'nitrite', k.fetch as any), 'nitrite-logto-apps', () => {})).toBe('present');
+    expect(k.plain()).toEqual({ SITE_APP_ID: 'x' });
   });
 });
 
@@ -406,13 +471,15 @@ describe('main (end to end, fakes)', () => {
       SA_DIR: sa,
     };
     const { lines, log } = quiet();
-    await main(env, both as any, log);
+    await main(env, both as any, log, 'seed'); // sync 1, wave -1 (Secret exists already here)
+    await main(env, both as any, log, 'provision'); // sync 1, PostSync
     expect(Object.values(k.plain()).every((v) => v !== UNSET)).toBe(true);
     expect(k.plain().TIN_CLIENT_ID).toBe(f.apps.find((a) => a.name === 'nitrite-tin').id);
 
     const { lines: again, log: log2 } = quiet();
     k.calls = [];
-    await main(env, both as any, log2);
+    await main(env, both as any, log2, 'seed'); // sync 2
+    await main(env, both as any, log2, 'provision');
     expect(again).toContain('Logto reconciled (0 write(s))');
     expect(again).toContain('Secret nitrite-logto-apps already up to date');
     expect(k.calls.filter((c) => c.method !== 'GET')).toEqual([]);

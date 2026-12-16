@@ -1,6 +1,7 @@
 # Logto as code (RUNBOOK 6): a PostSync hook of nitrite-lithium, so it runs on
 # EVERY sync, after the chart's Jobs (setup 4, bootstrap-m2m + migrate 5) and
-# once the Logto Deployment (6) is healthy. Idempotent: objects are matched by
+# once the Logto Deployment (6) is healthy. Secret nitrite-logto-apps already
+# exists by then (seed-job.yaml, wave -1). Idempotent: objects are matched by
 # name, a rerun with nothing to change makes no write and rolls nothing.
 # Script: provisioner/provision.ts (tests: provision.test.ts, run in CI).
 apiVersion: batch/v1

@@ -155,7 +155,7 @@ The cookie secret, the email token key and the tin encryptor key are safe to rot
 | k8s `zinc-maindb-app`, `lithium-maindb-app` | Postgres users `zinc`, `logto` (+ `uri`) | CNPG |
 | k8s `nitrite-cache-passwords` (`MAINCACHE`, `STREAMCACHE`, `LIVECACHE`), `nitrite-statecache-password` (`STATECACHE`) | Dragonfly passwords | ESO Password generator, created once |
 | k8s `lithium-bootstrap-m2m` (`LOGTO_M2M_APP_ID` fixed `nitriteprovisionerm2m`, `LOGTO_M2M_APP_SECRET`) | Logto bootstrap master M2M (Management API access) | ESO Password generator, created once; seeded into Logto by the chart Job `lithium-bootstrap-m2m` |
-| k8s `nitrite-logto-apps` (`SITE_APP_ID/SECRET`, `TIN_CLIENT_ID/SECRET`, `HELIUM_CLIENT_ID/SECRET`) | Logto app creds for argon + zinc audience, tin, helium | Argo creates it with `__UNSET__`; the `lithium-provisioner` Job writes the real values (RUNBOOK 6). Read via the `local` store |
+| k8s `nitrite-logto-apps` (`SITE_APP_ID/SECRET`, `TIN_CLIENT_ID/SECRET`, `HELIUM_CLIENT_ID/SECRET`) | Logto app creds for argon + zinc audience, tin, helium | the `lithium-logto-apps-seed` hook creates it with `__UNSET__` if missing (Argo never renders it); the `lithium-provisioner` Job writes the real values (RUNBOOK 6). Read via the `local` store |
 | k8s `lithium-redis` | Logto's own cache URL | lithium chart |
 | k8s `argocd-initial-admin-secret` | Argo CD admin | Argo CD |
 

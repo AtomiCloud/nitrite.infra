@@ -2,17 +2,19 @@
 # Argo CD builds this directory with kustomize because this file exists.
 #
 #   connect-grant.yaml       Sync hook, wave 5: CONNECT for Logto's tenant roles
-#   logto-apps-secret.yaml   Secret nitrite-logto-apps, created ONCE with
-#                            "__UNSET__" placeholders (Argo ignores its data after)
-#   provisioner/             PostSync hook: Logto API resource, roles, apps and JWT
-#                            claims as code, then the app creds into that Secret
+#   provisioner/seed-job     Sync hook, wave -1: creates Secret nitrite-logto-apps
+#                            with "__UNSET__" placeholders IF MISSING (Argo never
+#                            renders that Secret, so a sync can't reset it)
+#   provisioner/job          PostSync hook: Logto API resource, roles, apps, JWT
+#                            claims and sign-in experience as code, then the
+#                            creds into that Secret
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 namespace: nitrite
 resources:
   - connect-grant.yaml
-  - logto-apps-secret.yaml
   - provisioner/rbac.yaml
+  - provisioner/seed-job.yaml
   - provisioner/job.yaml
 # The script is mounted from a ConfigMap. The name gets a content hash, so an
 # edited script is a new ConfigMap and the Job always runs the committed code.
