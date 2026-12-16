@@ -206,7 +206,7 @@ git commit -am "pin image tags" && git push
 | Order | What | Where |
 |---|---|---|
 | nitrite-data, wave −5 | Secret `lithium-bootstrap-m2m`: fixed app id `nitriteprovisionerm2m` + a secret **generated in-cluster once** (ESO Password, `CreatedOnce`) | `gitops/nitrite/data/secrets.yaml` |
-| lithium, wave −1 | Secret `nitrite-logto-apps`, every key `__UNSET__` (created once; Argo ignores its data afterwards) | `gitops/nitrite/lithium/logto-apps-secret.yaml` |
+| lithium, wave −1 | Sync hook Job `lithium-logto-apps-seed` creates Secret `nitrite-logto-apps` with every key `__UNSET__` **only if it is missing**. Argo never renders that Secret, so no sync can reset it | `gitops/nitrite/lithium/provisioner/seed-job.yaml` |
 | lithium, wave 5 | chart Job `lithium-bootstrap-m2m` DB-seeds that M2M app with Logto's **"Logto Management API access"** role | `values/lithium.yaml` `bootstrap` |
 | lithium, PostSync | Job `lithium-provisioner` (bun, pinned) upserts the objects below **by name**, then writes the ids/secrets into `nitrite-logto-apps` | `gitops/nitrite/lithium/provisioner/` |
 

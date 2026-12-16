@@ -1,6 +1,9 @@
-# lithium-provisioner may touch exactly two things, both by NAME:
-#   - Secret nitrite-logto-apps: get + patch (no create: "create secrets" could
-#     mint a token for any service account in the namespace)
+# lithium-provisioner may touch exactly two things:
+#   - Secret nitrite-logto-apps: get + patch by name, and create. RBAC cannot
+#     limit "create" to a name, and a free "create secrets" could mint a token
+#     for any service account, so the ValidatingAdmissionPolicy
+#     lithium-provisioner-secret-create-only (gitops/platform/config/secrets.yaml)
+#     lets this SA create ONLY an Opaque Secret named nitrite-logto-apps.
 #   - the consumer ExternalSecrets: patch, and ONLY the ESO "force-sync"
 #     annotation (ValidatingAdmissionPolicy lithium-provisioner-force-sync-only,
 #     gitops/platform/config/secrets.yaml; RBAC alone cannot narrow a patch)
@@ -35,6 +38,9 @@ rules:
     resources: [secrets]
     resourceNames: [nitrite-logto-apps]
     verbs: [get, patch]
+  - apiGroups: [""]
+    resources: [secrets]
+    verbs: [create] # name + type pinned by the admission policy above
   - apiGroups: [external-secrets.io]
     resources: [externalsecrets]
     resourceNames: [zinc, argon, tin, helium]

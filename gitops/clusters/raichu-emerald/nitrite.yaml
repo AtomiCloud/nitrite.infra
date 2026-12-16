@@ -56,9 +56,10 @@ spec:
     - repoURL: https://github.com/AtomiCloud/nitrite.infra.git
       targetRevision: main
       ref: values
-    # kustomize dir: the Logto DB CONNECT grant (Sync hook, wave 5), Secret
-    # nitrite-logto-apps (placeholders) and the lithium-provisioner (PostSync:
-    # API resource, roles, apps, JWT claims; then the creds into that Secret).
+    # kustomize dir: the Logto DB CONNECT grant (Sync hook, wave 5), the
+    # nitrite-logto-apps seed (Sync hook, wave -1: create-if-missing) and the
+    # lithium-provisioner (PostSync: API resource, roles, apps, JWT claims,
+    # sign-in experience; then the creds into that Secret).
     # From-scratch builds need no hand step (RUNBOOK 6).
     - repoURL: https://github.com/AtomiCloud/nitrite.infra.git
       targetRevision: main
@@ -66,16 +67,11 @@ spec:
   destination:
     server: https://kubernetes.default.svc
     namespace: nitrite
-  # nitrite-logto-apps is created from git with "__UNSET__" placeholders, then
-  # the provisioner writes the real creds. Argo must never put the placeholders
-  # back: ignore its data, and keep the live data when syncing.
-  ignoreDifferences:
-    - kind: Secret
-      name: nitrite-logto-apps
-      jsonPointers: [/data]
+  # Secret nitrite-logto-apps is NOT rendered by this app (hooks create and fill
+  # it), so no sync can reset it. ignoreDifferences + RespectIgnoreDifferences
+  # did NOT stop Argo from re-applying its placeholders (PR 22, 2nd sync).
   syncPolicy:
     automated: { prune: true, selfHeal: true }
-    syncOptions: [RespectIgnoreDifferences=true]
     # Auto-sync never retries the same commit on its own: without this, one
     # failed lithium-provisioner run (e.g. an image pull hiccup) would leave the
     # consumers on "__UNSET__" until a human syncs.

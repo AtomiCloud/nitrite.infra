@@ -287,11 +287,20 @@ writing SSM through a Pod Identity role. That needs a new IAM role with `ssm:Put
 would make a round trip out of the cluster and back for nothing. The `logto.*` SOPS keys,
 terraform variables and their 7 SSM parameters are removed.
 
-- Argo creates `nitrite-logto-apps` once with `__UNSET__` (so nothing waits on Logto) and
-  then ignores its data (`ignoreDifferences` + `RespectIgnoreDifferences`, server-side
-  apply so no last-applied annotation copies a value). The Job may only get/patch that one
-  Secret and patch the consumer ExternalSecrets; it can NOT create Secrets (that would let
-  it mint a token for any service account in the namespace).
+- **Argo never renders `nitrite-logto-apps`.** (First try: Argo rendered it with
+  `__UNSET__` and ignored its data via `ignoreDifferences` + `RespectIgnoreDifferences`.
+  On the live cluster a second sync still re-applied the placeholders, which the
+  provisioner then had to rewrite, rolling zinc/argon. In kind it held, so it depends on
+  timing/cache: not a safe base.) Now a Sync hook Job at wave −1 (`lithium-logto-apps-seed`,
+  same script, `seed` mode) creates it with `__UNSET__` ONLY IF MISSING, so nothing waits on
+  Logto, and never touches existing data. It also dropped Argo's tracking annotation from the
+  old Argo-rendered Secret (one-time; its live `Prune=false` stopped the prune). Every sync is
+  a pure read of that Secret (proved in kind with Argo CD v3.6.6, see PR).
+- The Job may get/patch that one Secret by name, patch the consumer ExternalSecrets, and
+  create Secrets. RBAC cannot pin a name on create, and a free create could mint a
+  service-account token, so a ValidatingAdmissionPolicy lets this SA create ONLY an Opaque
+  Secret named `nitrite-logto-apps` in `nitrite`. A second policy limits its ExternalSecret
+  patches to the `force-sync` annotation.
 - On a change it force-syncs the consumer ExternalSecrets; Reloader rolls zinc/argon. tin is
   never rolled (fence). A rerun with nothing to change writes nothing.
 - Admin/owner role assignment to real people stays a human act.

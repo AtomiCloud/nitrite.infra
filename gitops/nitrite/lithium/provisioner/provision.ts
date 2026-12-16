@@ -1,7 +1,8 @@
 #!/usr/bin/env bun
 // Logto provisioner for SnatcherSeal (nitrite-lithium, Argo PostSync hook).
 //
-//   bun provision.ts            # reconcile Logto, deliver the app creds
+//   bun provision.ts            # reconcile Logto, deliver the app creds (PostSync)
+//   bun provision.ts seed       # only make sure Secret nitrite-logto-apps exists (Sync hook, wave -1)
 //
 // 1. Waits for Logto, then gets a Management API token with the bootstrap
 //    master M2M (Secret lithium-bootstrap-m2m, DB-seeded by the chart's
@@ -14,16 +15,22 @@
 //    zinc authorises on; same scripts as zinc infra/local/logto/seed.ts), and
 //    the sign-in experience: SIGN_IN_MODE (default SignIn = no self-signup),
 //    the SnatcherSeal brand colour, and "SnatcherSeal" as nitrite-site's name.
-// 3. Writes the app ids + secrets into Secret nitrite-logto-apps (created by
-//    Argo with "__UNSET__" placeholders; this Job may only get/patch it), and
-//    when they changed, force-syncs the consumer ExternalSecrets so zinc and
-//    argon roll (Reloader) without waiting for the 1h refresh.
+// 3. Writes the app ids + secrets into Secret nitrite-logto-apps, and when they
+//    changed, force-syncs the consumer ExternalSecrets so zinc and argon roll
+//    (Reloader) without waiting for the 1h refresh.
+//
+// Secret nitrite-logto-apps is NOT rendered by Argo (an Argo sync re-applied
+// its placeholders over the real values, PR 22). The "seed" run, a Sync hook
+// at wave -1, creates it with "__UNSET__" in every key ONLY if it is missing,
+// so consumers never wait on Logto, and it never overwrites a value. It also
+// drops Argo's tracking annotation from a Secret that Argo rendered before, so
+// Argo forgets it (its live Prune=false annotation stops the prune).
 //
 // Never prints a secret, an app id or a token: names and counts only.
 import { readFileSync } from 'node:fs';
 
 export const UNSET = '__UNSET__';
-/** Keys of Secret nitrite-logto-apps (gitops/nitrite/lithium/logto-apps-secret.yaml). */
+/** Keys of Secret nitrite-logto-apps (made by ensureSecret, never by Argo). */
 export const KEYS = [
   'SITE_APP_ID',
   'SITE_APP_SECRET',
@@ -364,6 +371,8 @@ export async function mgmtToken(
 }
 
 // ------------------------------------------------------------------ Kubernetes
+export class NotFound extends Error {}
+
 /** Minimal in-cluster Kubernetes API client (service account token). */
 export class Kube {
   constructor(
@@ -387,12 +396,27 @@ export class Kube {
   /** Decoded data + annotations of a Secret. */
   async getSecret(name: string): Promise<{ data: Record<string, string>; annotations: Record<string, string> }> {
     const r = await this.call('GET', `/api/v1/namespaces/${this.ns}/secrets/${name}`);
-    if (r.status === 404) throw new Error(`Secret ${name} not found: it is created by Argo (nitrite-lithium, logto-apps-secret.yaml)`);
+    if (r.status === 404) throw new NotFound(`Secret ${name} not found`);
     if (!r.ok) throw new Error(`GET secret ${name} -> ${r.status}`);
     const s = (await r.json()) as Json;
     const out: Record<string, string> = {};
     for (const [k, v] of Object.entries((s.data ?? {}) as Record<string, string>)) out[k] = Buffer.from(v, 'base64').toString('utf8');
     return { data: out, annotations: (s.metadata?.annotations ?? {}) as Record<string, string> };
+  }
+
+  /** Create an Opaque Secret (409 = someone made it meanwhile: fine). Returns false on 409. */
+  async createSecret(name: string, values: Record<string, string>, labels: Record<string, string>): Promise<boolean> {
+    const data: Record<string, string> = {};
+    for (const [k, v] of Object.entries(values)) data[k] = Buffer.from(v, 'utf8').toString('base64');
+    const r = await this.call(
+      'POST',
+      `/api/v1/namespaces/${this.ns}/secrets?fieldManager=lithium-provisioner`,
+      { apiVersion: 'v1', kind: 'Secret', type: 'Opaque', metadata: { name, namespace: this.ns, labels }, data },
+      'application/json',
+    );
+    if (r.status === 409) return false;
+    if (!r.ok) throw new Error(`POST secret ${name} -> ${r.status}`);
+    return true;
   }
 
   /** Merge-patch data and/or annotations (an annotation value null removes it). */
@@ -418,6 +442,36 @@ export class Kube {
     if (!r.ok) throw new Error(`PATCH externalsecret ${es} -> ${r.status}`);
     return true;
   }
+}
+
+/** Argo CD annotations a Secret it rendered before still carries (tracking = annotation). */
+export const ARGO_ANNOTATIONS = ['argocd.argoproj.io/tracking-id', 'argocd.argoproj.io/sync-wave', 'argocd.argoproj.io/sync-options'];
+export const SECRET_LABELS = {
+  'durian.cloud/landscape': 'raichu',
+  'durian.cloud/platform': 'nitrite',
+  'durian.cloud/service': 'lithium',
+  'durian.cloud/module': 'provisioner',
+};
+
+/** The Secret exists afterwards. Missing: create it with "__UNSET__" everywhere.
+ *  Present: NEVER touch its data; only drop Argo's tracking if it is still there. */
+export async function ensureSecret(kube: Kube, name: string, log: Log): Promise<'created' | 'untracked' | 'present'> {
+  let cur;
+  try {
+    cur = await kube.getSecret(name);
+  } catch (e) {
+    if (!(e instanceof NotFound)) throw e;
+    const made = await kube.createSecret(name, Object.fromEntries(KEYS.map((k) => [k, UNSET])), SECRET_LABELS);
+    log(made ? `Secret ${name} created with "__UNSET__" placeholders` : `Secret ${name} appeared meanwhile; left as is`);
+    return made ? 'created' : 'present';
+  }
+  const argo = ARGO_ANNOTATIONS.filter((a) => a in cur.annotations);
+  if (argo.length > 0) {
+    await kube.patchSecret(name, undefined, Object.fromEntries(argo.map((a) => [a, null])));
+    log(`Secret ${name}: dropped Argo CD tracking (${argo.join(', ')}); its data is untouched`);
+    return 'untracked';
+  }
+  return 'present';
 }
 
 /** Annotation on the creds Secret: consumers whose force-sync is still owed. Written in
@@ -472,7 +526,30 @@ function need(env: Record<string, string | undefined>, k: string): string {
   return v;
 }
 
-export async function main(env: Record<string, string | undefined> = process.env, fetchFn: Fetch = fetch, log: Log = (m) => console.log(`[provision] ${m}`)): Promise<void> {
+function kubeFromEnv(env: Record<string, string | undefined>, fetchFn: Fetch): Kube {
+  const sa = env.SA_DIR || '/var/run/secrets/kubernetes.io/serviceaccount';
+  return new Kube(
+    env.KUBE_API || `https://${need(env, 'KUBERNETES_SERVICE_HOST')}:${env.KUBERNETES_SERVICE_PORT || '443'}`,
+    readFileSync(`${sa}/token`, 'utf8').trim(),
+    env.NAMESPACE || readFileSync(`${sa}/namespace`, 'utf8').trim(),
+    fetchFn,
+    readFileSync(`${sa}/ca.crt`, 'utf8'),
+  );
+}
+
+export async function main(
+  env: Record<string, string | undefined> = process.env,
+  fetchFn: Fetch = fetch,
+  log: Log = (m) => console.log(`[provision] ${m}`),
+  mode: string = process.argv[2] ?? 'provision',
+): Promise<void> {
+  const target = env.TARGET_SECRET || 'nitrite-logto-apps';
+  if (mode === 'seed') {
+    await ensureSecret(kubeFromEnv(env, fetchFn), target, log);
+    log('done (seed)');
+    return;
+  }
+  if (mode !== 'provision') throw new Error(`unknown mode "${mode}" (seed | provision)`);
   const endpoint = (env.LOGTO_ENDPOINT || 'http://lithium').replace(/\/+$/, '');
   const want = desired(need(env, 'API_RESOURCE'), need(env, 'SITE_URL'), env.SIGN_IN_MODE || 'SignIn');
   await waitForLogto(endpoint, fetchFn, log);
@@ -488,15 +565,9 @@ export async function main(env: Record<string, string | undefined> = process.env
   const creds = await reconcile(api, want, log);
   log(`Logto reconciled (${api.writes} write(s))`);
 
-  const sa = env.SA_DIR || '/var/run/secrets/kubernetes.io/serviceaccount';
-  const kube = new Kube(
-    env.KUBE_API || `https://${need(env, 'KUBERNETES_SERVICE_HOST')}:${env.KUBERNETES_SERVICE_PORT || '443'}`,
-    readFileSync(`${sa}/token`, 'utf8').trim(),
-    env.NAMESPACE || readFileSync(`${sa}/namespace`, 'utf8').trim(),
-    fetchFn,
-    readFileSync(`${sa}/ca.crt`, 'utf8'),
-  );
-  await deliver(kube, env.TARGET_SECRET || 'nitrite-logto-apps', creds, (env.CONSUMERS || 'zinc,argon,tin,helium').split(',').filter(Boolean), log);
+  const kube = kubeFromEnv(env, fetchFn);
+  await ensureSecret(kube, target, log); // normally made by the seed hook already
+  await deliver(kube, target, creds, (env.CONSUMERS || 'zinc,argon,tin,helium').split(',').filter(Boolean), log);
   log('done');
 }
 
