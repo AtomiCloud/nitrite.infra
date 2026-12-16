@@ -97,6 +97,12 @@ appSettings: &appSettings
     Card:
       Enabled: false
       BookingsEnabled: false
+    # Card-only fork: no wallet top-up, withdrawal or customer wallet purchase.
+    # zinc defaults these to true; also pinned in the zinc ExternalSecret (G12).
+    Wallet:
+      TopUpEnabled: false
+      WithdrawalEnabled: false
+      PurchaseEnabled: false
   HttpClient:
     Airwallex:
       BaseAddress: https://api-demo.airwallex.com
