@@ -1,0 +1,72 @@
+# STAGING tin (namespace nitrite-staging, D19): overrides on gitops/nitrite/values/tin.yaml.
+# Layered AFTER the prod file (Argo valueFiles: base, then this). YAML anchors
+# in the base are already expanded there, so every setting is repeated for each
+# module that copied it. gitops/environments.test.ts renders BOTH envs and fails
+# if a prod host, prod namespace or prod bucket leaks into staging.
+#
+# Same fences as prod: buyer OFF and payEnabled false (both from the base).
+# KTMB: staging logs in with ktmb.* (the CURRENT robot account); prod moves to
+# its own ktmb_prod.* account (owner, !A98; terraform/cluster/secrets.tf). Until
+# that is sealed both envs share one account: then turn the staging reserver
+# off outside test windows (the toggle below), so two reserver pools do not
+# double the KTMB load on one login. Separate DBs and caches, so a booking and
+# its seat hold always belong to exactly one env.
+image: &image
+  tag: 1.63.1 # image-tag:tin (scripts/set-image-tags --env staging)
+
+appSettings: &appSettings
+  auth:
+    logto:
+      tokenEndpoint: https://auth.staging.snatcherseal.com/oidc/token
+      resource: https://api.staging.snatcherseal.com
+  poller:
+    pollee:
+      namespace: nitrite-staging
+      version: v1.22.1 # image-tag:helium (must equal values/helium.yaml image.tag)
+
+cdc:
+  image: *image
+  appSettings: *appSettings
+
+poller:
+  image: *image
+  appSettings: *appSettings
+
+enricher:
+  image: *image
+  appSettings: *appSettings
+
+loginer:
+  image: *image
+  appSettings: *appSettings
+
+reserver:
+  image: *image
+  appSettings: *appSettings
+  # THE staging reserver toggle: 1 = on, 0 = off (e.g. while prod still shares
+  # the KTMB account). Commit, then sync nitrite-staging-tin by hand.
+  replicaCount: 1
+
+buyer:
+  image: *image
+  appSettings: *appSettings
+
+terminator:
+  image: *image
+  appSettings: *appSettings
+
+recoverer:
+  image: *image
+  appSettings: *appSettings
+
+withdrawer:
+  image: *image
+  appSettings: *appSettings
+
+ktmbcostbackfill:
+  image: *image
+  appSettings: *appSettings
+
+spawner:
+  image: *image
+  appSettings: *appSettings

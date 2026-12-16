@@ -1,0 +1,29 @@
+# STAGING lithium extras (namespace nitrite-staging, D19): the prod base
+# gitops/nitrite/lithium (CONNECT grant, seed + provisioner hooks) pointed at the
+# staging Logto and hosts. The provisioner runs on its own: its own bootstrap
+# M2M, its own Logto, its own Secret nitrite-logto-apps. Sign-up stays CLOSED
+# (SIGN_IN_MODE SignIn, from the base).
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: nitrite-staging
+resources:
+  - ../../nitrite/lithium
+labels:
+  - pairs: { durian.cloud/environment: staging }
+    includeSelectors: false
+patches:
+  # env is merged BY NAME (strategic merge): only these three change.
+  - target: { kind: Job, name: lithium-provisioner }
+    patch: |-
+      apiVersion: batch/v1
+      kind: Job
+      metadata: { name: lithium-provisioner }
+      spec:
+        template:
+          spec:
+            containers:
+              - name: provision
+                env:
+                  - { name: LOGTO_ENDPOINT, value: http://lithium.nitrite-staging.svc }
+                  - { name: API_RESOURCE, value: https://api.staging.snatcherseal.com }
+                  - { name: SITE_URL, value: https://staging.snatcherseal.com }

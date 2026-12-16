@@ -33,7 +33,15 @@ const sopsEnv = () => ({ ...process.env, SOPS_AGE_KEY_FILE: ageKeyFile() });
 
 // Create-time namespaces: <ns>.<key> -> terraform variable <ns>_<key> (TF_VAR_<ns>_<key>).
 // (No logto: the Logto app creds are made in-cluster by the lithium-provisioner Job.)
-export const TF_NAMESPACES = ['cloudflare', 'ktmb', 'airwallex'] as const;
+export const TF_NAMESPACES = ['cloudflare', 'ktmb', 'ktmb_prod', 'airwallex'] as const;
+/** The namespace of a terraform variable (longest match: ktmb_prod_email -> ktmb_prod). */
+export const tfNamespaceOf = (v: string): string | undefined =>
+  [...TF_NAMESPACES].sort((a, b) => b.length - a.length).find((n) => v.startsWith(`${n}_`));
+/** Schema key of a terraform variable: ktmb_prod_email -> ktmb_prod.email. */
+export const keyOfTfVar = (v: string): string | undefined => {
+  const ns = tfNamespaceOf(v);
+  return ns ? `${ns}.${v.slice(ns.length + 1)}` : undefined;
+};
 // User keys that are deliberately NOT terraform variables.
 export const NON_TF_KEYS: ReadonlySet<string> = new Set(['aws.access_key_id', 'aws.secret_access_key']);
 // aws.* -> standard AWS env, used only when no AWS credentials are already present.

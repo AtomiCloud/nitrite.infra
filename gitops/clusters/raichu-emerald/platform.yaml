@@ -362,9 +362,10 @@ spec:
       valuesObject:
         reloader:
           watchGlobally: false
-          # nitrite (zinc, argon) + external-dns (Cloudflare token rotation).
-          # Namespace-scoped Role + RoleBinding in each; no ClusterRole.
-          namespaces: [nitrite, external-dns]
+          # nitrite (zinc, argon) + nitrite-staging (the same, D19) + external-dns
+          # (Cloudflare token rotation). Namespace-scoped Role + RoleBinding in
+          # each; no ClusterRole.
+          namespaces: [nitrite, nitrite-staging, external-dns]
           autoReloadAll: true
           resourceLabelSelector: durian.cloud/reload=true
           reloadStrategy: annotations # Argo CD ignores this annotation (nitrite.yaml)

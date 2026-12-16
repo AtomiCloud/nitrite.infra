@@ -1,0 +1,37 @@
+# STAGING zinc (namespace nitrite-staging, D19): overrides on gitops/nitrite/values/zinc.yaml.
+# Layered AFTER the prod file (Argo valueFiles: base, then this). YAML anchors
+# in the base are already expanded there, so every setting is repeated for each
+# module that copied it. gitops/environments.test.ts renders BOTH envs and fails
+# if a prod host, prod namespace or prod bucket leaks into staging.
+# Same money fence as prod (Airwallex DEMO, AllowLive false): from the base.
+appSettings: &settings
+  Cors:
+    - Name: AllowAll
+      Origins: [https://staging.snatcherseal.com]
+      PreflightMaxAge: 600
+  Brand:
+    Domain: staging.snatcherseal.com
+    SiteUrl: https://staging.snatcherseal.com
+  BlockStorage:
+    MAIN:
+      Bucket: snatcherseal-nitrite-raichu-staging-store # terraform s3.tf staging_store
+  Auth:
+    Settings:
+      Issuer: https://auth.staging.snatcherseal.com/oidc
+      Audience: https://api.staging.snatcherseal.com
+
+api:
+  appSettings: *settings
+  image:
+    tag: 1.80.0 # image-tag:zinc (scripts/set-image-tags --env staging)
+  ingress:
+    hosts:
+      - host: api.staging.snatcherseal.com
+        paths:
+          - path: /
+            pathType: Prefix
+
+migration:
+  appSettings: *settings
+  image:
+    tag: 1.80.0 # image-tag:zinc (scripts/set-image-tags --env staging)

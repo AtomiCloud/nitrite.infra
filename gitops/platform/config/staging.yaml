@@ -1,0 +1,91 @@
+# STAGING environment plumbing (D19): namespace nitrite-staging, a full copy of
+# the prod stack in namespace nitrite. Same shape as secrets.yaml, own tree:
+#
+#   SSM /nitrite-staging/raichu/<service>/<KEY>
+#     -> ClusterSecretStore "aws-ssm-staging" (namespace nitrite-staging only)
+#        served by the main ESO controller (its role also reads this prefix,
+#        terraform/cluster/pod_identity.tf). The prod store "aws-ssm" is limited
+#        to namespace nitrite, this one to nitrite-staging: neither env can
+#        read the other's tree.
+#   in-cluster generated Secrets -> SecretStore "local" in nitrite-staging
+#
+# Keep this file in step with secrets.yaml (wiring test checks the parity).
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: nitrite-staging
+  labels:
+    durian.cloud/landscape: raichu
+    durian.cloud/platform: nitrite
+    durian.cloud/environment: staging
+---
+apiVersion: external-secrets.io/v1
+kind: ClusterSecretStore
+metadata:
+  name: aws-ssm-staging
+spec:
+  conditions:
+    - namespaces: [nitrite-staging]
+  provider:
+    aws:
+      service: ParameterStore
+      region: ap-southeast-1
+      prefix: /nitrite-staging/raichu/
+      # No auth block: ESO uses its EKS Pod Identity role.
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: eso-local-reader
+  namespace: nitrite-staging
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: eso-local-reader
+  namespace: nitrite-staging
+rules:
+  - apiGroups: [""]
+    resources: [secrets]
+    resourceNames:
+      - zinc-maindb-app
+      - lithium-maindb-app
+      - nitrite-cache-passwords
+      - nitrite-statecache-password
+      - nitrite-logto-apps
+    verbs: [get, list, watch]
+  - apiGroups: [authorization.k8s.io]
+    resources: [selfsubjectrulesreviews]
+    verbs: [create]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: eso-local-reader
+  namespace: nitrite-staging
+subjects:
+  - kind: ServiceAccount
+    name: eso-local-reader
+    namespace: nitrite-staging
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: eso-local-reader
+---
+apiVersion: external-secrets.io/v1
+kind: SecretStore
+metadata:
+  name: local
+  namespace: nitrite-staging
+spec:
+  provider:
+    kubernetes:
+      remoteNamespace: nitrite-staging
+      server:
+        caProvider:
+          type: ConfigMap
+          name: kube-root-ca.crt
+          key: ca.crt
+      auth:
+        serviceAccount:
+          name: eso-local-reader

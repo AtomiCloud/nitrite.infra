@@ -1,0 +1,30 @@
+# STAGING (D19): ONE parent app for the whole staging stack, namespace
+# nitrite-staging. Root wave 10 = after every prod wave (nitrite.yaml: 0-3), so
+# a broken staging app can never hold up prod in a root sync. Inside it, the
+# staging apps keep prod's waves (data 0, lithium 1, zinc 2, the rest 3):
+# gitops/clusters/raichu-emerald/staging/apps.yaml.
+#
+# Flow: every change goes to staging first, is verified there, then prod
+# (RUNBOOK "Environments").
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: nitrite-staging
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "10"
+  labels:
+    durian.cloud/landscape: raichu
+    durian.cloud/platform: nitrite
+    durian.cloud/environment: staging
+spec:
+  project: default
+  source:
+    repoURL: https://github.com/AtomiCloud/nitrite.infra.git
+    targetRevision: main
+    path: gitops/clusters/raichu-emerald/staging
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: argocd
+  syncPolicy:
+    automated: { prune: true, selfHeal: true }

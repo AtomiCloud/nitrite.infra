@@ -7,7 +7,7 @@ import { copyFileSync, cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, sym
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { check, checkSopsFile } from './check';
-import { decrypt, encrypt, files, repoRoot } from './lib';
+import { decrypt, encrypt, files, fyName, keyOfTfVar, repoRoot } from './lib';
 import { renderConfig } from './recipients';
 import { seal, sealDec } from './seal';
 import { parseArgs, tfEnv } from './tfenv';
@@ -714,5 +714,18 @@ describe('pre-push hook', () => {
     } finally {
       rmSync(base, { recursive: true, force: true });
     }
+  });
+});
+
+describe('namespaces with an underscore (ktmb_prod, owner !A98)', () => {
+  test('a terraform variable maps back to its schema key by the LONGEST namespace', () => {
+    expect(keyOfTfVar('ktmb_prod_email')).toBe('ktmb_prod.email');
+    expect(keyOfTfVar('ktmb_email')).toBe('ktmb.email');
+    expect(keyOfTfVar('airwallex_demo_api_key')).toBe('airwallex.demo_api_key');
+    expect(keyOfTfVar('region')).toBeUndefined();
+  });
+  test('fy names follow the convention', () => {
+    expect(fyName('ktmb_prod.email')).toBe('SNATCHERSEAL_KTMB_PROD_EMAIL');
+    expect(fyName('ktmb_prod.password')).toBe('SNATCHERSEAL_KTMB_PROD_PASSWORD');
   });
 });

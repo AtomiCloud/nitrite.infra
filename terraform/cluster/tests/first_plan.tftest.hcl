@@ -216,3 +216,66 @@ run "missing_cloudflare_token_fails" {
   }
   expect_failures = [var.cloudflare_dns_token]
 }
+
+# ---- KTMB per environment (owner, !A98) ----
+# Default: ktmb_prod.* unset -> prod keeps the current (staging) account.
+run "prod_ktmb_falls_back_to_the_current_account" {
+  command = plan
+  variables {
+    allow_new_generated_secrets = true
+    ktmb_email                  = "staging@example.com"
+    ktmb_password               = "staging-pw"
+    ktmb_prod_password          = "__UNSET__"
+    ktmb_prod_email             = "__UNSET__"
+  }
+  assert {
+    condition     = nonsensitive(aws_ssm_parameter.user["tin/KTMB_EMAIL"].value) == "staging@example.com" && nonsensitive(aws_ssm_parameter.user["staging:tin/KTMB_EMAIL"].value) == "staging@example.com"
+    error_message = "until ktmb_prod.* is sealed, prod must keep the current account (no outage)"
+  }
+  assert {
+    condition     = startswith(output.prod_ktmb_account, "ktmb (shared")
+    error_message = "the output must say prod still shares the account"
+  }
+}
+
+run "prod_ktmb_switches_when_both_keys_are_sealed" {
+  command = plan
+  variables {
+    allow_new_generated_secrets = true
+    ktmb_email                  = "staging@example.com"
+    ktmb_password               = "staging-pw"
+    ktmb_prod_email             = "prod@example.com"
+    ktmb_prod_password          = "prod-pw"
+  }
+  assert {
+    condition     = nonsensitive(aws_ssm_parameter.user["tin/KTMB_EMAIL"].value) == "prod@example.com" && nonsensitive(aws_ssm_parameter.user["tin/KTMB_PASSWORD"].value) == "prod-pw"
+    error_message = "prod tin must use ktmb_prod.* once both are sealed"
+  }
+  assert {
+    condition     = nonsensitive(aws_ssm_parameter.user["staging:tin/KTMB_EMAIL"].value) == "staging@example.com" && nonsensitive(aws_ssm_parameter.user["staging:tin/KTMB_PASSWORD"].value) == "staging-pw"
+    error_message = "staging tin always uses ktmb.* (the current account)"
+  }
+}
+
+run "prod_ktmb_half_pair_fails" {
+  command = plan
+  variables {
+    allow_new_generated_secrets = true
+    ktmb_email                  = "staging@example.com"
+    ktmb_password               = "staging-pw"
+    ktmb_prod_email             = "prod@example.com"
+  }
+  expect_failures = [aws_ssm_parameter.user]
+}
+
+run "prod_ktmb_same_as_staging_fails" {
+  command = plan
+  variables {
+    allow_new_generated_secrets = true
+    ktmb_email                  = "staging@example.com"
+    ktmb_password               = "staging-pw"
+    ktmb_prod_email             = "staging@example.com"
+    ktmb_prod_password          = "other-pw"
+  }
+  expect_failures = [aws_ssm_parameter.user]
+}
