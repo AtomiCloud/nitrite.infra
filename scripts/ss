@@ -3,15 +3,17 @@
 #
 #   scripts/ss aws sts get-caller-identity
 #   scripts/ss kubectl get nodes
-#   scripts/ss --ambient <command...>     # use the shell's own AWS credentials
+#   scripts/ss --ambient <command...>     # no fy: shell AWS creds, else the SOPS aws.* key (account-checked)
 #
 # Secrets come from `fy secret` by NAME; they are never written to disk or shown.
 # Output is masked by fy. (Terraform gets the Cloudflare token from SOPS, via
 # scripts/tf, not from here.)
 #
 # Fail closed: the command runs with the fy pair SNATCHERSEAL_AWS_ACCESS_KEY_ID +
-# SNATCHERSEAL_AWS_SECRET_ACCESS_KEY, or it does not run. Using the shell's own
-# AWS credentials (another machine, CI, DurianCloud) needs an explicit opt-in:
+# SNATCHERSEAL_AWS_SECRET_ACCESS_KEY, or it does not run. Running without fy (the
+# shell's AWS credentials, else the SOPS aws.* deploy key; another machine, CI,
+# DurianCloud) needs an explicit opt-in, and is then checked against the nitrite
+# AWS account (scripts/secrets/ambient.ts):
 # `--ambient` as the first argument, or SS_AMBIENT=1 in the environment (that
 # one also reaches the wrappers: SS_AMBIENT=1 scripts/up). Without the opt-in,
 # a missing fy, a failed listing or a missing name STOPS here: otherwise
@@ -31,14 +33,11 @@ if [[ "${1:-}" == "--ambient" ]]; then
 fi
 [[ $# -gt 0 ]] || { echo "usage: scripts/ss [--ambient] <command...>" >&2; exit 2; }
 
+# Ambient: the shell's AWS_ACCESS_KEY_ID / AWS_PROFILE, else the SOPS aws.* deploy
+# key; never blindly the instance role. sts must then return the nitrite account
+# (from the state bucket or the SOPS key) or nothing runs. See ambient.ts.
 ambient() {
-  local why="$1"
-  shift
-  echo "scripts/ss: $why; using the ambient AWS credentials (opted in)" >&2
-  export AWS_REGION="${AWS_REGION:-ap-southeast-1}"
-  export AWS_DEFAULT_REGION="$AWS_REGION"
-  export KUBECONFIG="${KUBECONFIG_OVERRIDE:-$REPO_ROOT/.kube/config}" SS_INNER=1
-  exec "$@"
+  exec bun "$REPO_ROOT/scripts/secrets/ambient.ts" -- "$@"
 }
 refuse() {
   echo "scripts/ss: $1. Refusing to run with ambient AWS credentials." >&2
@@ -48,7 +47,7 @@ refuse() {
 }
 
 if [[ "$AMBIENT" == "1" ]]; then
-  ambient "--ambient / SS_AMBIENT=1" "$@"
+  ambient "$@"
 fi
 command -v fy >/dev/null 2>&1 || refuse "no fy on this machine"
 LIST="$(fy secret ls --json)" || refuse "'fy secret ls' failed"

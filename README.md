@@ -35,7 +35,7 @@ gitops/nitrite/values/            per-service values for raichu
 gitops/charts/argon/              stop-gap argon chart
 scripts/up             whole platform, in order (bootstrap -> cluster -> writeback -> platform)
 scripts/tf             terraform per stack: AWS creds + SOPS TF_VARs + generated backend.hcl
-scripts/ss             run as the SnatcherSeal AWS user (fy secrets; ambient creds only with --ambient / SS_AMBIENT=1)
+scripts/ss             run as the SnatcherSeal AWS user (fy secrets; or --ambient / SS_AMBIENT=1: shell creds, else SOPS aws.*, account-checked)
 scripts/kubeconfig     .kube/config from the cluster output
 scripts/secrets/       bun: keygen, recipients, import (fy -> sops), seal, tfenv, writeback, check
 scripts/set-image-tags pin image tags in the values
