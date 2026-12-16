@@ -10,6 +10,7 @@ import {
   Kube,
   Logto,
   M2M_JWT_SCRIPT,
+  PENDING,
   UNSET,
   USER_JWT_SCRIPT,
   deliver,
@@ -34,6 +35,9 @@ class FakeLogto {
   appRoles: Record<string, string[]> = {};
   secrets: Record<string, any[]> = {};
   jwt: Record<string, any> = {};
+  // Logto OSS seed: open registration, Logto's own colour
+  sie: any = { signInMode: 'SignInAndRegister', color: { primaryColor: '#6139F6', isDarkModeEnabled: false, darkPrimaryColor: '#8768F8' }, signUp: {} };
+  appSie: Record<string, any> = {};
   calls: Call[] = [];
   m2m = { id: 'bootstrapm2m', secret: 'boot-secret' };
 
@@ -120,6 +124,16 @@ class FakeLogto {
       list.push(s);
       return json(s, 201);
     }
+    if (path === '/sign-in-exp') {
+      if (method === 'GET') return json(this.sie);
+      Object.assign(this.sie, body);
+      return json(this.sie);
+    }
+    if ((m = path.match(/^\/applications\/([^/]+)\/sign-in-experience$/))) {
+      if (method === 'GET') return this.appSie[m[1]] ? json(this.appSie[m[1]]) : json({ code: 'entity.not_exists_with_id' }, 404);
+      this.appSie[m[1]] = { applicationId: m[1], color: {}, branding: {}, ...body };
+      return json(this.appSie[m[1]], 201);
+    }
     if ((m = path.match(/^\/configs\/jwt-customizer\/([a-z-]+)$/))) {
       if (method === 'GET') return this.jwt[m[1]] ? json(this.jwt[m[1]]) : json({ code: 'entity.not_found' }, 404);
       this.jwt[m[1]] = body;
@@ -132,6 +146,8 @@ class FakeLogto {
 /** In-memory Kubernetes API: one Secret + a few ExternalSecrets. */
 class FakeKube {
   secret: Record<string, string> | undefined;
+  annotations: Record<string, string> = {};
+  failing = new Set<string>(); // ExternalSecrets whose PATCH answers 500
   externalSecrets: Record<string, Record<string, string>> = {};
   calls: Call[] = [];
   constructor(initial?: Record<string, string>, es: string[] = ['zinc', 'argon', 'helium']) {
@@ -150,13 +166,18 @@ class FakeKube {
     const json = (v: any, status = 200) => new Response(JSON.stringify(v), { status });
     if (u.pathname === '/api/v1/namespaces/nitrite/secrets/nitrite-logto-apps') {
       if (!this.secret) return json({}, 404);
-      if (method === 'GET') return json({ data: this.secret });
+      if (method === 'GET') return json({ data: this.secret, metadata: { annotations: { ...this.annotations } } });
       expect(init.headers['content-type']).toBe('application/merge-patch+json');
-      Object.assign(this.secret, body.data);
+      if (body.data) Object.assign(this.secret, body.data);
+      for (const [k, v] of Object.entries((body.metadata?.annotations ?? {}) as Record<string, string | null>)) {
+        if (v === null) delete this.annotations[k];
+        else this.annotations[k] = v;
+      }
       return json({});
     }
     const m = u.pathname.match(/^\/apis\/external-secrets\.io\/v1\/namespaces\/nitrite\/externalsecrets\/([^/]+)$/);
     if (m && method === 'PATCH') {
+      if (this.failing.has(m[1])) return json({}, 500);
       if (!this.externalSecrets[m[1]]) return json({}, 404);
       Object.assign(this.externalSecrets[m[1]], body.metadata.annotations);
       return json({});
@@ -200,6 +221,10 @@ describe('reconcile (Logto)', () => {
     expect(f.appRoles[app('nitrite-site').id]).toBeUndefined();
     expect(f.jwt['access-token']).toEqual({ script: USER_JWT_SCRIPT });
     expect(f.jwt['client-credentials']).toEqual({ script: M2M_JWT_SCRIPT });
+    expect(f.sie.signInMode).toBe('SignIn'); // no self-registration by default
+    expect(f.sie.color).toEqual({ primaryColor: '#15295A', isDarkModeEnabled: false, darkPrimaryColor: '#C5CAD3' });
+    expect(f.appSie[app('nitrite-site').id].displayName).toBe('SnatcherSeal');
+    expect(f.appSie[app('nitrite-tin').id]).toBeUndefined();
 
     expect(creds).toEqual({
       SITE_APP_ID: app('nitrite-site').id,
@@ -222,6 +247,31 @@ describe('reconcile (Logto)', () => {
     expect(f.writes()).toEqual([]);
     expect(api.writes).toBe(0);
     expect([f.resources.length, f.roles.length, f.apps.length]).toEqual(counts);
+  });
+
+  test('SIGN_IN_MODE flip touches only the mode; app branding set by hand is kept', async () => {
+    const f = new FakeLogto();
+    await reconcile(new Logto('http://l', 'mgmt-token', f.fetch as any), WANT, () => {});
+    const site = f.apps.find((a) => a.name === 'nitrite-site');
+    f.appSie[site.id].branding = { logoUrl: 'https://snatcherseal.com/logo.svg' };
+    f.calls = [];
+    const open = desired('https://api.snatcherseal.com', 'https://snatcherseal.com', 'SignInAndRegister');
+    await reconcile(new Logto('http://l', 'mgmt-token', f.fetch as any), open, () => {});
+    expect(f.writes()).toEqual([{ method: 'PATCH', path: '/sign-in-exp', body: { signInMode: 'SignInAndRegister' } }]);
+    // colour compare is case-insensitive (Logto may store lower case)
+    f.sie.color.primaryColor = '#15295a';
+    f.calls = [];
+    await reconcile(new Logto('http://l', 'mgmt-token', f.fetch as any), open, () => {});
+    expect(f.writes()).toEqual([]);
+    // display name drift: PUT keeps the other app-level fields
+    f.appSie[site.id].displayName = 'old';
+    await reconcile(new Logto('http://l', 'mgmt-token', f.fetch as any), open, () => {});
+    expect(f.appSie[site.id].branding).toEqual({ logoUrl: 'https://snatcherseal.com/logo.svg' });
+    expect(f.appSie[site.id].displayName).toBe('SnatcherSeal');
+  });
+
+  test('an unknown SIGN_IN_MODE is refused', () => {
+    expect(() => desired('https://a', 'https://s', 'Open')).toThrow(/SIGN_IN_MODE must be one of/);
   });
 
   test('adopts objects made by hand (RUNBOOK 6 of old) and fixes only what differs', async () => {
@@ -289,6 +339,30 @@ describe('deliver (Kubernetes)', () => {
     expect(r.changed).toEqual([...KEYS]);
     expect(r.synced).toEqual(['zinc', 'argon', 'helium']); // tin not synced yet: skipped, not an error
     expect(k.externalSecrets.zinc['force-sync']).toBe('123');
+    expect(k.annotations[PENDING]).toBeUndefined(); // all delivered: nothing owed
+  });
+
+  test('a failed force-sync stays owed and the next run finishes it (CodeRabbit PR 22)', async () => {
+    const k = new FakeKube(placeholder());
+    k.failing.add('argon');
+    const kube = new Kube('https://k', 'sa-token', 'nitrite', k.fetch as any);
+    await expect(deliver(kube, 'nitrite-logto-apps', creds, ['zinc', 'argon', 'helium'], () => {}, '1')).rejects.toThrow(/force-sync failed for argon/);
+    expect(k.plain()).toEqual(creds); // values written
+    expect(k.annotations[PENDING]).toBe('argon'); // only argon still owed
+    expect(k.externalSecrets.zinc['force-sync']).toBe('1');
+
+    // retry (Job backoff or the next sync): data equal, but argon is owed
+    k.failing.clear();
+    const lines: string[] = [];
+    const r = await deliver(kube, 'nitrite-logto-apps', creds, ['zinc', 'argon', 'helium'], (m) => lines.push(m), '2');
+    expect(r).toEqual({ changed: [], synced: ['argon'] });
+    expect(k.externalSecrets.argon['force-sync']).toBe('2');
+    expect(k.externalSecrets.zinc['force-sync']).toBe('1'); // not re-synced
+    expect(k.annotations[PENDING]).toBeUndefined();
+    // and then truly idle
+    k.calls = [];
+    await deliver(kube, 'nitrite-logto-apps', creds, ['zinc', 'argon', 'helium'], () => {}, '3');
+    expect(k.calls.map((c) => c.method)).toEqual(['GET']);
   });
 
   test('unchanged values: no write, no force-sync (nothing rolls)', async () => {

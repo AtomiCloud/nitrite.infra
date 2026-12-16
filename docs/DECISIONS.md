@@ -295,3 +295,6 @@ terraform variables and their 7 SSM parameters are removed.
 - On a change it force-syncs the consumer ExternalSecrets; Reloader rolls zinc/argon. tin is
   never rolled (fence). A rerun with nothing to change writes nothing.
 - Admin/owner role assignment to real people stays a human act.
+- Sign-in experience as code too: `signInMode: SignIn` (no self-registration) until the owner
+  opens sign-up by flipping ONE env value (`SIGN_IN_MODE` in the provisioner Job); brand colour
+  from argon's palette; "SnatcherSeal" as `nitrite-site`'s display name. No users are created.

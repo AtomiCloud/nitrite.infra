@@ -95,6 +95,10 @@ describe('provisioner Job + RBAC', () => {
     expect(job.spec.template.spec.serviceAccountName).toBe('lithium-provisioner');
   });
 
+  test('sign-up is closed by default (SIGN_IN_MODE SignIn, owner decision)', () => {
+    expect(env.SIGN_IN_MODE).toBe('SignIn');
+  });
+
   test('may only get/patch its Secret and patch the consumer ExternalSecrets, by name; never create', () => {
     expect(role.rules).toEqual([
       { apiGroups: [''], resources: ['secrets'], resourceNames: [env.TARGET_SECRET], verbs: ['get', 'patch'] },

@@ -11,7 +11,9 @@
 //    tin (M2M, grants the scope) / admin / owner (User), the apps nitrite-site
 //    (Traditional) + nitrite-tin / nitrite-helium (M2M, role tin), and the
 //    custom JWT `roles` claim for user and machine access tokens (the shape
-//    zinc authorises on; same scripts as zinc infra/local/logto/seed.ts).
+//    zinc authorises on; same scripts as zinc infra/local/logto/seed.ts), and
+//    the sign-in experience: SIGN_IN_MODE (default SignIn = no self-signup),
+//    the SnatcherSeal brand colour, and "SnatcherSeal" as nitrite-site's name.
 // 3. Writes the app ids + secrets into Secret nitrite-logto-apps (created by
 //    Argo with "__UNSET__" placeholders; this Job may only get/patch it), and
 //    when they changed, force-syncs the consumer ExternalSecrets so zinc and
@@ -47,9 +49,16 @@ export const M2M_JWT_SCRIPT = `const getCustomJwtClaims = async ({ token, contex
   return { roles: scopes.includes('tin') ? ['tin'] : [] };
 };`;
 
+export const SIGN_IN_MODES = ['SignIn', 'SignInAndRegister', 'Register'] as const;
+export type SignInMode = (typeof SIGN_IN_MODES)[number];
+/** argon palette "seal" (nitrite.argon src/app/palettes.css): --p-sea light / dark. */
+export const BRAND_COLOR = { primaryColor: '#15295A', isDarkModeEnabled: false, darkPrimaryColor: '#C5CAD3' };
+
 export type AppSpec = {
   key: 'SITE' | 'TIN' | 'HELIUM';
   name: string;
+  /** app-level sign-in experience display name (shown by Logto for this app) */
+  displayName?: string;
   type: 'Traditional' | 'MachineToMachine';
   description: string;
   roles: string[];
@@ -60,11 +69,16 @@ export type Desired = {
   resource: { name: string; indicator: string; scope: { name: string; description: string } };
   roles: { name: string; type: 'User' | 'MachineToMachine'; description: string; scopes: string[] }[];
   apps: AppSpec[];
+  experience: { signInMode: SignInMode; color: typeof BRAND_COLOR };
 };
 
-export function desired(apiResource: string, siteUrl: string): Desired {
+export function desired(apiResource: string, siteUrl: string, signInMode: string = 'SignIn'): Desired {
   const site = siteUrl.replace(/\/+$/, '');
+  if (!(SIGN_IN_MODES as readonly string[]).includes(signInMode)) {
+    throw new Error(`SIGN_IN_MODE must be one of ${SIGN_IN_MODES.join(', ')}`);
+  }
   return {
+    experience: { signInMode: signInMode as SignInMode, color: BRAND_COLOR },
     resource: {
       name: 'SnatcherSeal API (zinc)',
       indicator: apiResource,
@@ -79,6 +93,7 @@ export function desired(apiResource: string, siteUrl: string): Desired {
       {
         key: 'SITE',
         name: 'nitrite-site',
+        displayName: 'SnatcherSeal',
         type: 'Traditional',
         description: 'SnatcherSeal site (argon)',
         roles: [],
@@ -146,6 +161,13 @@ export class Logto {
     throw new Error(`GET ${redact(path)}: more than 10000 items, refusing`);
   }
 }
+
+/** The writable fields of an app-level sign-in experience (PUT replaces them). */
+const pickAppSie = (s: Json) => {
+  const out: Json = {};
+  for (const k of ['color', 'branding', 'customCss', 'termsOfUseUrl', 'privacyPolicyUrl']) if (s?.[k] != null) out[k] = s[k];
+  return out;
+};
 
 /** Exactly one item whose `field` equals `value`, or undefined. Two = ambiguous: refuse. */
 function one<T extends Json>(items: T[], field: string, value: string, what: string): T | undefined {
@@ -245,6 +267,13 @@ export async function reconcile(api: Logto, want: Desired, log: Log, now = Date.
         log(`application ${a.name}: assigned ${need.length} role(s)`);
       }
     }
+    if (a.displayName) {
+      const cur = await api.req('GET', `/applications/${app.id}/sign-in-experience`, undefined, [404]);
+      if (cur?.displayName !== a.displayName) {
+        await api.req('PUT', `/applications/${app.id}/sign-in-experience`, { ...(cur?.__status ? {} : pickAppSie(cur)), displayName: a.displayName });
+        log(`application ${a.name}: sign-in display name set`);
+      }
+    }
     const idKey = a.key === 'SITE' ? 'SITE_APP_ID' : (`${a.key}_CLIENT_ID` as const);
     const secretKey = a.key === 'SITE' ? 'SITE_APP_SECRET' : (`${a.key}_CLIENT_SECRET` as const);
     creds[idKey] = app.id;
@@ -261,6 +290,19 @@ export async function reconcile(api: Logto, want: Desired, log: Log, now = Date.
       await api.req('PUT', `/configs/jwt-customizer/${path}`, { script });
       log(`set custom JWT claims (${path})`);
     }
+  }
+
+  // 5. sign-in experience (tenant-wide): who may sign up, and the brand colour
+  const sie = await api.req('GET', '/sign-in-exp');
+  const sPatch: Json = {};
+  if (sie.signInMode !== want.experience.signInMode) sPatch.signInMode = want.experience.signInMode;
+  const c = sie.color ?? {};
+  if (Object.entries(want.experience.color).some(([k, v]) => String(c[k]).toLowerCase() !== String(v).toLowerCase())) {
+    sPatch.color = want.experience.color;
+  }
+  if (Object.keys(sPatch).length > 0) {
+    await api.req('PATCH', '/sign-in-exp', sPatch);
+    log(`sign-in experience: set ${Object.keys(sPatch).join(', ')}${sPatch.signInMode ? ` (mode ${sPatch.signInMode})` : ''}`);
   }
 
   for (const k of KEYS) if (!creds[k]) throw new Error(`internal: ${k} not resolved`);
@@ -342,20 +384,26 @@ export class Kube {
     });
   }
 
-  async getSecretData(name: string): Promise<Record<string, string>> {
+  /** Decoded data + annotations of a Secret. */
+  async getSecret(name: string): Promise<{ data: Record<string, string>; annotations: Record<string, string> }> {
     const r = await this.call('GET', `/api/v1/namespaces/${this.ns}/secrets/${name}`);
     if (r.status === 404) throw new Error(`Secret ${name} not found: it is created by Argo (nitrite-lithium, logto-apps-secret.yaml)`);
     if (!r.ok) throw new Error(`GET secret ${name} -> ${r.status}`);
     const s = (await r.json()) as Json;
     const out: Record<string, string> = {};
     for (const [k, v] of Object.entries((s.data ?? {}) as Record<string, string>)) out[k] = Buffer.from(v, 'base64').toString('utf8');
-    return out;
+    return { data: out, annotations: (s.metadata?.annotations ?? {}) as Record<string, string> };
   }
 
-  async patchSecretData(name: string, values: Record<string, string>): Promise<void> {
-    const data: Record<string, string> = {};
-    for (const [k, v] of Object.entries(values)) data[k] = Buffer.from(v, 'utf8').toString('base64');
-    const r = await this.call('PATCH', `/api/v1/namespaces/${this.ns}/secrets/${name}?fieldManager=lithium-provisioner`, { data });
+  /** Merge-patch data and/or annotations (an annotation value null removes it). */
+  async patchSecret(name: string, values?: Record<string, string>, annotations?: Record<string, string | null>): Promise<void> {
+    const body: Json = {};
+    if (values) {
+      body.data = {};
+      for (const [k, v] of Object.entries(values)) body.data[k] = Buffer.from(v, 'utf8').toString('base64');
+    }
+    if (annotations) body.metadata = { annotations };
+    const r = await this.call('PATCH', `/api/v1/namespaces/${this.ns}/secrets/${name}?fieldManager=lithium-provisioner`, body);
     if (!r.ok) throw new Error(`PATCH secret ${name} -> ${r.status}`);
   }
 
@@ -372,7 +420,12 @@ export class Kube {
   }
 }
 
-/** Write the creds if they differ; force-sync the consumers only on a change. */
+/** Annotation on the creds Secret: consumers whose force-sync is still owed. Written in
+ *  the SAME patch as the new values, cleared per consumer only after its force-sync
+ *  worked, so a failed run (Job retry, next sync) finishes the delivery. */
+export const PENDING = 'durian.cloud/pending-force-sync';
+
+/** Write the creds if they differ; force-sync the consumers on a change or when owed. */
 export async function deliver(
   kube: Kube,
   secretName: string,
@@ -381,20 +434,34 @@ export async function deliver(
   log: Log,
   stamp = String(Math.floor(Date.now() / 1000)),
 ): Promise<{ changed: string[]; synced: string[] }> {
-  const cur = await kube.getSecretData(secretName);
-  const changed = KEYS.filter((k) => cur[k] !== creds[k]);
-  if (changed.length === 0) {
+  const cur = await kube.getSecret(secretName);
+  const changed = KEYS.filter((k) => cur.data[k] !== creds[k]);
+  let pending = (cur.annotations[PENDING] ?? '').split(',').filter(Boolean);
+  if (changed.length > 0) {
+    pending = [...new Set([...pending, ...consumers])];
+    await kube.patchSecret(secretName, creds, { [PENDING]: pending.join(',') });
+    log(`Secret ${secretName}: wrote ${changed.join(', ')}`);
+  } else if (pending.length === 0) {
     log(`Secret ${secretName} already up to date`);
     return { changed, synced: [] };
+  } else {
+    log(`Secret ${secretName} up to date; finishing owed force-syncs: ${pending.join(', ')}`);
   }
-  await kube.patchSecretData(secretName, creds);
-  log(`Secret ${secretName}: wrote ${changed.join(', ')}`);
   const synced: string[] = [];
-  for (const es of consumers) {
-    if (await kube.forceSync(es, stamp)) synced.push(es);
-    else log(`externalsecret ${es} not there yet (app not synced): it reads the Secret when it is`);
+  const failed: string[] = [];
+  let firstError = '';
+  for (const es of pending) {
+    try {
+      if (await kube.forceSync(es, stamp)) synced.push(es);
+      else log(`externalsecret ${es} not there yet (app not synced): it reads the Secret when it is`);
+    } catch (e) {
+      failed.push(es);
+      firstError ||= (e as Error).message;
+    }
   }
+  await kube.patchSecret(secretName, undefined, { [PENDING]: failed.length > 0 ? failed.join(',') : null });
   if (synced.length > 0) log(`force-synced externalsecrets: ${synced.join(', ')} (Reloader rolls zinc/argon; tin is never rolled automatically)`);
+  if (failed.length > 0) throw new Error(`force-sync failed for ${failed.join(', ')} (kept as owed; a rerun finishes it): ${firstError}`);
   return { changed, synced };
 }
 
@@ -407,7 +474,7 @@ function need(env: Record<string, string | undefined>, k: string): string {
 
 export async function main(env: Record<string, string | undefined> = process.env, fetchFn: Fetch = fetch, log: Log = (m) => console.log(`[provision] ${m}`)): Promise<void> {
   const endpoint = (env.LOGTO_ENDPOINT || 'http://lithium').replace(/\/+$/, '');
-  const want = desired(need(env, 'API_RESOURCE'), need(env, 'SITE_URL'));
+  const want = desired(need(env, 'API_RESOURCE'), need(env, 'SITE_URL'), env.SIGN_IN_MODE || 'SignIn');
   await waitForLogto(endpoint, fetchFn, log);
   const token = await mgmtToken(
     endpoint,

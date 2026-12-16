@@ -220,6 +220,11 @@ What the provisioner makes (same names and shapes as zinc `infra/local/logto/see
 | `nitrite-site` | Traditional web | redirect URI `https://snatcherseal.com/callback`; post sign-out `https://snatcherseal.com`; CORS allowed origin `https://snatcherseal.com` |
 | `nitrite-tin`, `nitrite-helium` | Machine-to-machine | role `tin` |
 | Custom JWT claim `roles` | access token + client credentials | users: their role names; machines: `["tin"]` when the `tin` scope is granted |
+| Sign-in experience | tenant-wide | **`signInMode: SignIn`: existing users only, NO self-registration** (owner decision). Brand colour `#15295A` (argon palette "seal"). `nitrite-site` shows the name "SnatcherSeal" |
+
+**Opening sign-up (OWNER ONLY):** set `SIGN_IN_MODE` to `SignInAndRegister` in
+`gitops/nitrite/lithium/provisioner/job.yaml`, reviewed commit, push. The next `nitrite-lithium`
+sync applies it (one write). Logto's sign-up is username + password: there is no email connector yet.
 
 Delivery (no SSM, no SOPS, no human): the creds never leave the cluster.
 
