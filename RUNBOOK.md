@@ -399,10 +399,18 @@ the account. So two envs on one account lock each other out.
   - prod's KTMB-login modules are OFF. The one switch is `ktmbLoginReplicas: 0` in
     `gitops/nitrite/values/tin.yaml`; it covers enricher, poller and reserver (enricher exits
     "enricher.email is required" without a login; poller fails to pick a pool token).
-  - `tin-loginer` stays ON (1). With an empty pool it **drains**: it logs out every pooled
-    account, removes it, then idles. That is what frees the KTMB session. It needs the tin
-    release with the drain (`TIN_DRAIN_RELEASE` in `gitops/environments.test.ts`: CI then
-    refuses an older tin pin); older tin exits "no pool logins configured".
+  - `tin-loginer` stays ON (1). With an empty pool (exactly `[]`; a blank value is an error)
+    it **drains**: it logs out every pooled account and the enricher's cached session
+    (Redis `ktmb.loginKey`), removes them, then idles. That is what frees the KTMB session.
+    It needs the tin release with the drain (`TIN_DRAIN_RELEASE` in
+    `gitops/environments.test.ts`: CI then refuses an older tin pin); older tin exits "no pool
+    logins configured".
+  - **Order matters:** the enricher holds its own cached session and never logs out, so it must
+    be at 0 BEFORE the loginer drains: sync `nitrite-tin` first (enricher/poller/reserver → 0),
+    THEN refresh the Secret and restart the loginer.
+  - **A not-Ready prod `tin-loginer` during the drain is expected.** After a failed logout it
+    keeps the token, stays not-Ready and retries until KTMB answers; it turns Ready once every
+    account is logged out. Do not restart or scale it while it retries.
   - `tin-cdc` stays on (no KTMB login).
   - terraform output `prod_ktmb_account` says `none (...)`.
 
