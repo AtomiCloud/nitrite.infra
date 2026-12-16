@@ -2,15 +2,29 @@
 # Leak guard on EVERY commit being pushed (a secret added then removed in a
 # later commit still leaks once pushed: this repo is public).
 # Enable once per clone: git config core.hooksPath .githooks
+#
+# Which commits: everything reachable from what is pushed, MINUS what the
+# DESTINATION remote already has (that history is already public there).
+# Never "--remotes" (all remotes): a branch fetched from a private remote would
+# then skip its whole history when pushed here.
 set -euo pipefail
 ROOT="$(git rev-parse --show-toplevel)"
+REMOTE="${1:-}" # git passes the remote name (or the URL if none)
 ZERO=0000000000000000000000000000000000000000
+
+# Refs the destination already has: remote-tracking refs of this remote only.
+# A URL push (no named remote) has none, so every reachable commit is checked.
+EXCLUDE=()
+if [[ -n "$REMOTE" ]] && git remote | grep -qx -- "$REMOTE"; then
+  while IFS= read -r ref; do EXCLUDE+=("$ref"); done < <(git for-each-ref --format='%(refname)' "refs/remotes/$REMOTE/")
+fi
+
 while read -r _lref lsha _rref rsha; do
   [[ "$lsha" == "$ZERO" ]] && continue # branch delete
-  if [[ "$rsha" == "$ZERO" ]]; then
-    revs="$(git rev-list "$lsha" --not --remotes)"
+  if [[ "$rsha" != "$ZERO" ]] && git cat-file -e "$rsha^{commit}" 2>/dev/null; then
+    revs="$(git rev-list "$lsha" --not "$rsha" ${EXCLUDE[@]+"${EXCLUDE[@]}"})"
   else
-    revs="$(git rev-list "$rsha..$lsha")"
+    revs="$(git rev-list "$lsha" --not ${EXCLUDE[@]+"${EXCLUDE[@]}"})"
   fi
   for c in $revs; do
     bun "$ROOT/scripts/secrets/check.ts" --rev "$c" >/dev/null || { echo "pre-push: secrets check failed on commit $c" >&2; bun "$ROOT/scripts/secrets/check.ts" --rev "$c" || true; exit 1; }

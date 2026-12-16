@@ -253,7 +253,7 @@ describe('review round 3', () => {
 describe('refresh-secrets', () => {
   const START = '2026-12-16T00:00:00Z';
   let fake = '';
-  const run = (args: string[], present: string[], refresh: string) => {
+  const run = (args: string[], present: string[], refresh: string, flags: string[] = []) => {
     rmSync(join(fake, 'exists'), { recursive: true, force: true });
     rmSync(join(fake, 'annotated'), { recursive: true, force: true });
     mkdirSync(join(fake, 'exists'));
@@ -261,6 +261,9 @@ describe('refresh-secrets', () => {
     for (const s of present) writeFileSync(join(fake, 'exists', s), '');
     writeFileSync(join(fake, 'refresh'), refresh);
     rmSync(join(fake, 'forbidden'), { force: true });
+    rmSync(join(fake, 'changes'), { force: true });
+    rmSync(join(fake, 'reloader'), { force: true });
+    for (const f of flags) writeFileSync(join(fake, f), '');
     return Bun.spawnSync([join(repoRoot, 'scripts/refresh-secrets'), ...args], {
       stdout: 'pipe',
       stderr: 'pipe',
@@ -287,14 +290,17 @@ case "$verb" in
   annotate) touch "$FAKE/annotated/$name"; exit 0 ;;
   rollout) exit 0 ;;
 esac
-case "$kind" in deploy/*) echo 1; exit 0 ;; esac
+case "$kind" in deploy/*)
+  # Reloader acted = generation bumped after a force-sync
+  if [[ -f "$FAKE/reloader" && -n "$(ls "$FAKE/annotated")" ]]; then echo 2; else echo 1; fi; exit 0 ;;
+esac
 [[ -f "$FAKE/forbidden" ]] && { echo "Error from server (Forbidden)" >&2; exit 1; }
 [[ -f "$FAKE/exists/$name" ]] || { echo "Error from server (NotFound)" >&2; exit 1; }
 case "$all" in
   *" -o name"*) echo "$kind/$name" ;;
   *refreshTime*) cat "$FAKE/refresh" ;;
   *Ready*) echo True ;;
-  *"{.data}"*) echo "data-$name" ;;
+  *"{.data}"*) if [[ -f "$FAKE/changes" && -f "$FAKE/annotated/$name" ]]; then echo "new-$name"; else echo "data-$name"; fi ;;
 esac
 `,
       { mode: 0o755 },
@@ -306,7 +312,7 @@ esac
     const r = run([], ['zinc', 'argon', 'helium'], '2026-12-16T00:00:05Z');
     expect(r.exitCode).toBe(0);
     expect(r.stdout.toString()).toContain('skip  tin');
-    expect(r.stdout.toString()).toContain('ok    externalsecret/zinc Ready');
+    expect(r.stdout.toString()).toContain('ok    externalsecret/zinc (nitrite) Ready');
     expect(r.stdout.toString()).toContain('ok    zinc: Secret unchanged');
     expect(Bun.spawnSync(['ls', join(fake, 'annotated')]).stdout.toString().split('\n').filter(Boolean).sort()).toEqual([
       'argon',
@@ -318,7 +324,7 @@ esac
   test('a refreshTime EQUAL to the start is not fresh', () => {
     const r = run(['zinc'], ['zinc'], START);
     expect(r.exitCode).toBe(1);
-    expect(r.stderr.toString()).toContain('FAIL  externalsecret/zinc not Ready with fresh data');
+    expect(r.stderr.toString()).toContain('FAIL  externalsecret/zinc (nitrite) not Ready with fresh data');
   });
 
   test('an API error for tin is NOT treated as "not synced yet"', () => {
@@ -331,12 +337,61 @@ esac
     rmSync(join(fake, 'forbidden'));
     expect(r.exitCode).toBe(1);
     expect(r.stdout.toString()).not.toContain('skip  tin');
-    expect(r.stderr.toString()).toContain('FAIL  cannot read externalsecret/tin');
+    expect(r.stderr.toString()).toContain('FAIL  cannot read externalsecret/tin in nitrite');
+  });
+
+  test('external-dns: a changed token waits for the Reloader rollout', () => {
+    const ok = run(['external-dns'], ['cloudflare-dns'], '2026-12-16T00:00:05Z', ['changes', 'reloader']);
+    expect(ok.exitCode).toBe(0);
+    expect(ok.stdout.toString()).toContain('ok    externalsecret/cloudflare-dns (external-dns) Ready');
+    expect(ok.stdout.toString()).not.toContain('unchanged');
+  });
+
+  test('external-dns: a changed token WITHOUT a Reloader roll fails', () => {
+    const r = run(['external-dns'], ['cloudflare-dns'], '2026-12-16T00:00:05Z', ['changes']);
+    expect(r.exitCode).toBe(1);
+    expect(r.stderr.toString()).toContain('Reloader did not roll deploy/external-dns');
   });
 
   test('a missing non-tin service is an error', () => {
     const r = run(['zinc', 'argon'], ['argon'], '2026-12-16T00:00:05Z');
     expect(r.exitCode).toBe(1);
-    expect(r.stderr.toString()).toContain('FAIL  zinc: ExternalSecret or Secret missing');
+    expect(r.stderr.toString()).toContain('FAIL  zinc: ExternalSecret or Secret zinc missing');
+  });
+});
+
+describe('follow-up (CodeRabbit)', () => {
+  t('a comment must be ONE whole SOPS comment ciphertext', () => {
+    const p = join(dir, 'secrets.sops.yaml');
+    const good = readFileSync(p, 'utf8');
+    const enc = 'ENC[AES256_GCM,data:QUJD,iv:QUJDREVGR0hJSktMTU5PUA==,tag:QUJDREVGR0hJSktMTU5PUA==,type:comment]';
+    writeFileSync(p, `#${enc}\n${good}`);
+    expect(check(root, dir).some((e) => e.includes('comment is NOT encrypted'))).toBe(false);
+    writeFileSync(p, `#ENC[password=example-secret]\n${good}`);
+    expect(check(root, dir).some((e) => e.includes('comment is NOT encrypted'))).toBe(true);
+    writeFileSync(p, `#${enc}password=example-secret\n${good}`);
+    expect(check(root, dir).some((e) => e.includes('comment is NOT encrypted'))).toBe(true);
+    writeFileSync(p, good);
+  });
+
+  t('schema <-> terraform drift is read from the SAME source (--staged sees the index)', () => {
+    const tf = join(root, 'terraform/cluster');
+    mkdirSync(tf, { recursive: true });
+    for (const n of ['secrets.tf', 'versions.tf']) copyFileSync(join(repoRoot, 'terraform/cluster', n), join(tf, n));
+    Bun.spawnSync(['git', '-C', root, 'add', '-A']);
+    expect(check(root, dir, { kind: 'index' })).toEqual([]);
+    const schema = join(dir, 'secrets.dec.yaml.example');
+    const good = readFileSync(schema, 'utf8');
+    writeFileSync(schema, good.replace(/^cloudflare:\n/m, 'cloudflare:\n  extra: ""\n'));
+    // unstaged drift: the worktree sees it, the index (next commit) does not
+    expect(check(root, dir, { kind: 'worktree' }).some((e) => e.includes('cloudflare.extra'))).toBe(true);
+    expect(check(root, dir, { kind: 'index' })).toEqual([]);
+    // staged drift: the index sees it even with a clean worktree
+    Bun.spawnSync(['git', '-C', root, 'add', 'secrets/secrets.dec.yaml.example']);
+    writeFileSync(schema, good);
+    expect(check(root, dir, { kind: 'worktree' })).toEqual([]);
+    expect(check(root, dir, { kind: 'index' }).some((e) => e.includes('cloudflare.extra'))).toBe(true);
+    Bun.spawnSync(['git', '-C', root, 'add', '-A']);
+    expect(check(root, dir, { kind: 'index' })).toEqual([]);
   });
 });

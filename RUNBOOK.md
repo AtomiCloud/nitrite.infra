@@ -285,6 +285,7 @@ other alias names work on this cluster too.
 |---|---|
 | Upgrade an app | `scripts/set-image-tags zinc=<tag>` → commit → push |
 | Change / add a secret | owner `fy secret set <NAME>` → `bun scripts/secrets/import.ts` → `scripts/tf cluster apply` → `scripts/refresh-secrets [svc…]` → commit `secrets/` |
+| Rotate the Cloudflare token | owner creates the new token (same scope), `fy secret set SNATCHERSEAL_CLOUDFLARE_DNS_TOKEN` → `bun scripts/secrets/import.ts cloudflare` → `scripts/tf cluster apply` → `scripts/refresh-secrets external-dns` (Reloader restarts external-dns; the script waits for it) → only THEN revoke the old token in Cloudflare → commit `secrets/` |
 | Edit secrets by hand | `sops --config secrets/.sops.yaml secrets/secrets.sops.yaml` (in your own terminal), or decrypt to the gitignored `secrets/secrets.dec.yaml`, edit, `bun scripts/secrets/seal.ts --dec`, delete the .dec file |
 | Add a teammate / CI key | their age public key → `secrets/age.pub` → `bun scripts/secrets/recipients.ts` → commit |
 | Rotate a generated key | `docs/SECRETS.md` §3 |
@@ -304,7 +305,8 @@ show KTMB 403/429s or timeouts, while the same calls from a home IP work.
    `fy secret set SNATCHERSEAL_KTMB_PROXY` (tin splits several entries on `;`).
 2. Run `bun scripts/secrets/import.ts ktmb && scripts/tf cluster apply`. This creates
    SSM `tin/ATOMI_KTMB__PROXY`.
-3. Add `- { secretKey: ATOMI_KTMB__PROXY, remoteRef: { key: /nitrite/raichu/tin/ATOMI_KTMB__PROXY } }`
+3. Add `- { secretKey: ATOMI_KTMB__PROXY, remoteRef: { key: tin/ATOMI_KTMB__PROXY } }`
+   (RELATIVE key: the store already adds the `/nitrite/raichu/` prefix)
    to the `tin` ExternalSecret. Do the same for helium (`ATOMI_APP__SEARCHER__PROXY`).
    Commit, push, then restart tin and helium.
 
@@ -329,7 +331,7 @@ scripts/ss kubectl -n argocd patch application root --type merge -p '{"spec":{"s
 #    running, so it removes its brand CNAMEs. Then PVC owners (EBS).
 scripts/ss kubectl -n argocd delete application nitrite-argon nitrite-zinc nitrite-lithium nitrite-tin nitrite-helium
 scripts/ss kubectl -n nitrite delete ingress --all
-sleep 120   # let external-dns delete the records
+# external-dns now deletes the brand records (checked in step 4)
 scripts/ss kubectl -n argocd delete application nitrite-data
 scripts/ss kubectl -n nitrite delete cluster.postgresql.cnpg.io --all
 scripts/ss kubectl -n nitrite delete dragonfly --all
@@ -341,8 +343,19 @@ scripts/ss aws elbv2 describe-load-balancers --query "LoadBalancers[?VpcId=='$VP
 scripts/ss aws ec2 describe-network-interfaces --filters Name=vpc-id,Values=$VPC Name=status,Values=available --query 'NetworkInterfaces[].NetworkInterfaceId' --output text
 scripts/ss aws ec2 describe-volumes --filters Name=tag:eks:cluster-name,Values=raichu-emerald --query 'Volumes[].VolumeId' --output text
 
+# 4b. the brand DNS records are GONE (asks Cloudflare's authoritative server, no
+#     cache). external-dns deletes them only while it runs, so do NOT go on to
+#     step 5 until this prints "brand records gone".
+NS1=$(dig +short NS snatcherseal.com | head -1)
+for _ in $(seq 1 30); do
+  left=$(for h in snatcherseal.com www.snatcherseal.com auth.snatcherseal.com api.snatcherseal.com; do
+    dig +short @"$NS1" "$h"; dig +short @"$NS1" TXT "_extdns.cname.$h"; done)
+  [ -z "$left" ] && break; sleep 10
+done
+[ -z "$left" ] && echo "brand records gone" || echo "STOP: brand records still in Cloudflare (external-dns logs)"
+
 # 5. remove the Applications that carry a finalizer while Argo CD still runs
-#    (external-dns: its records are already gone after step 3), let Auto Mode
+#    (external-dns: step 4b proved its records are gone), let Auto Mode
 #    drain its nodes, then remove Argo CD + the root app
 scripts/ss kubectl -n argocd delete application external-dns --wait
 scripts/ss kubectl delete nodepool nitrite

@@ -7,6 +7,7 @@
 set -euo pipefail
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 V="$REPO_ROOT/gitops/nitrite/values"
+APPS="$REPO_ROOT/gitops/clusters/raichu-emerald/nitrite.yaml"
 
 for kv in "$@"; do
   svc="${kv%%=*}"
@@ -15,6 +16,9 @@ for kv in "$@"; do
   [[ "$tag" =~ ^[A-Za-z0-9_.-]+$ ]] || { echo "bad tag for $svc: $tag" >&2; exit 1; }
   # helium's tag also appears in tin.yaml (poller.pollee.version).
   sed -i -E "s~^([[:space:]]*(tag|version): )[^ ]+( # image-tag:$svc\b.*)$~\1$tag\3~" "$V"/*.yaml
+  # helium and tin ship a versioned OCI chart: bump it too (= tag without "v").
+  sed -i -E "s~^([[:space:]]*targetRevision: )[^ ]+( # chart-version:$svc\b.*)$~\1${tag#v}\2~" "$APPS"
   echo "pinned $svc -> $tag:"
   grep -n "# image-tag:$svc" "$V"/*.yaml | sed 's|^.*/values/|  |'
+  grep -n "# chart-version:$svc" "$APPS" | sed 's|^|  nitrite.yaml:|' || true
 done

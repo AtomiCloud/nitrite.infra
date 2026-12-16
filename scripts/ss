@@ -20,7 +20,16 @@ fi
 
 HAVE=""
 if command -v fy >/dev/null 2>&1; then
-  HAVE="$(fy secret ls --json 2>/dev/null | jq -r '.secrets[].name' || true)"
+  # fy is installed: a FAILED listing must stop here. Falling through would run
+  # terraform with whatever AWS identity the shell has (maybe another account).
+  if ! LIST="$(fy secret ls --json)"; then
+    echo "scripts/ss: 'fy secret ls' failed; refusing to fall back to ambient AWS credentials" >&2
+    exit 1
+  fi
+  if ! HAVE="$(jq -r '.secrets[].name' <<<"$LIST")"; then
+    echo "scripts/ss: could not read the 'fy secret ls' output; refusing to fall back" >&2
+    exit 1
+  fi
 fi
 
 if grep -qx SNATCHERSEAL_AWS_ACCESS_KEY_ID <<<"$HAVE" && grep -qx SNATCHERSEAL_AWS_SECRET_ACCESS_KEY <<<"$HAVE"; then
@@ -28,7 +37,11 @@ if grep -qx SNATCHERSEAL_AWS_ACCESS_KEY_ID <<<"$HAVE" && grep -qx SNATCHERSEAL_A
   exec fy secret use "${ARGS[@]}" -- env SS_INNER=1 "$REPO_ROOT/scripts/aws-env" "$@"
 fi
 
-echo "scripts/ss: no SNATCHERSEAL_AWS_* fy secrets; using the ambient AWS credentials" >&2
+if command -v fy >/dev/null 2>&1; then
+  echo "scripts/ss: fy has no SNATCHERSEAL_AWS_* secrets; using the ambient AWS credentials" >&2
+else
+  echo "scripts/ss: no fy on this machine; using the ambient AWS credentials" >&2
+fi
 export AWS_REGION="${AWS_REGION:-ap-southeast-1}"
 export AWS_DEFAULT_REGION="$AWS_REGION"
 export KUBECONFIG="${KUBECONFIG_OVERRIDE:-$REPO_ROOT/.kube/config}" SS_INNER=1

@@ -11,8 +11,8 @@ All in namespace `nitrite`. Every pod carries
 | `nitrite-data` (0) | this repo `gitops/nitrite/data` | — | CNPG `zinc-maindb`, `lithium-maindb` (+ daily backups to S3); Dragonfly `zinc-maincache`, `zinc-streamcache`, `tin-livecache`; ExternalSecrets `zinc`, `tin`, `helium`, `argon`, `lithium`, `nitrite-cache-passwords` |
 | `nitrite-lithium` (1) | OCI `ghcr.io/atomicloud/aldehyde.lithium/aldehyde-lithium` v1.4.0 (Logto 1.46.0 fork) | `values/lithium.yaml` | `lithium` + migrate/setup Jobs + bundled Dragonfly; public `auth.snatcherseal.com` |
 | `nitrite-zinc` (2) | `AtomiCloud/nitrite.zinc` `infra/root_chart` | `values/zinc.yaml` | `zinc-api` (1 replica), `zinc-migration` Job (Sync hook); public `api.snatcherseal.com` |
-| `nitrite-helium` (3) | `AtomiCloud/nitrite.helium` `infra/root_chart` | `values/helium.yaml` | CronJob `helium-scheduler`; ConfigMap `helium-pollee-config` |
-| `nitrite-tin` (3, **manual sync**) | `AtomiCloud/nitrite.tin` `infra/root_chart` | `values/tin.yaml` | `tin-cdc`, `tin-poller`, `tin-enricher`, `tin-loginer`, StatefulSet `tin-reserver` |
+| `nitrite-helium` (3) | OCI `ghcr.io/atomicloud/nitrite.helium/root-chart` 1.22.0 (image `v1.22.0`) | `values/helium.yaml` | CronJob `helium-scheduler`; ConfigMap `helium-pollee-config` |
+| `nitrite-tin` (3, **manual sync**) | OCI `ghcr.io/atomicloud/nitrite.tin/root-chart` 1.60.0 (image `1.60.0`, no "v"; pre-G13) | `values/tin.yaml` | `tin-cdc`, `tin-poller`, `tin-enricher`, `tin-loginer`, StatefulSet `tin-reserver` |
 | `nitrite-argon` (3) | this repo `gitops/charts/argon` (stop-gap, G3) | `values/argon.yaml` | `nitrite-argon`; public `snatcherseal.com` (+ `www` 301) |
 
 The repos' own `values.raichu.yaml` files are **not used**. They are the

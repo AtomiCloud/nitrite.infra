@@ -50,7 +50,7 @@ securityContext: &securityContext
 
 image: &image
   repository: ghcr.io/atomicloud/nitrite.tin/nitrite-tin
-  tag: __TIN_TAG__ # image-tag:tin
+  tag: 1.60.0 # image-tag:tin (no "v" prefix; must match the chart in nitrite.yaml)
 
 # Merged over consumer_chart/app/settings.raichu.yaml for every module.
 appSettings: &appSettings

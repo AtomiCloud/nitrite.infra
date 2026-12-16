@@ -20,7 +20,7 @@ locals {
 }
 
 resource "cloudflare_dns_record" "acm_validation" {
-  for_each = toset(local.brand_fqdns)
+  for_each = toset(local.cert_fqdns)
 
   zone_id = local.cf_zone_id
   name    = trimsuffix(local.brand_dvo[each.key].resource_record_name, ".")

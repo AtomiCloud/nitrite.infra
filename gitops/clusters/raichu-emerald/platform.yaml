@@ -328,14 +328,22 @@ spec:
   destination:
     server: https://kubernetes.default.svc
     namespace: external-dns
+  # Reloader stamps this annotation to restart external-dns after a token
+  # rotation; Argo CD must not revert it.
+  ignoreDifferences:
+    - group: apps
+      kind: Deployment
+      jqPathExpressions:
+        - .spec.template.metadata.annotations."reloader.stakater.com/last-reloaded-from"
   syncPolicy:
     automated: { prune: true, selfHeal: true }
-    syncOptions: [CreateNamespace=true, ServerSideApply=true]
+    syncOptions: [CreateNamespace=true, ServerSideApply=true, RespectIgnoreDifferences=true]
 ---
-# Rolls a Deployment/StatefulSet in namespace nitrite when a Secret it uses
-# CHANGES, but only Secrets labelled durian.cloud/reload=true (zinc, argon). So
-# setting the Logto / Airwallex values later reaches the running pods without a
-# hand restart. tin's Secret is NOT labelled: tin only restarts when a human
+# Rolls a Deployment/StatefulSet in namespaces nitrite and external-dns when a
+# Secret it uses CHANGES, but only Secrets labelled durian.cloud/reload=true
+# (zinc, argon, external-dns's Cloudflare token). So setting the Logto /
+# Airwallex values later, or rotating the Cloudflare token, reaches the running
+# pods without a hand restart. tin's Secret is NOT labelled: tin only restarts when a human
 # acts (RUNBOOK 6). Jobs/CronJobs are ignored (they read env on every run).
 apiVersion: argoproj.io/v1alpha1
 kind: Application
@@ -353,7 +361,10 @@ spec:
     helm:
       valuesObject:
         reloader:
-          watchGlobally: false # only its own namespace (nitrite)
+          watchGlobally: false
+          # nitrite (zinc, argon) + external-dns (Cloudflare token rotation).
+          # Namespace-scoped Role + RoleBinding in each; no ClusterRole.
+          namespaces: [nitrite, external-dns]
           autoReloadAll: true
           resourceLabelSelector: durian.cloud/reload=true
           reloadStrategy: annotations # Argo CD ignores this annotation (nitrite.yaml)

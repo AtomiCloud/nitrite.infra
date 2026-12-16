@@ -15,6 +15,17 @@ variable "derived_secrets" {
   type        = map(map(string))
   default     = {}
   sensitive   = true
+
+}
+
+variable "rotate_generated_secrets" {
+  description = "ROTATION ONLY (docs/SECRETS.md §3). Generated keys (e.g. \"argon/LOGTO_COOKIE_SECRET\") that get a NEW random value on this run, even though derived.sops.yaml has them. Never the zinc encryption key."
+  type        = set(string)
+  default     = []
+  validation {
+    condition     = !contains(var.rotate_generated_secrets, "zinc/ATOMI_Encryption__Secret")
+    error_message = "Never rotate zinc/ATOMI_Encryption__Secret: it would make every encrypted zinc row unreadable."
+  }
 }
 
 variable "allow_new_generated_secrets" {
@@ -39,14 +50,26 @@ locals {
   # SOPS (derived) value if present, else the random one (first build only:
   # see the precondition on aws_ssm_parameter.generated).
   generated_values = {
-    for k, g in local.generated : k => try(
+    for k, g in local.generated : k => contains(var.rotate_generated_secrets, k) ? random_password.generated[k].result : try(
       var.derived_secrets[g.derived[0]][g.derived[1]],
       random_password.generated[k].result,
     )
   }
 
+  # Generated keys that ALREADY exist in SSM (names only, never values).
+  generated_in_ssm = [for k, g in local.generated : k if contains(data.aws_ssm_parameters_by_path.existing.names, "${local.ssm_prefix}/${k}")]
+
   # Which generated keys are NOT in derived.sops.yaml (names only).
   derived_missing = [for k, g in local.generated : k if !can(var.derived_secrets[g.derived[0]][g.derived[1]])]
+  # Missing keys that are NOT being rotated on purpose.
+  derived_gaps = [for k in local.derived_missing : k if !contains(var.rotate_generated_secrets, k)]
+}
+
+# Names of the parameters already in SSM (no values: with_decryption = false).
+data "aws_ssm_parameters_by_path" "existing" {
+  path            = local.ssm_prefix
+  recursive       = true
+  with_decryption = false
 }
 
 resource "random_password" "generated" {
@@ -79,8 +102,23 @@ resource "aws_ssm_parameter" "generated" {
     # A restore without secrets/derived.sops.yaml must FAIL, not mint new keys:
     # a new zinc encryption key makes every encrypted row unreadable.
     precondition {
-      condition     = var.allow_new_generated_secrets || length(local.derived_missing) == 0
-      error_message = "Generated keys missing from secrets/derived.sops.yaml: ${join(", ", local.derived_missing)}. Restoring? Get the original derived.sops.yaml (git history) and a key that decrypts it. Very first build? Run scripts/up, which asks before setting allow_new_generated_secrets=true."
+      condition     = var.allow_new_generated_secrets || length(local.derived_gaps) == 0
+      error_message = "Generated keys missing from secrets/derived.sops.yaml: ${join(", ", local.derived_gaps)}. Restoring? Get the original derived.sops.yaml (git history) and a key that decrypts it. Very first build? Run scripts/up, which asks before setting allow_new_generated_secrets=true."
+    }
+
+    # derived.sops.yaml is empty (first build) or COMPLETE. A partial file would
+    # silently fill the gap with the value in state. Rotation names its keys.
+    precondition {
+      condition     = length(var.derived_secrets) == 0 || length(local.derived_gaps) == 0
+      error_message = "secrets/derived.sops.yaml is incomplete, missing: ${join(", ", local.derived_gaps)}. Fix the file (git history); terraform never fills a gap with a new value. Rotating on purpose? Use rotate_generated_secrets (docs/SECRETS.md §3)."
+    }
+
+    # SSM already holds a generated key but derived.sops.yaml gave nothing: the
+    # apply would overwrite the live key with a value from state. Hard stop,
+    # whatever allow_new_generated_secrets says.
+    precondition {
+      condition     = length(var.derived_secrets) > 0 || !contains(local.generated_in_ssm, each.key)
+      error_message = "SSM already holds ${local.ssm_prefix}/${each.key} but secrets/derived.sops.yaml is missing or empty. Terraform will not replace a live generated key. Same first build, interrupted? Run `bun scripts/secrets/writeback.ts` (it reads the keys terraform already made), commit derived.sops.yaml, then apply again. Restore? Get the original derived.sops.yaml from git history."
     }
   }
 }

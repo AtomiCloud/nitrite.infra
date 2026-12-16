@@ -245,8 +245,8 @@ Target: clean checkout + sops key + AWS creds → `scripts/up` → the whole pla
   controller class `external-dns`) with its own role reads only
   `/platform/raichu-emerald/external-dns/*`. No `ssm:DescribeParameters` (it cannot be
   path-scoped; `find` is unused).
-- **Activation without hand restarts**: Reloader rolls zinc/argon when their (labelled)
-  Secrets change; `scripts/refresh-secrets` waits for fresh data and the rollouts. tin is
+- **Activation without hand restarts**: Reloader rolls zinc/argon (and external-dns, for a
+  Cloudflare token rotation) when their (labelled) Secrets change; `scripts/refresh-secrets` waits for fresh data and the rollouts. tin is
   never auto-rolled (fence). argon/tin/helium get EMPTY Logto creds for the placeholder
   and fail closed (G13).
   Each service's ExternalSecret lives in its consumer app (wave −1 there), never in

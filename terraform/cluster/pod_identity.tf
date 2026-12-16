@@ -58,11 +58,11 @@ locals {
       statements = [
         {
           actions   = ["s3:ListBucket", "s3:GetBucketLocation"]
-          resources = [aws_s3_bucket.this["store"].arn]
+          resources = [local.bucket_arn["store"]]
         },
         {
           actions   = ["s3:GetObject", "s3:PutObject", "s3:DeleteObject"]
-          resources = ["${aws_s3_bucket.this["store"].arn}/*"]
+          resources = ["${local.bucket_arn["store"]}/*"]
         },
       ]
     }
@@ -90,19 +90,19 @@ locals {
     for c in ["zinc-maindb", "lithium-maindb"] : c => [
       {
         actions   = ["s3:GetBucketLocation"]
-        resources = [aws_s3_bucket.this["backup"].arn]
+        resources = [local.bucket_arn["backup"]]
       },
       {
         # Each database may list only its own prefix. IfExists: barman's
         # HeadBucket check needs s3:ListBucket with NO prefix; a strict StringLike
         # would 403 it and break WAL archiving. Object reads/writes are scoped below.
         actions       = ["s3:ListBucket"]
-        resources     = [aws_s3_bucket.this["backup"].arn]
+        resources     = [local.bucket_arn["backup"]]
         list_prefixes = ["cnpg/${c}", "cnpg/${c}/*"]
       },
       {
         actions   = ["s3:GetObject", "s3:PutObject", "s3:DeleteObject"]
-        resources = ["${aws_s3_bucket.this["backup"].arn}/cnpg/${c}/*"]
+        resources = ["${local.bucket_arn["backup"]}/cnpg/${c}/*"]
       },
     ]
   }

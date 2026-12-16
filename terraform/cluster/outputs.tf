@@ -32,11 +32,11 @@ output "nat_public_ip" {
 }
 
 output "store_bucket" {
-  value = aws_s3_bucket.this["store"].bucket
+  value = local.all_buckets["store"].name
 }
 
 output "backup_bucket" {
-  value = aws_s3_bucket.this["backup"].bucket
+  value = local.all_buckets["backup"].name
 }
 
 output "ssm_prefix" {

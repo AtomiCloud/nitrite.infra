@@ -47,16 +47,36 @@ Everything here is code with state in one place, so "where are we" is always rea
 
 **Preferred: do not move terraform state at all.** If DurianCloud wants to keep
 something during the fallback window (the S3 buckets), it `import`s just those
-resources into its own stack (`terraform import aws_s3_bucket.x snatcherseal-nitrite-raichu-store`),
-and we `scripts/tf cluster state rm 'aws_s3_bucket.this["store"]'` (and the bucket's
-sub-resources) here. Then neither side can destroy what the other owns.
+resources into its own stack (`terraform import aws_s3_bucket.x snatcherseal-nitrite-raichu-store`).
+Then, here, in ONE reviewed commit + apply (otherwise our next plan would try to
+re-create the bucket it no longer has in state):
+1. Set `default = ["store"]` for `handed_over_buckets` (`terraform/cluster/s3.tf`).
+   The bucket and its sub-resources leave this configuration. IAM grants and the
+   `store_bucket` output keep working: they are built from the name.
+2. Remove it and its sub-resources from our state (each is `…this["store"]`):
+   ```bash
+   for r in aws_s3_bucket aws_s3_bucket_versioning aws_s3_bucket_server_side_encryption_configuration \
+            aws_s3_bucket_public_access_block aws_s3_bucket_ownership_controls \
+            aws_s3_bucket_lifecycle_configuration aws_s3_bucket_policy; do
+     scripts/tf cluster state rm "$r.this[\"store\"]"
+   done
+   scripts/tf cluster plan     # must show NO S3 changes
+   ```
+Then neither side can destroy what the other owns, and Phase B's
+`-target=aws_s3_bucket.this` no longer reaches the handed-over bucket.
 
 **If a whole stack must move to a DurianCloud backend anyway.** After the move,
 `scripts/tf` must no longer be used for that stack: it writes our `backend.hcl` and
 passes `-reconfigure`, which would point it back at our bucket. Run Terraform
-through `tfenv` instead, so the SOPS variables still reach it. Without them, the plan
-would treat every user SSM parameter as unset. All of these run inside `scripts/ss`
-for the AWS credentials:
+through `tfenv` instead, so the SOPS variables still reach it. `tfenv` DECRYPTS
+`secrets/*.sops.yaml`, so whoever runs these must hold a key that is still a
+recipient. Order:
+- **Before cutover step 2.5** (our recipients still present): run it with OUR age key
+  (or KMS access).
+- **After step 2.5** (only DurianCloud's recipients left): run it with DURIANCLOUD's
+  age key. Ours no longer decrypts, so `tfenv` stops before Terraform starts.
+
+All of these run inside `scripts/ss` for the AWS credentials:
 
 ```bash
 scripts/ss bash -c 'cd terraform/<stack> && terraform state pull > /secure/place/<stack>.tfstate'   # private; holds secrets
@@ -110,8 +130,19 @@ plaintext.
       2. Run `bun scripts/secrets/recipients.ts --no-kms`. The plain re-run would keep
          both the old age line and the KMS key.
       3. Commit.
-      4. Rotate what the old cluster could read: the Cloudflare token, the Logto M2M
-         secrets and the Airwallex demo keys.
+      4. Rotate what the old cluster could read, and DELIVER each new value before
+         the new cluster needs it. For every rotated value: write it into both SOPS
+         files (`bun scripts/secrets/import.ts <ns>` in the DurianCloud copy, so it is
+         encrypted for DurianCloud's recipients only) AND into Infisical
+         `nitrite/raichu/<service>` (step 2.3 names). Timing per value:
+         - **Logto M2M secrets** (tin, helium) and the site app secret: rotate them in
+           the Logto console BEFORE the data move (step 4). The dump then carries the
+           new secrets, and the new tin/helium/argon get them from Infisical. The
+           old tin/helium are already scaled to 0 in step 4.1.
+         - **Airwallex demo keys**: rotate any time before the new cluster starts zinc.
+         - **Cloudflare token**: make a NEW token for DurianCloud before its cluster
+           starts (its own DNS controller and cert-manager DNS-01 need it). Revoke OUR
+           old token only after step 7, once our external-dns is stopped and deleted.
 3. **Dependencies** become `PlatformDependency` CRs (`delivery: external`):
    - Postgres → **Neon** (zinc `maindb`, lithium `maindb`).
    - Redis-likes → **Upstash** (zinc streamcache/KV, tin livecache; the maincache starts empty).
@@ -124,8 +155,10 @@ plaintext.
    3. Copy the ticket PDFs: `aws s3 sync s3://<store bucket> <tigris bucket>`. Object keys are unchanged.
    4. Streams/KV: drain the queues first (cdc/poller idle). The Dragonfly
       snapshots are disposable. Queued `Reserver` items are just expired holds.
-5. **Logto**: the same DB contents give the same users, app ids and secrets, and the same
-   issuer URL (hostname unchanged), so no client needs re-config.
+5. **Logto**: the same DB contents give the same users, app ids and the same issuer URL
+   (hostname unchanged). The M2M and site app secrets are the ROTATED ones (step 2.5.4,
+   done before the dump), and every consumer already has them from Infisical. So the
+   only client change is that new value, delivered in step 2.5.4.
 6. **Dark-verify** the new cluster on its per-cluster ops name
    (`*.<mark>.raichu.cluster.durian.cloud`).
 7. **Traffic flip**:
