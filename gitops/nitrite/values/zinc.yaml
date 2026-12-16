@@ -95,7 +95,7 @@ appSettings: &appSettings
       AllowLive: false
       BaseAddress: https://api-demo.airwallex.com
     Card:
-      Enabled: false
+      Enabled: true # stage 1 (owner: prod is the test bed until launch; Airwallex sandbox)
       BookingsEnabled: false
     # Card-only fork: no wallet top-up, withdrawal or customer wallet purchase.
     # zinc defaults these to true; also pinned in the zinc ExternalSecret (G12).
