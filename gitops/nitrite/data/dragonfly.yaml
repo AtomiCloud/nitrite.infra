@@ -29,10 +29,11 @@ spec:
     passwordFromSecret:
       name: nitrite-cache-passwords
       key: MAINCACHE
-  args: ["--cache_mode=true", "--maxmemory=200mb", "--proactor_threads=1"]
+  # Dragonfly needs >= 256MiB per proactor thread or it exits at start.
+  args: ["--cache_mode=true", "--maxmemory=300mb", "--proactor_threads=1"]
   resources:
-    requests: { cpu: 50m, memory: 256Mi }
-    limits: { memory: 320Mi }
+    requests: { cpu: 50m, memory: 320Mi }
+    limits: { memory: 448Mi }
 ---
 apiVersion: dragonflydb.io/v1alpha1
 kind: Dragonfly
@@ -55,7 +56,7 @@ spec:
     passwordFromSecret:
       name: nitrite-cache-passwords
       key: STREAMCACHE
-  args: ["--maxmemory=200mb", "--proactor_threads=1"]
+  args: ["--maxmemory=300mb", "--proactor_threads=1"]
   snapshot:
     cron: "*/5 * * * *"
     persistentVolumeClaimSpec:
@@ -65,8 +66,8 @@ spec:
         requests:
           storage: 1Gi
   resources:
-    requests: { cpu: 50m, memory: 256Mi }
-    limits: { memory: 320Mi }
+    requests: { cpu: 50m, memory: 320Mi }
+    limits: { memory: 448Mi }
 ---
 apiVersion: dragonflydb.io/v1alpha1
 kind: Dragonfly
@@ -89,7 +90,7 @@ spec:
     passwordFromSecret:
       name: nitrite-cache-passwords
       key: LIVECACHE
-  args: ["--maxmemory=200mb", "--proactor_threads=1"]
+  args: ["--maxmemory=300mb", "--proactor_threads=1"]
   snapshot:
     cron: "*/5 * * * *"
     persistentVolumeClaimSpec:
@@ -99,5 +100,5 @@ spec:
         requests:
           storage: 1Gi
   resources:
-    requests: { cpu: 50m, memory: 256Mi }
-    limits: { memory: 320Mi }
+    requests: { cpu: 50m, memory: 320Mi }
+    limits: { memory: 448Mi }

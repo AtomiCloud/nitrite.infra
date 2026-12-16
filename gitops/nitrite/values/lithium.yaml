@@ -70,8 +70,8 @@ maincache:
   storage:
     enabled: false
   resources:
-    requests: { cpu: 25m, memory: 128Mi }
-    limits: { memory: 256Mi }
+    requests: { cpu: 25m, memory: 256Mi }
+    limits: { memory: 512Mi }
 
 bootstrap:
   enable: false # Logto apps are created once by hand (RUNBOOK step 6)
