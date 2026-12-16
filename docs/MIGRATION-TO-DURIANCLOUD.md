@@ -133,10 +133,15 @@ plaintext.
          files (`bun scripts/secrets/import.ts <ns>` in the DurianCloud copy, so it is
          encrypted for DurianCloud's recipients only) AND into Infisical
          `nitrite/raichu/<service>` (step 2.3 names). Timing per value:
-         - **Logto M2M secrets** (tin, helium) and the site app secret: rotate them in
-           the Logto console BEFORE the data move (step 4). The dump then carries the
-           new secrets, and the new tin/helium/argon get them from Infisical. The
-           old tin/helium are already scaled to 0 in step 4.1.
+         - **Logto M2M secrets** (tin, helium) and the site app secret: rotate them
+           INSIDE the data move, at step 4.1b: AFTER step 4.1 has stopped tin and
+           helium (and put zinc in maintenance), BEFORE the step 4.2 dump. Never
+           earlier: a running tin or helium still holds the old secret and would
+           lose Logto access mid-operation. Rotating there adds no downtime (4.1
+           already stopped them); old argon sign-in stops working at that moment,
+           which is fine inside the write freeze. The dump then carries the new
+           secrets, and the new tin/helium/argon get them from Infisical (write them
+           there before step 6 starts them).
          - **Airwallex demo keys**: rotate any time before the new cluster starts zinc.
          - **Cloudflare token**: make a NEW token for DurianCloud before its cluster
            starts (its own DNS controller and cert-manager DNS-01 need it). Revoke OUR
@@ -147,6 +152,9 @@ plaintext.
    - Ticket PDFs → **Tigris** (or keep S3 if the platform allows).
 4. **Data move** (short write freeze; the buyer is off anyway):
    1. Scale tin and helium to 0. Put zinc in maintenance (or scale it to 0).
+      **4.1b:** only now rotate the Logto M2M secrets (tin, helium) and the site app
+      secret, and deliver them (step 2.5.4). Logto itself keeps running; only its
+      clients are stopped.
    2. `pg_dump -Fc` zinc (`nitrite-zinc`) and Logto (`logto`) from CNPG, then
       `pg_restore` into the Neon branches. Or restore the latest barman base
       backup + WAL from `s3://<backup bucket>/cnpg/…` into a CNPG cluster and dump from there.
@@ -155,7 +163,7 @@ plaintext.
       snapshots are disposable. Queued `Reserver` items are just expired holds.
 5. **Logto**: the same DB contents give the same users, app ids and the same issuer URL
    (hostname unchanged). The M2M and site app secrets are the ROTATED ones (step 2.5.4,
-   done before the dump), and every consumer already has them from Infisical. So the
+   rotated at step 4.1b, before the dump), and every consumer already has them from Infisical. So the
    only client change is that new value, delivered in step 2.5.4.
 6. **Dark-verify** the new cluster on its per-cluster ops name
    (`*.<mark>.raichu.cluster.durian.cloud`).
@@ -194,7 +202,8 @@ plaintext.
      CNAMEs at the same moment.
    - The new cluster needs a certificate for the brand names: ACM, or cert-manager
      DNS-01 with a Cloudflare token (a new one; see 2.5).
-8. Drain, then tear this cluster down (RUNBOOK step 10 phase A). Keep the S3
+8. Drain, then tear this cluster down (RUNBOOK step 10 phase A, with DNS gate 4b(ii):
+   the brand records stay). Keep the S3
    buckets ~30 days as a fallback, then phase B.
 
 ## What moves

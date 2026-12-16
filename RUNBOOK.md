@@ -341,11 +341,15 @@ scripts/ss aws s3 ls s3://$(scripts/tf cluster output -raw backup_bucket)/ --rec
 # 2. stop Argo CD from recreating things (the root app is a helm release of terraform/platform)
 scripts/ss kubectl -n argocd patch application root --type merge -p '{"spec":{"syncPolicy":null}}'
 
-# 3. delete what made AWS objects: Ingresses (ALB) first. external-dns is still
-#    running, so it removes its brand CNAMEs. Then PVC owners (EBS).
+# 3. delete what made AWS objects: Ingresses (ALB) first. Then PVC owners (EBS).
+#    PLAIN TEARDOWN: our external-dns is still running, so it removes its brand CNAMEs.
+#    AFTER A DURIANCLOUD HANDOFF (MIGRATION step 7 done): the brand records now belong
+#    to the new cluster and must STAY. Run gate 4b(ii) BEFORE this step: if our
+#    external-dns still exists, or still owns a name, deleting the Ingresses would
+#    delete live records. Stop and finish MIGRATION step 7 first.
 scripts/ss kubectl -n argocd delete application nitrite-argon nitrite-zinc nitrite-lithium nitrite-tin nitrite-helium
 scripts/ss kubectl -n nitrite delete ingress --all
-# external-dns now deletes the brand records (checked in step 4)
+# plain teardown: external-dns now deletes the brand records (checked in step 4b(i))
 scripts/ss kubectl -n argocd delete application nitrite-data
 scripts/ss kubectl -n nitrite delete cluster.postgresql.cnpg.io --all
 scripts/ss kubectl -n nitrite delete dragonfly --all
@@ -357,21 +361,36 @@ scripts/ss aws elbv2 describe-load-balancers --query "LoadBalancers[?VpcId=='$VP
 scripts/ss aws ec2 describe-network-interfaces --filters Name=vpc-id,Values=$VPC Name=status,Values=available --query 'NetworkInterfaces[].NetworkInterfaceId' --output text
 scripts/ss aws ec2 describe-volumes --filters Name=tag:eks:cluster-name,Values=raichu-emerald --query 'Volumes[].VolumeId' --output text
 
-# 4b. the brand DNS records are GONE (asks Cloudflare's authoritative server, no
-#     cache). external-dns deletes them only while it runs, so do NOT go on to
-#     step 5 until this prints "brand records gone".
+# 4b. DNS gate: run the ONE that matches, and do NOT go on to step 5 until it
+#     passes. Both ask Cloudflare's authoritative server (no cache).
 NS1=$(dig +short NS snatcherseal.com | head -1)
+BRAND="snatcherseal.com www.snatcherseal.com auth.snatcherseal.com api.snatcherseal.com"
+# 4b(i) PLAIN TEARDOWN (no handoff): the records are GONE. external-dns deletes
+#       them only while it runs.
 for _ in $(seq 1 30); do
-  left=$(for h in snatcherseal.com www.snatcherseal.com auth.snatcherseal.com api.snatcherseal.com; do
-    dig +short @"$NS1" "$h"; dig +short @"$NS1" TXT "_extdns.cname.$h"; done)
+  left=$(for h in $BRAND; do dig +short @"$NS1" "$h"; dig +short @"$NS1" TXT "_extdns.cname.$h"; done)
   [ -z "$left" ] && break; sleep 10
 done
 [ -z "$left" ] && echo "brand records gone" || echo "STOP: brand records still in Cloudflare (external-dns logs)"
+# 4b(ii) AFTER A DURIANCLOUD HANDOFF: the records STAY, point at the new
+#       destination, and are no longer ours. NEW = the new load balancer hostname
+#       (MIGRATION step 7.3). Our external-dns Application must already be deleted.
+NEW=REPLACE_WITH_NEW_LB_HOSTNAME   # left as is, every name fails: STOP
+bad=""
+out=$(scripts/ss kubectl -n argocd get application external-dns -o name 2>&1) || true
+case "$out" in *NotFound*) ;; *) bad="$bad our-external-dns-app($out)" ;; esac  # anything but NotFound = STOP
+for h in $BRAND; do
+  dig +short @"$NS1" TXT "_extdns.cname.$h" | grep -q 'external-dns/owner=raichu-emerald' && bad="$bad $h(still-owned-by-us)"
+  # the apex CNAME is flattened by Cloudflare: check its target in the dashboard
+  [ "$h" = snatcherseal.com ] || [ "$(dig +short @"$NS1" CNAME "$h")" = "${NEW%.}." ] || bad="$bad $h(not-pointing-at-new)"
+done
+[ -z "$bad" ] && echo "handoff complete: brand records belong to the new cluster" || echo "STOP:$bad"
 
 # 5. remove the Applications that carry a finalizer while Argo CD still runs
-#    (external-dns: step 4b proved its records are gone), let Auto Mode
-#    drain its nodes, then remove Argo CD + the root app
-scripts/ss kubectl -n argocd delete application external-dns --wait
+#    (external-dns: step 4b proved its records are gone or handed over; after a
+#    handoff it is already deleted), let Auto Mode drain its nodes, then remove
+#    Argo CD + the root app
+scripts/ss kubectl -n argocd delete application external-dns --wait --ignore-not-found
 scripts/ss kubectl delete nodepool nitrite
 scripts/tf platform destroy
 
