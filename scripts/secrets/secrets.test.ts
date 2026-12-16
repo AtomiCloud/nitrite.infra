@@ -260,6 +260,7 @@ describe('refresh-secrets', () => {
     mkdirSync(join(fake, 'annotated'));
     for (const s of present) writeFileSync(join(fake, 'exists', s), '');
     writeFileSync(join(fake, 'refresh'), refresh);
+    rmSync(join(fake, 'forbidden'), { force: true });
     return Bun.spawnSync([join(repoRoot, 'scripts/refresh-secrets'), ...args], {
       stdout: 'pipe',
       stderr: 'pipe',
@@ -287,6 +288,7 @@ case "$verb" in
   rollout) exit 0 ;;
 esac
 case "$kind" in deploy/*) echo 1; exit 0 ;; esac
+[[ -f "$FAKE/forbidden" ]] && { echo "Error from server (Forbidden)" >&2; exit 1; }
 [[ -f "$FAKE/exists/$name" ]] || { echo "Error from server (NotFound)" >&2; exit 1; }
 case "$all" in
   *" -o name"*) echo "$kind/$name" ;;
@@ -317,6 +319,19 @@ esac
     const r = run(['zinc'], ['zinc'], START);
     expect(r.exitCode).toBe(1);
     expect(r.stderr.toString()).toContain('FAIL  externalsecret/zinc not Ready with fresh data');
+  });
+
+  test('an API error for tin is NOT treated as "not synced yet"', () => {
+    writeFileSync(join(fake, 'forbidden'), '');
+    const r = Bun.spawnSync([join(repoRoot, 'scripts/refresh-secrets'), 'tin'], {
+      stdout: 'pipe',
+      stderr: 'pipe',
+      env: { ...process.env, PATH: `${join(fake, 'bin')}:${process.env.PATH}`, FAKE: fake, SS_INNER: '1' },
+    });
+    rmSync(join(fake, 'forbidden'));
+    expect(r.exitCode).toBe(1);
+    expect(r.stdout.toString()).not.toContain('skip  tin');
+    expect(r.stderr.toString()).toContain('FAIL  cannot read externalsecret/tin');
   });
 
   test('a missing non-tin service is an error', () => {
