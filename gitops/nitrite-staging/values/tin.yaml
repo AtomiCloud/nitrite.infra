@@ -15,7 +15,7 @@
 ktmbLoginReplicas: &ktmbLogin 0
 
 image: &image
-  tag: 1.63.1 # image-tag:tin (scripts/set-image-tags --env staging)
+  tag: 1.63.3 # image-tag:tin (scripts/set-image-tags --env staging)
 
 appSettings: &appSettings
   auth:
