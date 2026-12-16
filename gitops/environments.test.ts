@@ -188,7 +188,7 @@ describe('KTMB: one session per account (owner 2026-12-16: prod is the test bed 
   // drops (launch swap: prod moves off the current account) and drains an empty
   // pool; older tin never logs out. Set it when tagged (tin PR 29); from then on
   // CI refuses a prod or staging tin pin below it.
-  const TIN_DRAIN_RELEASE: string | undefined = undefined;
+  const TIN_DRAIN_RELEASE: string | undefined = '1.63.2'; // tin PR 29
   const older = (a: string, b: string) => {
     const n = (v: string) => v.replace(/^v/, '').split('.').map(Number);
     const [x, y] = [n(a), n(b)];
