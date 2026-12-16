@@ -307,3 +307,9 @@ terraform variables and their 7 SSM parameters are removed.
 - Sign-in experience as code too: `signInMode: SignIn` (no self-registration) until the owner
   opens sign-up by flipping ONE env value (`SIGN_IN_MODE` in the provisioner Job); brand colour
   from argon's palette; "SnatcherSeal" as `nitrite-site`'s display name. No users are created.
+
+## D19 Staging + prod on raichu-emerald — DECIDED (owner ruling + lead, 2026-12-16)
+
+Two environments on one cluster: namespace `nitrite` = **prod** (unchanged, live) and
+`nitrite-staging` = **staging**, a full independent stack. Every change goes to staging,
+is verified there, then prod. Details: RUNBOOK "Environments" and the PR that built it.
