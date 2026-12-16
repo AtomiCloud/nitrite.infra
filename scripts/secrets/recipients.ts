@@ -3,7 +3,7 @@
 //
 //   bun scripts/secrets/recipients.ts                 # age keys from secrets/age.pub, keep current KMS key
 //   bun scripts/secrets/recipients.ts --kms <arn>     # also encrypt to this KMS key
-//   scripts/ss bun scripts/secrets/recipients.ts --kms-from-bootstrap
+//   bun scripts/secrets/recipients.ts --kms-from-bootstrap
 //                                                     # KMS key = terraform/bootstrap output sops_kms_key_arn
 //   bun scripts/secrets/recipients.ts --no-kms        # drop the KMS recipient
 //
@@ -43,9 +43,13 @@ if (import.meta.main) {
   let kms = currentKms(dir);
   if (argv.includes('--no-kms')) kms = undefined;
   const i = argv.indexOf('--kms');
-  if (i >= 0) kms = argv[i + 1];
+  if (i >= 0) {
+    const arn = argv[i + 1];
+    if (!arn || arn.startsWith('--')) throw new Error('--kms needs an ARN (use --no-kms to remove the KMS recipient)');
+    kms = arn;
+  }
   if (argv.includes('--kms-from-bootstrap')) {
-    const p = Bun.spawnSync(['terraform', `-chdir=${join(repoRoot, 'terraform/bootstrap')}`, 'output', '-raw', 'sops_kms_key_arn'], {
+    const p = Bun.spawnSync([join(repoRoot, 'scripts/tf'), 'bootstrap', 'output', '-raw', 'sops_kms_key_arn'], {
       stdout: 'pipe',
       stderr: 'inherit',
     });

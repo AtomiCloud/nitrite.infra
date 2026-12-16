@@ -4,18 +4,32 @@
 #
 # Contract (scripts/secrets/check.ts): every variable "<ns>_<key>" below has a
 # key <ns>.<key> in secrets/secrets.dec.yaml.example, and the other way round.
-# A null/empty variable = "not set yet": its parameter is not created and the
-# ExternalSecret that needs it waits (e.g. the logto.* ones before Logto exists).
+#
+# What the FIRST apply + boot needs (docs/SECRETS.md §1):
+#   REQUIRED  cloudflare.dns_token: terraform fails at once without it.
+#   STRICT    ktmb.*: no value = no parameter, so only the tin Secret waits
+#             (tin is manual-sync anyway). Never faked: a fake login would
+#             still be sent to KTMB.
+#   OPTIONAL  airwallex.*, logto.*: always created; unset = the placeholder
+#             "__UNSET__". zinc turns Airwallex OFF and leaves the user audience
+#             empty when it sees it (gitops/nitrite/secrets/zinc). Logto
+#             clients just fail to get tokens until the real values are set.
+#   OPTIONAL  ktmb.proxy: not wired into any ExternalSecret yet (D9).
 #
 # Values sit in the terraform state (encrypted, private, versioned S3 bucket),
 # like the generated keys in ssm.tf.
 
 # ---------- cloudflare ----------
 variable "cloudflare_dns_token" {
-  description = "Cloudflare API token (Zone:Read + DNS:Edit, snatcherseal.com only). Terraform provider + external-dns."
+  description = "REQUIRED. Cloudflare API token (Zone:Read + DNS:Edit, snatcherseal.com only). Terraform provider + external-dns."
   type        = string
-  default     = null
+  nullable    = false
   sensitive   = true
+
+  validation {
+    condition     = length(var.cloudflare_dns_token) >= 20
+    error_message = "cloudflare.dns_token is missing or too short in secrets/secrets.sops.yaml (bun scripts/secrets/import.ts cloudflare)."
+  }
 }
 
 # ---------- ktmb (SnatcherSeal robot account) ----------
@@ -120,16 +134,19 @@ variable "logto_helium_client_secret" {
 }
 
 locals {
-  # SSM path (under /<platform>/<landscape>/) -> value. Paths match the
-  # ExternalSecrets in gitops/nitrite/data/secrets.yaml and
-  # gitops/platform/config/external-dns.yaml.
-  user_params = {
-    "external-dns/CF_API_TOKEN"                 = var.cloudflare_dns_token
-    "tin/KTMB_EMAIL"                            = var.ktmb_email
-    "tin/KTMB_PASSWORD"                         = var.ktmb_password
-    "tin/ATOMI_KTMB__REQUESTSIGNATURE"          = var.ktmb_request_signature
-    "tin/ATOMI_BUYER__CONTACTNUMBER"            = var.ktmb_contact_number
-    "tin/ATOMI_KTMB__PROXY"                     = var.ktmb_proxy
+  unset = "__UNSET__"
+
+  # SSM path (under /<platform>/<landscape>/) -> value.
+  # Keys match gitops/nitrite/secrets/<service>/ (store "aws-ssm", prefix
+  # /nitrite/raichu/).
+  strict_params = {
+    "tin/KTMB_EMAIL"                   = var.ktmb_email
+    "tin/KTMB_PASSWORD"                = var.ktmb_password
+    "tin/ATOMI_KTMB__REQUESTSIGNATURE" = var.ktmb_request_signature
+    "tin/ATOMI_BUYER__CONTACTNUMBER"   = var.ktmb_contact_number
+    "tin/ATOMI_KTMB__PROXY"            = var.ktmb_proxy
+  }
+  optional_params = {
     "zinc/ATOMI_Payment__Airwallex__ClientId"   = var.airwallex_demo_client_id
     "zinc/ATOMI_Payment__Airwallex__ApiKey"     = var.airwallex_demo_api_key
     "zinc/ATOMI_Payment__Airwallex__WebhookKey" = var.airwallex_demo_webhook_key
@@ -142,9 +159,17 @@ locals {
     "helium/NITRITE_AUTH__CLIENT_SECRET"        = var.logto_helium_client_secret
   }
 
-  # Only WHICH paths are set is non-sensitive (it decides for_each keys); the
-  # values stay sensitive.
-  user_params_set = nonsensitive(toset([for k, v in local.user_params : k if v != null && v != ""]))
+  user_params = merge(
+    local.strict_params,
+    { for k, v in local.optional_params : k => (v == null || v == "" ? local.unset : v) },
+  )
+
+  # Only WHICH strict paths are set is non-sensitive (it decides for_each
+  # keys); the values stay sensitive. Optional paths always exist.
+  user_params_set = setunion(
+    nonsensitive(toset([for k, v in local.strict_params : k if v != null && v != ""])),
+    toset(keys(local.optional_params)),
+  )
 }
 
 resource "aws_ssm_parameter" "user" {
@@ -155,6 +180,18 @@ resource "aws_ssm_parameter" "user" {
   value = local.user_params[each.key]
   tags = {
     "durian.cloud/service" = split("/", each.key)[0]
+    "durian.cloud/secret"  = "sops"
+  }
+}
+
+# Cluster-level platform secret, OUTSIDE the app tree: only the external-dns
+# namespace's store (prefix below) can read it (gitops/platform/config/secrets.yaml).
+resource "aws_ssm_parameter" "external_dns_token" {
+  name  = "${local.platform_ssm_prefix}/external-dns/CF_API_TOKEN"
+  type  = "SecureString"
+  value = var.cloudflare_dns_token
+  tags = {
+    "durian.cloud/service" = "external-dns"
     "durian.cloud/secret"  = "sops"
   }
 }

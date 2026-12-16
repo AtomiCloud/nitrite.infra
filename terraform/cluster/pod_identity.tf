@@ -14,16 +14,23 @@ data "aws_iam_policy_document" "pod_assume" {
 
 locals {
   ssm_prefix = "/${var.platform}/${var.landscape}"
+  # Cluster-level platform secrets (external-dns token), outside the app tree.
+  platform_ssm_prefix = "/platform/${local.cluster_name}"
 
   pod_roles = {
-    # External Secrets Operator: read-only on this platform+landscape's SSM tree.
+    # External Secrets Operator: read-only on the app tree and the platform tree.
+    # Which NAMESPACE may read which tree is enforced by the two stores'
+    # namespace conditions + prefixes (gitops/platform/config/secrets.yaml).
     eso = {
       namespace       = "external-secrets"
       service_account = "external-secrets"
       statements = [
         {
-          actions   = ["ssm:GetParameter", "ssm:GetParameters", "ssm:GetParametersByPath"]
-          resources = ["arn:${local.partition}:ssm:${var.region}:${local.account_id}:parameter${local.ssm_prefix}/*"]
+          actions = ["ssm:GetParameter", "ssm:GetParameters", "ssm:GetParametersByPath"]
+          resources = [
+            "arn:${local.partition}:ssm:${var.region}:${local.account_id}:parameter${local.ssm_prefix}/*",
+            "arn:${local.partition}:ssm:${var.region}:${local.account_id}:parameter${local.platform_ssm_prefix}/*",
+          ]
         },
         {
           actions   = ["ssm:DescribeParameters"]
@@ -71,8 +78,16 @@ locals {
   backup_statements = {
     for c in ["zinc-maindb", "lithium-maindb"] : c => [
       {
-        actions   = ["s3:ListBucket", "s3:GetBucketLocation"]
+        actions   = ["s3:GetBucketLocation"]
         resources = [aws_s3_bucket.this["backup"].arn]
+      },
+      {
+        # Each database may list only its own prefix. IfExists: barman's
+        # HeadBucket check needs s3:ListBucket with NO prefix; a strict StringLike
+        # would 403 it and break WAL archiving. Object reads/writes are scoped below.
+        actions       = ["s3:ListBucket"]
+        resources     = [aws_s3_bucket.this["backup"].arn]
+        list_prefixes = ["cnpg/${c}", "cnpg/${c}/*"]
       },
       {
         actions   = ["s3:GetObject", "s3:PutObject", "s3:DeleteObject"]
@@ -97,6 +112,15 @@ data "aws_iam_policy_document" "pod" {
           test     = "StringEquals"
           variable = "kms:ViaService"
           values   = ["ssm.${var.region}.amazonaws.com"]
+        }
+      }
+
+      dynamic "condition" {
+        for_each = try(statement.value.list_prefixes, null) == null ? [] : [1]
+        content {
+          test     = "StringLikeIfExists"
+          variable = "s3:prefix"
+          values   = statement.value.list_prefixes
         }
       }
     }

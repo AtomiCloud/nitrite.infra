@@ -12,23 +12,20 @@ data "cloudflare_zone" "brand" {
 locals {
   cf_zone_id = data.cloudflare_zone.brand.zone_id
 
-  # One validation record per name. (ACM can reuse a record for two names;
-  # keying by record name drops the duplicate.)
-  acm_validation = {
-    for o in aws_acm_certificate.brand.domain_validation_options : o.resource_record_name => {
-      type    = o.resource_record_type
-      content = trimsuffix(o.resource_record_value, ".")
-    }...
-  }
+  # ACM's validation record NAMES are only known after the certificate exists,
+  # so they cannot be for_each keys (the first plan would fail). Key by the
+  # CONFIGURED domain names instead and look the record up per domain. Each
+  # brand name is a distinct non-wildcard name, so each has its own record.
+  brand_dvo = { for o in aws_acm_certificate.brand.domain_validation_options : o.domain_name => o }
 }
 
 resource "cloudflare_dns_record" "acm_validation" {
-  for_each = local.acm_validation
+  for_each = toset(local.brand_fqdns)
 
   zone_id = local.cf_zone_id
-  name    = trimsuffix(each.key, ".")
-  type    = each.value[0].type
-  content = each.value[0].content
+  name    = trimsuffix(local.brand_dvo[each.key].resource_record_name, ".")
+  type    = local.brand_dvo[each.key].resource_record_type
+  content = trimsuffix(local.brand_dvo[each.key].resource_record_value, ".")
   ttl     = 60
   proxied = false
   comment = "ACM validation for ${local.cluster_name} (terraform, nitrite.infra)"

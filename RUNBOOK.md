@@ -4,6 +4,12 @@ Everything is code. The target is: **clean checkout + sops key + AWS creds →
 `scripts/up` → the whole platform is up**. The few steps that stay manual are
 listed at the end, each with the reason.
 
+> **Fresh start only.** Nothing from an earlier version of this repo was ever
+> applied: no state, no SSM parameters, no buckets. So there are no
+> adoption/upgrade paths (no `terraform import` of old SSM paths, no adopting a
+> bootstrap state from another machine). If `scripts/tf` ever finds resources
+> without state, it **stops** instead of guessing.
+
 Run everything from the repo root. Rules:
 
 - **Only the lead applies cloud changes.** Steps that create, change or delete
@@ -13,9 +19,13 @@ Run everything from the repo root. Rules:
   Without fy (another machine, CI), it uses the AWS credentials already in the
   environment. The key is never on disk, in argv or in git.
 - Terraform always goes through `scripts/tf <stack>`. It adds the SOPS secrets as
-  `TF_VAR_*` and writes the gitignored `backend.hcl` itself.
+  `TF_VAR_*` and writes the gitignored `backend.hcl` itself. The cluster stack
+  refuses to run without `secrets/secrets.sops.yaml`.
 - `KUBECONFIG` is the repo's gitignored `.kube/config`. It never touches another
   cluster's kubeconfig, so BunnyBooker's `raichu-ruby` etc. are unreachable from here.
+- Turn on the leak-guard hooks once per clone: `git config core.hooksPath .githooks`.
+  pre-commit checks the staged files and pre-push checks every pushed commit.
+  CI runs the same checks.
 
 Time budget, first build: ~60–90 min. EKS takes ~15 min; the rest is waiting on syncs.
 
@@ -23,8 +33,8 @@ Time budget, first build: ~60–90 min. EKS takes ~15 min; the rest is waiting o
 
 | # | What | Holds |
 |---|---|---|
-| 0 | `secrets/secrets.sops.yaml` | user secrets, encrypted (age + KMS) |
-| 1 | `terraform/bootstrap` | state bucket, lock table, SOPS KMS key. State starts local, then moves into its own bucket |
+| 0 | `secrets/secrets.sops.yaml` | user secrets, encrypted (age, + KMS if D-SOPS-KMS) |
+| 1 | `terraform/bootstrap` | state bucket, lock table, SOPS KMS key. State starts local; `scripts/tf bootstrap migrate` moves it into the bucket (verified) |
 | 2 | `terraform/cluster` | VPC, EKS Auto Mode, IAM, pod identity, S3, ACM + its Cloudflare validation, **all SSM secrets** |
 | 2b | `secrets/derived.sops.yaml` | the generated keys, written back from the cluster outputs |
 | 3 | `terraform/platform` | Argo CD + the root Application |
@@ -37,7 +47,8 @@ Time budget, first build: ~60–90 min. EKS takes ~15 min; the rest is waiting o
 | What | Who | How |
 |---|---|---|
 | IAM user key for the credits account | owner | `fy secret set SNATCHERSEAL_AWS_ACCESS_KEY_ID`, `fy secret set SNATCHERSEAL_AWS_SECRET_ACCESS_KEY` |
-| App + DNS secrets | owner | `fy secret set <NAME>` for each name in `docs/SECRETS.md` §1 |
+| **Required** secrets | owner | `fy secret set` `SNATCHERSEAL_CLOUDFLARE_DNS_TOKEN` and the four `SNATCHERSEAL_KTMB_*` (`docs/SECRETS.md` §1) |
+| Optional secrets | owner | Airwallex demo (any time; until then zinc runs with Airwallex OFF) and Logto (step 6) |
 | Images on GHCR (gap G2, D8 CI) | repo workers | `docs/APP-DEPLOY-PLAN.md` §4 |
 | Tools | — | terraform ≥ 1.11, aws CLI v2, kubectl, helm 3, bun ≥ 1.3, sops ≥ 3.9, age, jq |
 
@@ -63,13 +74,15 @@ scripts/ss aws sts get-caller-identity     # right account?
 2. **Import** every fy secret the schema knows. Values flow fy → env → sops stdin:
 
    ```bash
-   bun scripts/secrets/import.ts      # lists (by NAME) any fy secret not set yet
-   bun scripts/secrets/check.ts       # no plaintext, no .dec files, schema == terraform
+   bun scripts/secrets/import.ts               # lists (by NAME) any fy secret not set yet
+   bun scripts/secrets/check.ts --preflight    # + cloudflare.dns_token and ktmb.* are sealed
    git add secrets/ && git commit -m "secrets: seal" && git push
    ```
 
-   The Logto ones do not exist yet (step 6). Missing keys are fine: their
-   SSM parameter is simply not created yet.
+   The first apply and boot need only **AWS + Cloudflare + KTMB**:
+   - Cloudflare is required: Terraform fails at once without it.
+   - Unset Airwallex demo and Logto values become the placeholder `__UNSET__`. zinc then turns
+     Airwallex off and leaves the user audience empty; nothing waits on them.
 
 ## 2. 💸 Stand it all up
 
@@ -77,21 +90,27 @@ scripts/ss aws sts get-caller-identity     # right account?
 scripts/up
 ```
 
-Terraform shows each plan and asks before applying. `scripts/up` runs these, which you can also run one by one:
+Terraform shows each plan and asks before applying. On the very first build,
+`scripts/up` also asks you to type `first-build` before Terraform may mint the
+generated keys. Without `secrets/derived.sops.yaml`, every other run **fails**
+instead of minting new ones (a new zinc key would make restored data unreadable).
+
+`scripts/up` runs these, which you can also run one by one:
 
 ```bash
 scripts/tf bootstrap init && scripts/tf bootstrap apply
-scripts/tf bootstrap init                 # first run: moves the local state INTO the new bucket
-scripts/tf cluster init && scripts/tf cluster apply
+scripts/tf bootstrap migrate              # local state -> s3://nitrite-raichu-tfstate-<acct>/nitrite/raichu/bootstrap.tfstate, verified
+scripts/tf cluster init && scripts/tf cluster apply   # first build: TF_VAR_allow_new_generated_secrets=true
 #   review: NO aws_eks_node_group, ONE aws_nat_gateway, 4 cloudflare_dns_record.acm_validation,
-#   0 brand records (external-dns makes those), aws_ssm_parameter.user = the keys you sealed
-scripts/ss bun scripts/secrets/writeback.ts   # generated keys -> secrets/derived.sops.yaml
+#   0 brand records (external-dns makes those), 10 optional + the set strict aws_ssm_parameter.user,
+#   1 aws_ssm_parameter.external_dns_token
+bun scripts/secrets/writeback.ts          # generated keys -> secrets/derived.sops.yaml
 scripts/kubeconfig                        # .kube/config, from the cluster output
 scripts/tf platform init && scripts/tf platform apply   # Argo CD + root Application
 ```
 
-Then commit `secrets/derived.sops.yaml`. **It holds the zinc data key: lose it
-and the state, and the encrypted data is gone.**
+Then commit `secrets/derived.sops.yaml` **right away**. It holds the zinc data key:
+lose it and the state, and the encrypted data is gone.
 
 ```bash
 git add secrets/derived.sops.yaml && git commit -m "secrets: derived keys" && git push
@@ -104,16 +123,20 @@ Notes:
   and update `values/zinc.yaml` + `data/postgres.yaml`.
 - Someone other than the cluster creator must run `platform` or kubectl? Add their ARN to
   `cluster_admin_arns` in the gitignored `terraform/cluster/terraform.tfvars` and apply the cluster.
+- **EKS API endpoint**: it is public by default (`public_access_cidrs = ["0.0.0.0/0"]`); auth is
+  still IAM-only. To restrict it, set `public_access_cidrs = ["<your IP>/32", …]` in the
+  gitignored `terraform/cluster/terraform.tfvars` and apply. Remember every machine that runs
+  `scripts/tf platform` or kubectl must be in the list.
 
-## 3. KMS recipient (decision D-SOPS-KMS, see docs/SECRETS.md)
+## 3. KMS recipient (decision D-SOPS-KMS, owner agenda !A86)
 
 This lets anyone with `kms:Decrypt` on the bootstrap key read the secrets without the age key.
 **The KMS ARN holds the AWS account id, and it lands in `.sops.yaml` and in the
-metadata of every `*.sops.yaml`** (this repo is public). Do this only after the
-lead accepts that:
+metadata of every `*.sops.yaml`** (this repo is public). Do this only once the
+owner has decided yes:
 
 ```bash
-scripts/ss bun scripts/secrets/recipients.ts --kms-from-bootstrap   # rewrites .sops.yaml + sops updatekeys
+bun scripts/secrets/recipients.ts --kms-from-bootstrap   # rewrites .sops.yaml + sops updatekeys
 git add secrets/ && git commit -m "secrets: add KMS recipient" && git push
 ```
 
@@ -130,11 +153,12 @@ Order:
 1. `platform-nodes` (−30): the workload NodePool. Argo CD itself runs on the built-in system pool.
 2. Operators (−20): cert-manager, CNPG, ESO, Dragonfly, metrics-server.
 3. barman (−15).
-4. `platform-config` (−10).
+4. `platform-config` (−10): two secret stores, `aws-ssm` (namespace `nitrite` only) and
+   `aws-ssm-external-dns` (namespace `external-dns` only).
 5. `external-dns` (−5): it writes the four brand CNAMEs once the ALB exists.
-6. `nitrite-data`, then the apps.
-
-ExternalSecrets that need the Logto keys show **SecretSyncedError** until step 6. That is expected.
+6. `nitrite-data` (0): CNPG, Dragonfly, cache passwords, lithium's `DB_URL`.
+7. The apps. Each service's env Secret is an ExternalSecret inside its own app
+   (`gitops/nitrite/secrets/<svc>`, wave −1 of that app). So nothing in an earlier wave waits on Logto.
 
 ## 5. Image tags
 
@@ -307,18 +331,34 @@ scripts/tf cluster destroy -target=aws_nat_gateway.this -target=aws_eip.nat
 scripts/tf cluster destroy -target=aws_vpc.this
 ```
 
-**Phase B: delete everything.** Only after the data is safe in DurianCloud.
+**Phase B: delete everything.** Only after the data is safe in DurianCloud. The
+order matters: the state of every stack lives in the bucket that is deleted last.
 
-1. In `terraform/cluster/s3.tf` and `ssm.tf`, change `prevent_destroy = true` → `false`.
-2. ```bash
-   scripts/tf cluster apply -var force_destroy_data=true
-   scripts/tf cluster destroy -var force_destroy_data=true
+1. Keep a private copy of every state first (never commit it):
+   ```bash
+   scripts/ss aws s3 cp --recursive s3://nitrite-raichu-tfstate-<acct>/nitrite/ <private dir>/
    ```
-3. Last, the state bucket and KMS key:
-   1. Copy the state objects somewhere private first.
-   2. Set `prevent_destroy = false` in `terraform/bootstrap/main.tf`.
-   3. Move the bootstrap state back to local: delete `terraform/bootstrap/backend_override.tf`, then `terraform -chdir=terraform/bootstrap init -migrate-state`.
-   4. Empty the bucket (all versions), then `scripts/tf bootstrap destroy`. The KMS key waits 30 days before it is deleted.
+2. In ONE reviewed commit, set `prevent_destroy = false`:
+   - in `terraform/cluster/s3.tf`;
+   - in `terraform/cluster/ssm.tf` (both `random_password.generated` and `aws_ssm_parameter.generated`);
+   - in `terraform/bootstrap/main.tf`.
+3. Data buckets. **Target only the buckets**: a full apply would recreate the
+   phase-A infrastructure.
+   ```bash
+   scripts/tf cluster apply   -target='aws_s3_bucket.this' -var force_destroy_data=true
+   scripts/tf cluster destroy -var force_destroy_data=true      # buckets, SSM, IAM, ACM, DNS validation
+   ```
+4. Bootstrap. Move its state back to local first, because the bucket that holds
+   it is about to go. `unmigrate` pulls the state, checks the local copy, and only
+   then deletes the S3 object. After that, `scripts/tf` keeps using the local state.
+   ```bash
+   scripts/tf bootstrap unmigrate
+   scripts/tf bootstrap apply   -target=aws_s3_bucket.state -var force_destroy_state=true
+   scripts/tf bootstrap destroy -var force_destroy_state=true   # bucket (all versions), lock table, KMS key
+   ```
+   The KMS key waits 30 days before it is deleted. Before that, check that every
+   `*.sops.yaml` you still need decrypts with a remaining recipient:
+   `SOPS_AGE_KEY_FILE=<that key> sops --config secrets/.sops.yaml decrypt secrets/secrets.sops.yaml >/dev/null`.
 
 ---
 
@@ -328,7 +368,7 @@ scripts/tf cluster destroy -target=aws_vpc.this
 |---|---|
 | Owner sets the secret **values** in fy (§0, §6) | Only the owner holds them (KTMB robot account, Airwallex demo, Cloudflare token). Everything after `fy secret set` is scripted |
 | Age key creation + **offline backup** (§1) | A root credential must not be made or stored by the repo. KMS (§3) is the second way in |
-| Adding the KMS recipient (§3) | It puts the account id into the public repo: a lead decision (D-SOPS-KMS) |
+| Adding the KMS recipient (§3) | It puts the account id into the public repo: an owner decision (D-SOPS-KMS, agenda !A86) |
 | Reviewing each `terraform apply` | Deliberate: cloud spend is lead-only. `TF_APPLY_ARGS=-auto-approve scripts/up` skips it |
 | Logto admin, apps, roles (§6) | Logto's first admin must sign up in the console, and its Management API needs an M2M app that only that admin can create. Later: `bootstrap.enable` in the lithium chart with an M2M key in SOPS |
 | tin **manual sync** (§7) | Fence: tin holds real KTMB seats, so a human reads the diff first |

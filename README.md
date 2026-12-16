@@ -58,10 +58,13 @@ scripts/set-image-tags pin image tags in the values
 ## Validate locally (no cloud calls)
 
 ```bash
+tflint --init --config=$PWD/.tflint.hcl   # once per machine: installs the AWS ruleset
 for s in bootstrap cluster platform; do
   terraform -chdir=terraform/$s init -backend=false && terraform -chdir=terraform/$s validate
   tflint --chdir=terraform/$s --config=$PWD/.tflint.hcl
 done
 bun scripts/secrets/check.ts && bun test scripts/secrets
+terraform -chdir=terraform/cluster test      # mocked first plan, restore guard, required token
+git config core.hooksPath .githooks         # once per clone: leak guard on commit + push
 helm template argon gitops/charts/argon -f gitops/nitrite/values/argon.yaml
 ```

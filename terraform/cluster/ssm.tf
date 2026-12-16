@@ -17,6 +17,12 @@ variable "derived_secrets" {
   sensitive   = true
 }
 
+variable "allow_new_generated_secrets" {
+  description = "FIRST BUILD ONLY. true = generated keys missing from secrets/derived.sops.yaml may be minted fresh. Default false: a run without them FAILS, so a restore can never silently replace the zinc data key. scripts/up sets it only when derived.sops.yaml does not exist and you confirm."
+  type        = bool
+  default     = false
+}
+
 locals {
   generated = {
     # zinc: AES-256 key for data at rest (required at startup; must be exactly
@@ -30,13 +36,17 @@ locals {
     "argon/LOGTO_COOKIE_SECRET" = { length = 48, derived = ["argon", "logto_cookie_secret"] }
   }
 
-  # SOPS (derived) value if present, else the random one.
+  # SOPS (derived) value if present, else the random one (first build only:
+  # see the precondition on aws_ssm_parameter.generated).
   generated_values = {
     for k, g in local.generated : k => try(
       var.derived_secrets[g.derived[0]][g.derived[1]],
       random_password.generated[k].result,
     )
   }
+
+  # Which generated keys are NOT in derived.sops.yaml (names only).
+  derived_missing = [for k, g in local.generated : k if !can(var.derived_secrets[g.derived[0]][g.derived[1]])]
 }
 
 resource "random_password" "generated" {
@@ -65,6 +75,13 @@ resource "aws_ssm_parameter" "generated" {
 
   lifecycle {
     prevent_destroy = true
+
+    # A restore without secrets/derived.sops.yaml must FAIL, not mint new keys:
+    # a new zinc encryption key makes every encrypted row unreadable.
+    precondition {
+      condition     = var.allow_new_generated_secrets || length(local.derived_missing) == 0
+      error_message = "Generated keys missing from secrets/derived.sops.yaml: ${join(", ", local.derived_missing)}. Restoring? Get the original derived.sops.yaml (git history) and a key that decrypts it. Very first build? Run scripts/up, which asks before setting allow_new_generated_secrets=true."
+    }
   }
 }
 

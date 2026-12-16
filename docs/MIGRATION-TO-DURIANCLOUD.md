@@ -45,25 +45,38 @@ Everything here is code with state in one place, so "where are we" is always rea
 | app data | CNPG (zinc, Logto), S3 ticket PDFs, barman backups | RUNBOOK 9 | dumped + restored |
 | desired cluster state | `gitops/` (git) | — | becomes platform rows |
 
-**Moving the terraform state to a DurianCloud backend.** Only do this if some stack
-is kept for a while, e.g. the S3 buckets during the fallback window. For each kept stack:
+**Preferred: do not move terraform state at all.** If DurianCloud wants to keep
+something during the fallback window (the S3 buckets), it `import`s just those
+resources into its own stack (`terraform import aws_s3_bucket.x snatcherseal-nitrite-raichu-store`),
+and we `scripts/tf cluster state rm 'aws_s3_bucket.this["store"]'` (and the bucket's
+sub-resources) here. Then neither side can destroy what the other owns.
+
+**If a whole stack must move to a DurianCloud backend anyway.** After the move,
+`scripts/tf` must no longer be used for that stack: it writes our `backend.hcl` and
+passes `-reconfigure`, which would point it back at our bucket. Run Terraform
+through `tfenv` instead, so the SOPS variables still reach it. Without them, the plan
+would treat every user SSM parameter as unset. All of these run inside `scripts/ss`
+for the AWS credentials:
 
 ```bash
-scripts/tf <stack> state pull > <stack>.tfstate        # private; holds secrets, never commit
-# write the DurianCloud backend block (R2/S3, its own key) into terraform/<stack>/backend_override.tf
-terraform -chdir=terraform/<stack> init -migrate-state -backend-config=<durian backend.hcl>
-terraform -chdir=terraform/<stack> plan                 # must show no changes
+scripts/ss bash -c 'cd terraform/<stack> && terraform state pull > /secure/place/<stack>.tfstate'   # private; holds secrets
+# replace terraform/<stack>/backend.hcl with DurianCloud's backend config (R2/S3, its own key)
+scripts/ss bun scripts/secrets/tfenv.ts -- terraform -chdir=terraform/<stack> init -migrate-state -backend-config=<durian backend.hcl>
+scripts/ss bun scripts/secrets/tfenv.ts -- terraform -chdir=terraform/<stack> plan   # must show NO changes
 ```
 
-Rather than keep `cluster` alive, DurianCloud can `import` just the buckets into its own
-stack (`terraform import aws_s3_bucket.x snatcherseal-nitrite-raichu-store`) and we
-`terraform state rm` them here. Then neither side can destroy what the other owns.
-
-**What to export before teardown.**
-- Both `*.sops.yaml` files. They are already in git.
-- `scripts/tf cluster output -json` (non-sensitive: bucket names, NAT IP, cert ARNs).
+**What to export before teardown.** Never export `terraform output -json` as a
+whole: it prints the sensitive `derived_secrets` (the zinc and tin keys) in
+plaintext.
+- Both `*.sops.yaml` files. They are already in git and hold every secret, encrypted.
+- The non-sensitive outputs, **by name**, one at a time:
+  ```bash
+  for o in cluster_name region vpc_id nat_public_ip store_bucket backup_bucket ssm_prefix brand_hostnames; do
+    echo "$o = $(scripts/tf cluster output -json "$o")"
+  done > cluster-outputs.txt     # keep it private anyway (internal infra details)
+  ```
 - The pg dumps and barman backups (RUNBOOK 9).
-- The three state files (`state pull`), kept private for the fallback window.
+- The three state files (`state pull`), kept **private** for the fallback window. They hold every secret in plaintext.
 
 ## Cutover (the DurianCloud "gem" model, ARCHITECTURE §2/§4)
 
@@ -88,9 +101,16 @@ stack (`terraform import aws_s3_bucket.x snatcherseal-nitrite-raichu-store`) and
    4. **Copy the derived values EXACTLY** (`zinc.encryption_secret`,
       `tin.encryptor_key`), or encrypted data becomes unreadable. Take them from
       `derived.sops.yaml`; never generate new ones.
-   5. Afterwards, drop our age key and the KMS key from the recipients (`updatekeys`
-      again). Then rotate what the old cluster could read: the Cloudflare token, the
-      Logto M2M secrets and the Airwallex demo keys.
+   5. Afterwards, drop our recipients. **First prove that DurianCloud's key decrypts
+      both files on its own**:
+      `SOPS_AGE_KEY_FILE=<durian key> sops --config secrets/.sops.yaml decrypt <file> >/dev/null`.
+      Then:
+      1. Delete our line from `secrets/age.pub`.
+      2. Run `bun scripts/secrets/recipients.ts --no-kms`. The plain re-run would keep
+         both the old age line and the KMS key.
+      3. Commit.
+      4. Rotate what the old cluster could read: the Cloudflare token, the Logto M2M
+         secrets and the Airwallex demo keys.
 3. **Dependencies** become `PlatformDependency` CRs (`delivery: external`):
    - Postgres → **Neon** (zinc `maindb`, lithium `maindb`).
    - Redis-likes → **Upstash** (zinc streamcache/KV, tin livecache; the maincache starts empty).
@@ -109,14 +129,28 @@ stack (`terraform import aws_s3_bucket.x snatcherseal-nitrite-raichu-store`) and
    (`*.<mark>.raichu.cluster.durian.cloud`).
 7. **Traffic flip**:
    - Brand: **our external-dns** writes the four `snatcherseal.com` CNAMEs (Cloudflare, TTL 60;
-     TXT owner `raichu-emerald`). To hand them over:
-     1. Stop ours so it neither fights nor deletes. Turn off auto-sync on the Argo CD
-        Application `external-dns`, then scale `deploy/external-dns` in namespace
-        `external-dns` to 0.
-     2. Let DurianCloud's DNS controller point the names at its LB. If that is also
-        external-dns, delete our `_extdns.*` TXT records so its owner id can claim them.
-     3. Terraform here owns only the ACM validation records, so a later destroy
-        here cannot delete the brand names.
+     TXT owner `raichu-emerald`, records `_extdns.cname.<name>`). Hand over the
+     records AND their ownership in one step:
+     1. **Stop ours in Git, not in the cluster.** The root Application self-heals, so
+        a live `kubectl` change would be reverted, and ours would write DNS again. In ONE
+        commit, delete the `external-dns` Application from
+        `gitops/clusters/raichu-emerald/platform.yaml` (or set its replicas to 0 there).
+        Push, and wait until Argo CD shows it gone. With `policy: sync`, the
+        controller being removed does not delete the records; only a deleted
+        Ingress would.
+     2. **Hand over ownership with the records.** A TXT-registry controller only
+        touches names whose TXT owner matches its own id. If you only delete our TXTs,
+        the CNAMEs are left unowned and the new controller may skip them forever.
+        Do one of:
+        - **Same tool (external-dns)**: start DurianCloud's controller ONCE with
+          `--txt-owner-id=raichu-emerald` and `--txt-prefix=_extdns.%{record_type}.` (our values).
+          It then owns and repoints the names. Switch it to its own id afterwards with its
+          owner-migration flag, or by rewriting the TXT values.
+        - **Any other controller**: in Cloudflare, in one sitting, point the four
+          CNAMEs at the new LB and delete our four `_extdns.cname.*` TXT records.
+          Then register the names in the new controller.
+     3. Check: `dig +short CNAME api.snatcherseal.com` shows the new LB. Terraform here
+        owns only the ACM validation records, so a later destroy here cannot touch the brand names.
    - LPSM aliases: the DurianCloud traffic controller takes over the
      `*.nitrite.raichu` gray-zone records (sole writer). Remove any hand-made alias
      CNAMEs at the same moment.

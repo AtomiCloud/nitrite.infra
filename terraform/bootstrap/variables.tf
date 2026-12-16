@@ -15,3 +15,9 @@ variable "platform" {
   type        = string
   default     = "nitrite"
 }
+
+variable "force_destroy_state" {
+  description = "Final teardown only (RUNBOOK step 10 phase B): allow destroy to empty the state bucket, all versions. Also needs prevent_destroy removed."
+  type        = bool
+  default     = false
+}

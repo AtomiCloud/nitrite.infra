@@ -28,7 +28,7 @@ resource "aws_acm_certificate" "brand" {
 
 resource "aws_acm_certificate_validation" "brand" {
   certificate_arn         = aws_acm_certificate.brand.arn
-  validation_record_fqdns = [for name, _ in cloudflare_dns_record.acm_validation : name]
+  validation_record_fqdns = [for r in cloudflare_dns_record.acm_validation : r.name]
 
   timeouts {
     create = "30m"

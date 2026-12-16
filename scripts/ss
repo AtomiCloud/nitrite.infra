@@ -5,8 +5,8 @@
 #   scripts/ss kubectl get nodes
 #
 # Secrets come from `fy secret` by NAME; they are never written to disk or shown.
-# The Cloudflare DNS token (SNATCHERSEAL_CLOUDFLARE_DNS_TOKEN) is added when it
-# exists. Output is masked by fy.
+# Output is masked by fy. (Terraform gets the Cloudflare token from SOPS, via
+# scripts/tf, not from here.)
 #
 # No fy here (another machine, CI, DurianCloud)? Then the command runs with the
 # AWS credentials already in the environment, plus the repo kubeconfig.
@@ -25,9 +25,6 @@ fi
 
 if grep -qx SNATCHERSEAL_AWS_ACCESS_KEY_ID <<<"$HAVE" && grep -qx SNATCHERSEAL_AWS_SECRET_ACCESS_KEY <<<"$HAVE"; then
   ARGS=(-w SNATCHERSEAL_AWS_ACCESS_KEY_ID -w SNATCHERSEAL_AWS_SECRET_ACCESS_KEY)
-  if grep -qx SNATCHERSEAL_CLOUDFLARE_DNS_TOKEN <<<"$HAVE"; then
-    ARGS+=(-w SNATCHERSEAL_CLOUDFLARE_DNS_TOKEN)
-  fi
   exec fy secret use "${ARGS[@]}" -- env SS_INNER=1 "$REPO_ROOT/scripts/aws-env" "$@"
 fi
 

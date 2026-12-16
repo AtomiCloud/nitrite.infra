@@ -2,7 +2,9 @@
 // into secrets/derived.sops.yaml (the primordial writeback). Run after every
 // cluster apply; commit the result. Values stay in memory, then sops stdin.
 //
-//   scripts/ss bun scripts/secrets/writeback.ts
+//   bun scripts/secrets/writeback.ts
+// It reads the output through scripts/tf, so it gets the same AWS creds
+// (fy, ambient, or SOPS aws.*) and backend as the apply did.
 //   (scripts/up runs it for you.)
 import { join } from 'node:path';
 import { decrypt, defaultSecretsDir, encrypt, files, repoRoot, sameTree, schemaKeys, type Tree } from './lib';
@@ -22,7 +24,7 @@ export function writeback(output: Tree, dir: string = defaultSecretsDir): boolea
 }
 
 if (import.meta.main) {
-  const p = Bun.spawnSync(['terraform', `-chdir=${join(repoRoot, 'terraform/cluster')}`, 'output', '-json', 'derived_secrets'], {
+  const p = Bun.spawnSync([join(repoRoot, 'scripts/tf'), 'cluster', 'output', '-json', 'derived_secrets'], {
     stdout: 'pipe',
     stderr: 'inherit',
   });

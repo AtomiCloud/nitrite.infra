@@ -42,6 +42,8 @@ locals {
 
 resource "aws_s3_bucket" "state" {
   bucket = local.state_bucket
+  # Final teardown only (RUNBOOK 10 phase B): lets destroy remove every version.
+  force_destroy = var.force_destroy_state
   lifecycle {
     prevent_destroy = true
   }

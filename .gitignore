@@ -25,8 +25,17 @@ terraform.tfvars
 *.pem
 *.key
 *.dec.yaml
+*.dec.yml
 *.dec.json
 !*.dec.yaml.example
+# Saved plans and their JSON exports hold every sensitive value in plaintext.
+*.tfplan
+*.tfplan.*
+tfplan*
+*.plan
+*plan*.json
+# State copies (pulled, migrated, backups)
+*.tfstate.pulled
 keys.txt
 
 # Partial backend config generated from bootstrap outputs (holds the account id)

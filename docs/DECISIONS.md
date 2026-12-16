@@ -232,7 +232,21 @@ Target: clean checkout + sops key + AWS creds → `scripts/up` → the whole pla
 - Import from fy by NAME: `bun scripts/secrets/import.ts`. No value is ever on argv, stdout or disk.
 - Recipients: an age key (the lead's machine, owner keeps an offline backup) and,
   optionally, the bootstrap KMS key.
-- **D-SOPS-KMS (open, lead decides)**: the KMS ARN holds the account id, and SOPS
+- **What the first apply + boot needs**: AWS + `cloudflare.dns_token` (required,
+  validated, preflight) + `ktmb.*` (strict: no fake logins). `airwallex.*` and `logto.*`
+  are optional: unset = SSM placeholder `__UNSET__`. zinc then switches Airwallex off and
+  empties the user audience; Logto clients just fail to get tokens.
+- **Restores never mint keys**: generated keys come from `derived.sops.yaml`; without them
+  the cluster apply fails, unless `allow_new_generated_secrets` (first build only,
+  confirmed by typing `first-build` in `scripts/up`).
+- **Two secret stores**: `aws-ssm` (namespace nitrite, prefix `/nitrite/raichu/`) and
+  `aws-ssm-external-dns` (namespace external-dns, prefix `/platform/raichu-emerald/external-dns/`).
+  Each service's ExternalSecret lives in its consumer app (wave −1 there), never in
+  nitrite-data, so a post-Logto key cannot block an earlier wave.
+- **Guards**: `check.ts` runs on the worktree, the staged index (pre-commit) and every
+  pushed commit (pre-push, CI). It covers values, comments, the sops metadata shape,
+  `.dec` files, private keys, and terraform state/plan files.
+- **D-SOPS-KMS (open, owner agenda !A86)**: the KMS ARN holds the account id, and SOPS
   copies it into `.sops.yaml` and every encrypted file's metadata. That conflicts with
   D7 ("no account ids in git"). The key exists either way; turning it on is one
   command (RUNBOOK §3). Recommendation: turn it on. An AWS account id is an

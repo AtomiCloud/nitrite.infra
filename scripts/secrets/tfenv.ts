@@ -1,7 +1,8 @@
 // Run a command with the SOPS secrets as terraform variables (the primordial
 // `sopsEnv` generator). Values go into the child's environment only.
 //
-//   bun scripts/secrets/tfenv.ts -- terraform -chdir=terraform/cluster plan
+//   bun scripts/secrets/tfenv.ts [--require-user] -- terraform -chdir=terraform/cluster plan
+//   --require-user: refuse to run when secrets.sops.yaml is missing (cluster stack).
 //   (scripts/tf wraps this.)
 //
 //   secrets.sops.yaml  <ns>.<key>  -> TF_VAR_<ns>_<key>   for ns in TF_NAMESPACES
@@ -9,6 +10,7 @@
 //   derived.sops.yaml  whole tree  -> TF_VAR_derived_secrets (JSON)
 //
 // Terraform ignores TF_VAR_s a stack does not declare, so every stack can use it.
+import { existsSync } from 'node:fs';
 import { AWS_ENV, TF_NAMESPACES, decrypt, defaultSecretsDir, files, usable } from './lib';
 
 export function tfEnv(dir: string = defaultSecretsDir, base: Record<string, string | undefined> = process.env): Record<string, string> {
@@ -36,6 +38,11 @@ if (import.meta.main) {
   if (cmd.length === 0) {
     console.error('usage: bun scripts/secrets/tfenv.ts -- <command...>');
     process.exit(2);
+  }
+  if (process.argv.slice(2, sep).includes('--require-user') && !existsSync(files().user)) {
+    // Without it every user SSM parameter would be planned as absent / placeholder.
+    console.error('tfenv: secrets/secrets.sops.yaml is missing; refusing (RUNBOOK step 1)');
+    process.exit(1);
   }
   const env = tfEnv();
   console.error(`tfenv: ${Object.keys(env).filter((k) => k.startsWith('TF_VAR_')).length} TF_VAR(s) from sops`);

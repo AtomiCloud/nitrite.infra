@@ -9,7 +9,7 @@ import { join } from 'node:path';
 import { check, checkSopsFile } from './check';
 import { decrypt, files, repoRoot } from './lib';
 import { renderConfig } from './recipients';
-import { seal } from './seal';
+import { seal, sealDec } from './seal';
 import { tfEnv } from './tfenv';
 import { writeback } from './writeback';
 
@@ -127,6 +127,75 @@ describe('sops round trip', () => {
   });
 });
 
-test('the real repo passes the check', () => {
+describe('guard modes', () => {
+  t('--staged sees what is staged, not the clean worktree', () => {
+    Bun.spawnSync(['git', '-C', root, 'add', '-A']);
+    const p = join(dir, 'secrets.sops.yaml');
+    const good = readFileSync(p, 'utf8');
+    writeFileSync(p, good.replace(/^(\s+email: ).*$/m, '$1robot@example.test'));
+    Bun.spawnSync(['git', '-C', root, 'add', 'secrets/secrets.sops.yaml']);
+    writeFileSync(p, good); // worktree clean again, index still bad
+    expect(check(root, dir, { kind: 'worktree' })).toEqual([]);
+    expect(check(root, dir, { kind: 'index' }).some((e) => e.includes('ktmb.email is NOT encrypted'))).toBe(true);
+    Bun.spawnSync(['git', '-C', root, 'add', 'secrets/secrets.sops.yaml']);
+    expect(check(root, dir, { kind: 'index' })).toEqual([]);
+  });
+
+  t('--rev checks a commit tree', () => {
+    Bun.spawnSync(['git', '-C', root, 'add', '-A']);
+    Bun.spawnSync(['git', '-C', root, '-c', 'user.email=t@example.test', '-c', 'user.name=t', '-c', 'commit.gpgsign=false', 'commit', '-qm', 'x']);
+    expect(check(root, dir, { kind: 'rev', rev: 'HEAD' })).toEqual([]);
+  });
+
+  t('plaintext comments, changed sops metadata, plans and state are caught', () => {
+    const p = join(dir, 'secrets.sops.yaml');
+    const good = readFileSync(p, 'utf8');
+    writeFileSync(p, `# the password is hunter2\n${good}`);
+    expect(check(root, dir).some((e) => e.includes('comment is NOT encrypted'))).toBe(true);
+    writeFileSync(p, good.replace('unencrypted_suffix: _unencrypted', 'unencrypted_suffix: ""'));
+    expect(check(root, dir).some((e) => e.includes('unencrypted_suffix'))).toBe(true);
+    writeFileSync(p, good);
+    writeFileSync(join(root, 'out.json'), '{"format_version":"1.2","resource_changes":[]}');
+    writeFileSync(join(root, 'old.tfstate.json'), '{"version":4,"terraform_version":"1.15.3","serial":3,"lineage":"x"}');
+    const errs = check(root, dir);
+    expect(errs.some((e) => e.includes('out.json') && e.includes('plan'))).toBe(true);
+    expect(errs.some((e) => e.includes('old.tfstate.json') && e.includes('state'))).toBe(true);
+    rmSync(join(root, 'out.json'));
+    rmSync(join(root, 'old.tfstate.json'));
+    expect(check(root, dir)).toEqual([]);
+  });
+
+  t('a failing git listing fails the check instead of passing', () => {
+    const notGit = mkdtempSync(join(tmpdir(), 'nitrite-nogit-'));
+    expect(check(notGit, join(notGit, 'secrets'))[0]).toContain('cannot list files');
+    rmSync(notGit, { recursive: true, force: true });
+  });
+
+  t('--preflight requires cloudflare + ktmb', () => {
+    const errs = check(root, dir, { kind: 'worktree' }, { preflight: true });
+    expect(errs.some((e) => e.includes('ktmb.password'))).toBe(true);
+    expect(errs.some((e) => e.includes('cloudflare.dns_token'))).toBe(false);
+    seal(
+      {
+        SNATCHERSEAL_KTMB_PASSWORD: 'p',
+        SNATCHERSEAL_KTMB_REQUEST_SIGNATURE: 's',
+      },
+      dir,
+    );
+    expect(check(root, dir, { kind: 'worktree' }, { preflight: true })).toEqual([]);
+  });
+
+  t('seal --dec merges and never drops keys', () => {
+    writeFileSync(join(dir, 'secrets.dec.yaml'), 'airwallex:\n  demo_client_id: demo-id\n');
+    sealDec(dir);
+    const d = decrypt(files(dir).user, dir);
+    expect(d.airwallex?.demo_client_id).toBe('demo-id');
+    expect(d.ktmb?.email).toBe('robot@example.test');
+    rmSync(join(dir, 'secrets.dec.yaml'));
+  });
+});
+
+test('the real repo passes the check (worktree and index)', () => {
   expect(check()).toEqual([]);
+  expect(check(repoRoot, join(repoRoot, 'secrets'), { kind: 'index' })).toEqual([]);
 });

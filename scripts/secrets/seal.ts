@@ -6,8 +6,10 @@
 //     fy secret use -w SNATCHERSEAL_KTMB_EMAIL ... -- bun scripts/secrets/seal.ts
 //   (scripts/secrets/import does this for every fy secret that exists.)
 //
-//   --dec: encrypt the gitignored working copy secrets/secrets.dec.yaml instead
-//   (the primordial `pls secrets:encrypt` flow, for hand edits).
+//   --dec: merge the gitignored working copy secrets/secrets.dec.yaml in
+//   (the primordial `pls secrets:encrypt` flow, for hand edits). It only ADDS or
+//   CHANGES keys; a key missing from the working copy is kept. Remove a key on
+//   purpose with: sops --config secrets/.sops.yaml unset secrets/secrets.sops.yaml '["ns"]["key"]'
 //
 // Keys already in the file and not in the input are kept. No-op seals do not
 // rewrite the file (no ciphertext churn).
@@ -37,7 +39,8 @@ export function sealDec(dir: string = defaultSecretsDir): string[] {
   const decPath = join(dir, 'secrets.dec.yaml');
   if (!existsSync(decPath)) throw new Error(`${decPath} not found`);
   const doc = readYaml(decPath) as Tree;
-  const next: Tree = {};
+  const current = decrypt(f.user, dir);
+  const next: Tree = JSON.parse(JSON.stringify(current));
   const set: string[] = [];
   for (const [ns, block] of Object.entries(doc)) {
     for (const [k, v] of Object.entries(block ?? {})) {
@@ -47,7 +50,7 @@ export function sealDec(dir: string = defaultSecretsDir): string[] {
       set.push(`${ns}.${k}`);
     }
   }
-  if (!sameTree(decrypt(f.user, dir), next)) encrypt(next, f.user, dir);
+  if (!sameTree(current, next)) encrypt(next, f.user, dir);
   return set;
 }
 
