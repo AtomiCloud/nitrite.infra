@@ -162,7 +162,7 @@ describe('staging tin', () => {
 
 describe('prod KTMB login (owner !A98: one session per KTMB account)', () => {
   const base = Bun.YAML.parse(read('gitops/nitrite/values/tin.yaml')) as any;
-  const LOGIN_MODULES = ['enricher', 'loginer', 'poller', 'reserver'];
+  const LOGIN_MODULES = ['enricher', 'poller', 'reserver'];
   // key NAMES are plaintext in a sops file; no key needed
   const sops = Bun.YAML.parse(read('secrets/secrets.sops.yaml')) as any;
   const prodSealed = sops.ktmb_prod?.email !== undefined && sops.ktmb_prod?.password !== undefined;
@@ -175,6 +175,28 @@ describe('prod KTMB login (owner !A98: one session per KTMB account)', () => {
 
   test('prod login modules stay OFF until ktmb_prod.* is sealed', () => {
     if (!prodSealed) expect(base.ktmbLoginReplicas).toBe(0);
+  });
+
+  test('the prod loginer always runs (it drains the pool: logs every account out)', () => {
+    expect(base.loginer.replicaCount).toBe(1);
+  });
+
+  // GATE: the loginer only drains an empty pool from this tin release on; older
+  // tin EXITS on an empty pool (crash loop) and never logs out. Set it to the
+  // drain release when it is tagged; from then on CI refuses a prod (and staging)
+  // tin pin below it.
+  const TIN_DRAIN_RELEASE: string | undefined = undefined;
+  const older = (a: string, b: string) => {
+    const n = (v: string) => v.replace(/^v/, '').split('.').map(Number);
+    const [x, y] = [n(a), n(b)];
+    for (let i = 0; i < 3; i++) if ((x[i] ?? 0) !== (y[i] ?? 0)) return (x[i] ?? 0) < (y[i] ?? 0);
+    return false;
+  };
+  test.skipIf(TIN_DRAIN_RELEASE === undefined)('tin is pinned at or above the drain release in both envs', () => {
+    for (const rel of ['gitops/nitrite/values/tin.yaml', 'gitops/nitrite-staging/values/tin.yaml']) {
+      const tag = read(rel).match(/^\s*tag: (\S+) # image-tag:tin\b/m)![1]!;
+      expect({ rel, tag, older: older(tag, TIN_DRAIN_RELEASE!) }).toEqual({ rel, tag, older: false });
+    }
   });
 
   test('the tin Secret turns "__UNSET__" into NO login (empty pool, empty enricher)', () => {
@@ -252,7 +274,7 @@ describe.skipIf(!R || !existsSync(join(R ?? '', 'staging')))('rendered envs', ()
           .flatMap(({ text }) => docsOf(text).filter((d) => ['Deployment', 'StatefulSet'].includes(d.kind)).map((d) => [d.metadata.name, d.spec.replicas])),
       );
     const sw = (Bun.YAML.parse(read('gitops/nitrite/values/tin.yaml')) as any).ktmbLoginReplicas;
-    expect(reps('prod')).toEqual({ 'tin-cdc': 1, 'tin-enricher': sw, 'tin-loginer': sw, 'tin-poller': sw, 'tin-reserver': sw });
+    expect(reps('prod')).toEqual({ 'tin-cdc': 1, 'tin-enricher': sw, 'tin-loginer': 1, 'tin-poller': sw, 'tin-reserver': sw });
     expect(reps('staging')['tin-enricher']).toBe(1);
     expect(reps('staging')['tin-loginer']).toBe(1);
     expect(reps('staging')['tin-poller']).toBe(1);

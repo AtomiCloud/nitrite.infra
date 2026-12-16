@@ -13,7 +13,8 @@
 // into <outDir>/.charts. Output: <outDir>/<env>/<app>.yaml.
 // gitops/environments.test.ts checks the result (RENDER_DIR=<outDir>), CI runs
 // kubeconform on it.
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 
 const root = resolve(import.meta.dir, '..');
@@ -66,8 +67,14 @@ function pruneDisabledRemoteDeps(chart: string, valueFiles: string[]): string[] 
 }
 
 function gitChart(cache: string, repoURL: string, rev: string, path: string, valueFiles: string[]): string {
-  const dir = join(cache, `${repoURL.replace(/[^A-Za-z0-9]+/g, '_')}@${rev}`);
-  if (!existsSync(dir)) run(['git', 'clone', '-q', '--depth', '1', '--branch', rev, repoURL, dir]);
+  // Canonical clone, never modified. Each set of value files gets its OWN working
+  // copy (keyed by their contents), because pruning edits Chart.yaml: one env's
+  // pruning must never hide a dependency another env (or a later edit) enables.
+  const canon = join(cache, `${repoURL.replace(/[^A-Za-z0-9]+/g, '_')}@${rev}`);
+  if (!existsSync(canon)) run(['git', 'clone', '-q', '--depth', '1', '--branch', rev, repoURL, canon]);
+  const key = createHash('sha256').update(valueFiles.map((f) => `${f}\0${readFileSync(f, 'utf8')}`).join('\0')).digest('hex').slice(0, 12);
+  const dir = `${canon}__${key}`;
+  if (!existsSync(dir)) cpSync(canon, dir, { recursive: true });
   const chart = join(dir, path);
   if (!existsSync(join(chart, 'charts')) || readdirSync(join(chart, 'charts')).length === 0) {
     const dropped = pruneDisabledRemoteDeps(chart, valueFiles);

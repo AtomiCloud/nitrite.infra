@@ -332,8 +332,9 @@ is verified there, then prod. Table and procedures: RUNBOOK "Environments".
 - **KTMB (owner, !A98):** the current robot account (`ktmb.*`) becomes staging's; prod gets a
   new one (`ktmb_prod.*`). KTMB allows ONE session per account, so there is no fallback:
   until `ktmb_prod.*` is sealed, prod has no KTMB login and its login modules are off
-  (`ktmbLoginReplicas: 0`). A first version fell back to `ktmb.*`; prod then held the session
-  and staging's login was rejected.
+  (`ktmbLoginReplicas: 0`), except the loginer, which drains: an empty pool makes it log out
+  every pooled account (scaling to 0 never logs out). A first version fell back to `ktmb.*`;
+  prod then held the session and staging's login was rejected ("Not allow multiple login").
 - **Airwallex:** staging DEMO permanently; prod DEMO until launch (live keys: launch PR).
 - **No backups for staging Postgres** (disposable). Cost: +~1 node at most (COST.md).
 - Same landscape (`raichu`) for both: the env is the namespace. DurianCloud maps staging to

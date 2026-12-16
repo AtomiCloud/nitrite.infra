@@ -97,8 +97,9 @@ The fy secret name is always `SNATCHERSEAL_<NAMESPACE>_<KEY>`. The terraform var
 - **Single-session rule: ONE KTMB account per env, never shared.** KTMB allows one session per
   account, so two envs on one account lock each other out. `ktmb.*` is staging's login and
   `ktmb_prod.*` is prod's. Until `ktmb_prod.*` is sealed, prod has NO login: SSM holds
-  `__UNSET__`, the tin ExternalSecret makes an empty pool and enricher login, and prod's login
-  modules are off (`ktmbLoginReplicas: 0`). RUNBOOK "Environments" has the switch; output
+  `__UNSET__`, the tin ExternalSecret makes an empty pool and enricher login, prod's login
+  modules are off (`ktmbLoginReplicas: 0`), and its loginer drains (logs out) every pooled
+  account. Scaling to 0 never logs out; only a logout frees a KTMB account. RUNBOOK "Environments" has the switch; output
   `prod_ktmb_account` says `none` or `ktmb_prod`. `request_signature`, `contact_number` and
   `proxy` are shared (no login).
 - **Every user value also goes to the STAGING tree** (`/nitrite-staging/raichu/…`, same keys),

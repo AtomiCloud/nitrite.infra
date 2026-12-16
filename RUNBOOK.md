@@ -285,8 +285,8 @@ The Airwallex demo keys still come from SOPS: `import.ts airwallex` → `scripts
 ```bash
 # In the Argo CD UI: nitrite-tin -> App Diff. Confirm in the diff:
 #   - Deployments: tin-cdc, tin-poller, tin-enricher, tin-loginer; StatefulSet tin-reserver
-#     (PROD: poller/enricher/loginer/reserver at replicas 0 until ktmb_prod.* is sealed:
-#     ktmbLoginReplicas, "Environments")
+#     (PROD: poller/enricher/reserver at replicas 0 until ktmb_prod.* is sealed:
+#     ktmbLoginReplicas, "Environments"; tin-loginer stays 1 and drains the empty pool)
 #   - NO tin-buyer, tin-terminator, tin-recoverer, tin-withdrawer
 #   - ConfigMap tin-*-config: buyer.payEnabled: false
 # then press Sync.
@@ -387,8 +387,9 @@ The reserver has ONE toggle: `reserver.replicaCount` in `gitops/nitrite-staging/
 (1 = on, 0 = off). Commit, push, sync `nitrite-staging-tin` by hand.
 
 **KTMB accounts (owner, !A98). Rule: ONE KTMB account per env, never shared.** KTMB allows
-ONE session per account: a second login of the same account is rejected (or kicks the first).
-So two envs on one account lock each other out.
+ONE session per account: a second login is rejected ("Not allow multiple login") while the
+first session is live. Scaling a pod to 0 does NOT log it out; only an explicit logout frees
+the account. So two envs on one account lock each other out.
 
 - **Staging** logs in with `ktmb.*` (the current robot account).
 - **Prod** logs in with its own, different account, `ktmb_prod.*`. Until BOTH keys are sealed,
@@ -396,9 +397,12 @@ So two envs on one account lock each other out.
   - SSM `tin/KTMB_EMAIL` / `tin/KTMB_PASSWORD` hold `__UNSET__`;
   - the tin ExternalSecret turns that into `ATOMI_POOL__LOGINS=[]` and an empty enricher login;
   - prod's KTMB-login modules are OFF. The one switch is `ktmbLoginReplicas: 0` in
-    `gitops/nitrite/values/tin.yaml`; it covers enricher, loginer, poller and reserver. tin
-    cannot run them without a login: loginer exits "no pool logins configured", enricher
-    exits "enricher.email is required", and poller fails to pick a pool token.
+    `gitops/nitrite/values/tin.yaml`; it covers enricher, poller and reserver (enricher exits
+    "enricher.email is required" without a login; poller fails to pick a pool token).
+  - `tin-loginer` stays ON (1). With an empty pool it **drains**: it logs out every pooled
+    account, removes it, then idles. That is what frees the KTMB session. It needs the tin
+    release with the drain (`TIN_DRAIN_RELEASE` in `gitops/environments.test.ts`: CI then
+    refuses an older tin pin); older tin exits "no pool logins configured".
   - `tin-cdc` stays on (no KTMB login).
   - terraform output `prod_ktmb_account` says `none (...)`.
 
@@ -411,9 +415,15 @@ So two envs on one account lock each other out.
    output `prod_ktmb_account` says `ktmb_prod (prod's own account)` → apply → commit `secrets/`.
    The plan FAILS on a half pair, or if `ktmb_prod.email` equals `ktmb.email`.
 3. `scripts/refresh-secrets tin` (prod): the tin Secret now has the prod login.
-4. PR: `ktmbLoginReplicas: 1` in `gitops/nitrite/values/tin.yaml` (CI refuses 1 while
+4. Restart the prod loginer so it logs in with the prod account:
+   `scripts/ss kubectl -n nitrite rollout restart deploy/tin-loginer`.
+5. PR: `ktmbLoginReplicas: 1` in `gitops/nitrite/values/tin.yaml` (CI refuses 1 while
    `ktmb_prod.*` is not in `secrets/secrets.sops.yaml`). Merge, then sync `nitrite-tin` by
    hand (step 7 checks).
+
+**Freeing an account that a pod still holds** (e.g. prod on staging's account): the holder
+must LOG OUT. Give it an empty pool and restart its loginer (tin drain release): it logs out
+every pooled account and idles. Then restart the other env's `tin-loginer` and `tin-enricher`.
 
 Bookings never mix between envs either: each env has its own DBs and caches, so a seat hold
 belongs to exactly one env.
