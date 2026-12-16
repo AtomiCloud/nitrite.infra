@@ -1,0 +1,432 @@
+// Provisioner logic against an in-memory fake of the Logto Management API and
+// the Kubernetes API (no network, no cluster). The real Logto 1.46 run is in
+// the PR notes (docker); these pin the idempotency and delivery rules.
+import { describe, expect, test } from 'bun:test';
+import { mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import {
+  KEYS,
+  Kube,
+  Logto,
+  M2M_JWT_SCRIPT,
+  PENDING,
+  UNSET,
+  USER_JWT_SCRIPT,
+  deliver,
+  desired,
+  main,
+  reconcile,
+} from './provision';
+
+const WANT = desired('https://api.snatcherseal.com', 'https://snatcherseal.com/');
+let seq = 0;
+const nid = () => `id${String(++seq).padStart(19, '0')}`;
+
+type Call = { method: string; path: string; body?: any };
+
+/** In-memory Logto Management API (only what the provisioner uses). */
+class FakeLogto {
+  resources: any[] = [];
+  scopes: Record<string, any[]> = {};
+  roles: any[] = [{ id: 'mgmt-role', name: 'Logto Management API access', type: 'MachineToMachine' }];
+  roleScopes: Record<string, string[]> = {};
+  apps: any[] = [{ id: 'bootstrapm2m', name: 'Bootstrap M2M', type: 'MachineToMachine' }];
+  appRoles: Record<string, string[]> = {};
+  secrets: Record<string, any[]> = {};
+  jwt: Record<string, any> = {};
+  // Logto OSS seed: open registration, Logto's own colour
+  sie: any = { signInMode: 'SignInAndRegister', color: { primaryColor: '#6139F6', isDarkModeEnabled: false, darkPrimaryColor: '#8768F8' }, signUp: {} };
+  appSie: Record<string, any> = {};
+  calls: Call[] = [];
+  m2m = { id: 'bootstrapm2m', secret: 'boot-secret' };
+
+  addApp(a: any, secretValue = `sec-${a.name}-${nid()}`) {
+    const app = { id: nid(), oidcClientMetadata: { redirectUris: [], postLogoutRedirectUris: [] }, customClientMetadata: {}, ...a };
+    this.apps.push(app);
+    this.secrets[app.id] = [{ name: 'Default secret', value: secretValue, createdAt: 1, expiresAt: null }];
+    return app;
+  }
+
+  writes() {
+    return this.calls.filter((c) => c.method !== 'GET' && !c.path.startsWith('/oidc'));
+  }
+
+  fetch = async (url: string, init: any = {}): Promise<Response> => {
+    const u = new URL(url);
+    const method = init.method ?? 'GET';
+    const body = init.body && typeof init.body === 'string' ? JSON.parse(init.body) : init.body;
+    const json = (v: any, status = 200) => new Response(JSON.stringify(v), { status, headers: { 'content-type': 'application/json' } });
+    if (u.pathname === '/oidc/.well-known/openid-configuration') return json({ issuer: 'x' });
+    if (u.pathname === '/oidc/token') {
+      this.calls.push({ method, path: '/oidc/token' });
+      const [id, secret] = Buffer.from(String(init.headers.authorization).slice(6), 'base64').toString().split(':');
+      const form = new URLSearchParams(String(init.body));
+      if (id !== this.m2m.id || secret !== this.m2m.secret) return json({ error: 'invalid_client' }, 401);
+      if (form.get('resource') !== 'https://default.logto.app/api' || form.get('scope') !== 'all') return json({ error: 'invalid_target' }, 400);
+      return json({ access_token: 'mgmt-token' });
+    }
+    expect(init.headers.authorization).toBe('Bearer mgmt-token');
+    const path = u.pathname.replace(/^\/api/, '');
+    this.calls.push({ method, path, body });
+    const page = Number(u.searchParams.get('page') ?? 1);
+    const size = Number(u.searchParams.get('page_size') ?? 20);
+    const paged = (xs: any[]) => json(xs.slice((page - 1) * size, page * size));
+    let m: RegExpMatchArray | null;
+
+    if (path === '/resources' && method === 'GET') return paged(this.resources);
+    if (path === '/resources' && method === 'POST') {
+      const r = { id: nid(), isDefault: false, ...body };
+      this.resources.push(r);
+      return json(r, 201);
+    }
+    if ((m = path.match(/^\/resources\/([^/]+)\/is-default$/)) && method === 'PATCH') {
+      for (const r of this.resources) r.isDefault = r.id === m[1] && body.isDefault;
+      return json(this.resources.find((r) => r.id === m![1]));
+    }
+    if ((m = path.match(/^\/resources\/([^/]+)\/scopes$/))) {
+      const list = (this.scopes[m[1]] ??= []);
+      if (method === 'GET') return paged(list);
+      const s = { id: nid(), ...body };
+      list.push(s);
+      return json(s, 201);
+    }
+    if (path === '/roles' && method === 'GET') return paged(this.roles);
+    if (path === '/roles' && method === 'POST') {
+      if (this.roles.some((r) => r.name === body.name)) return json({ code: 'role.name_in_use' }, 422);
+      const r = { id: nid(), ...body };
+      this.roles.push(r);
+      return json(r, 200);
+    }
+    if ((m = path.match(/^\/roles\/([^/]+)\/scopes$/))) {
+      const have = (this.roleScopes[m[1]] ??= []);
+      if (method === 'GET') return paged(have.map((id) => ({ id })));
+      have.push(...body.scopeIds);
+      return json([], 201);
+    }
+    if (path === '/applications' && method === 'GET') return paged(this.apps);
+    if (path === '/applications' && method === 'POST') return json(this.addApp(body), 200);
+    if ((m = path.match(/^\/applications\/([^/]+)$/)) && method === 'PATCH') {
+      const a = this.apps.find((x) => x.id === m![1]);
+      Object.assign(a, body);
+      return json(a);
+    }
+    if ((m = path.match(/^\/applications\/([^/]+)\/roles$/))) {
+      const have = (this.appRoles[m[1]] ??= []);
+      if (method === 'GET') return paged(have.map((id) => ({ id })));
+      have.push(...body.roleIds);
+      return json(null, 201);
+    }
+    if ((m = path.match(/^\/applications\/([^/]+)\/secrets$/))) {
+      const list = (this.secrets[m[1]] ??= []);
+      if (method === 'GET') return json(list);
+      const s = { name: body.name, value: `new-${nid()}`, createdAt: 2, expiresAt: null };
+      list.push(s);
+      return json(s, 201);
+    }
+    if (path === '/sign-in-exp') {
+      if (method === 'GET') return json(this.sie);
+      Object.assign(this.sie, body);
+      return json(this.sie);
+    }
+    if ((m = path.match(/^\/applications\/([^/]+)\/sign-in-experience$/))) {
+      if (method === 'GET') return this.appSie[m[1]] ? json(this.appSie[m[1]]) : json({ code: 'entity.not_exists_with_id' }, 404);
+      this.appSie[m[1]] = { applicationId: m[1], color: {}, branding: {}, ...body };
+      return json(this.appSie[m[1]], 201);
+    }
+    if ((m = path.match(/^\/configs\/jwt-customizer\/([a-z-]+)$/))) {
+      if (method === 'GET') return this.jwt[m[1]] ? json(this.jwt[m[1]]) : json({ code: 'entity.not_found' }, 404);
+      this.jwt[m[1]] = body;
+      return json(body);
+    }
+    return json({ code: 'not_found' }, 404);
+  };
+}
+
+/** In-memory Kubernetes API: one Secret + a few ExternalSecrets. */
+class FakeKube {
+  secret: Record<string, string> | undefined;
+  annotations: Record<string, string> = {};
+  failing = new Set<string>(); // ExternalSecrets whose PATCH answers 500
+  externalSecrets: Record<string, Record<string, string>> = {};
+  calls: Call[] = [];
+  constructor(initial?: Record<string, string>, es: string[] = ['zinc', 'argon', 'helium']) {
+    if (initial) this.secret = Object.fromEntries(Object.entries(initial).map(([k, v]) => [k, Buffer.from(v).toString('base64')]));
+    for (const e of es) this.externalSecrets[e] = {};
+  }
+  plain() {
+    return Object.fromEntries(Object.entries(this.secret ?? {}).map(([k, v]) => [k, Buffer.from(v, 'base64').toString()]));
+  }
+  fetch = async (url: string, init: any = {}): Promise<Response> => {
+    const u = new URL(url);
+    const method = init.method ?? 'GET';
+    const body = init.body ? JSON.parse(init.body) : undefined;
+    this.calls.push({ method, path: u.pathname, body });
+    expect(init.headers.authorization).toBe('Bearer sa-token');
+    const json = (v: any, status = 200) => new Response(JSON.stringify(v), { status });
+    if (u.pathname === '/api/v1/namespaces/nitrite/secrets/nitrite-logto-apps') {
+      if (!this.secret) return json({}, 404);
+      if (method === 'GET') return json({ data: this.secret, metadata: { annotations: { ...this.annotations } } });
+      expect(init.headers['content-type']).toBe('application/merge-patch+json');
+      if (body.data) Object.assign(this.secret, body.data);
+      for (const [k, v] of Object.entries((body.metadata?.annotations ?? {}) as Record<string, string | null>)) {
+        if (v === null) delete this.annotations[k];
+        else this.annotations[k] = v;
+      }
+      return json({});
+    }
+    const m = u.pathname.match(/^\/apis\/external-secrets\.io\/v1\/namespaces\/nitrite\/externalsecrets\/([^/]+)$/);
+    if (m && method === 'PATCH') {
+      if (this.failing.has(m[1])) return json({}, 500);
+      if (!this.externalSecrets[m[1]]) return json({}, 404);
+      Object.assign(this.externalSecrets[m[1]], body.metadata.annotations);
+      return json({});
+    }
+    return json({}, 403); // anything else: the Role does not allow it
+  };
+}
+
+const placeholder = () => Object.fromEntries(KEYS.map((k) => [k, UNSET]));
+const quiet = () => {
+  const lines: string[] = [];
+  return { lines, log: (m: string) => lines.push(m) };
+};
+
+describe('reconcile (Logto)', () => {
+  test('fresh Logto: creates everything zinc/argon/tin/helium need', async () => {
+    const f = new FakeLogto();
+    const { log } = quiet();
+    const creds = await reconcile(new Logto('http://lithium', 'mgmt-token', f.fetch as any), WANT, log);
+
+    const res = f.resources.find((r) => r.indicator === 'https://api.snatcherseal.com');
+    expect(res.isDefault).toBe(true);
+    const tinScope = f.scopes[res.id].find((s) => s.name === 'tin');
+    const role = (n: string) => f.roles.find((r) => r.name === n);
+    expect(role('tin').type).toBe('MachineToMachine');
+    expect(role('admin').type).toBe('User');
+    expect(role('owner').type).toBe('User');
+    expect(f.roleScopes[role('tin').id]).toEqual([tinScope.id]);
+
+    const app = (n: string) => f.apps.find((a) => a.name === n);
+    expect(app('nitrite-site').type).toBe('Traditional');
+    expect(app('nitrite-site').oidcClientMetadata).toEqual({
+      redirectUris: ['https://snatcherseal.com/callback'],
+      postLogoutRedirectUris: ['https://snatcherseal.com'],
+    });
+    expect(app('nitrite-site').customClientMetadata).toEqual({ corsAllowedOrigins: ['https://snatcherseal.com'] });
+    for (const n of ['nitrite-tin', 'nitrite-helium']) {
+      expect(app(n).type).toBe('MachineToMachine');
+      expect(f.appRoles[app(n).id]).toEqual([role('tin').id]);
+    }
+    expect(f.appRoles[app('nitrite-site').id]).toBeUndefined();
+    expect(f.jwt['access-token']).toEqual({ script: USER_JWT_SCRIPT });
+    expect(f.jwt['client-credentials']).toEqual({ script: M2M_JWT_SCRIPT });
+    expect(f.sie.signInMode).toBe('SignIn'); // no self-registration by default
+    expect(f.sie.color).toEqual({ primaryColor: '#15295A', isDarkModeEnabled: false, darkPrimaryColor: '#C5CAD3' });
+    expect(f.appSie[app('nitrite-site').id].displayName).toBe('SnatcherSeal');
+    expect(f.appSie[app('nitrite-tin').id]).toBeUndefined();
+
+    expect(creds).toEqual({
+      SITE_APP_ID: app('nitrite-site').id,
+      SITE_APP_SECRET: f.secrets[app('nitrite-site').id][0].value,
+      TIN_CLIENT_ID: app('nitrite-tin').id,
+      TIN_CLIENT_SECRET: f.secrets[app('nitrite-tin').id][0].value,
+      HELIUM_CLIENT_ID: app('nitrite-helium').id,
+      HELIUM_CLIENT_SECRET: f.secrets[app('nitrite-helium').id][0].value,
+    });
+  });
+
+  test('rerun: no writes at all, no duplicates, same creds', async () => {
+    const f = new FakeLogto();
+    const first = await reconcile(new Logto('http://l', 'mgmt-token', f.fetch as any), WANT, () => {});
+    const counts = [f.resources.length, f.roles.length, f.apps.length];
+    f.calls = [];
+    const api = new Logto('http://l', 'mgmt-token', f.fetch as any);
+    const second = await reconcile(api, WANT, () => {});
+    expect(second).toEqual(first);
+    expect(f.writes()).toEqual([]);
+    expect(api.writes).toBe(0);
+    expect([f.resources.length, f.roles.length, f.apps.length]).toEqual(counts);
+  });
+
+  test('SIGN_IN_MODE flip touches only the mode; app branding set by hand is kept', async () => {
+    const f = new FakeLogto();
+    await reconcile(new Logto('http://l', 'mgmt-token', f.fetch as any), WANT, () => {});
+    const site = f.apps.find((a) => a.name === 'nitrite-site');
+    f.appSie[site.id].branding = { logoUrl: 'https://snatcherseal.com/logo.svg' };
+    f.calls = [];
+    const open = desired('https://api.snatcherseal.com', 'https://snatcherseal.com', 'SignInAndRegister');
+    await reconcile(new Logto('http://l', 'mgmt-token', f.fetch as any), open, () => {});
+    expect(f.writes()).toEqual([{ method: 'PATCH', path: '/sign-in-exp', body: { signInMode: 'SignInAndRegister' } }]);
+    // colour compare is case-insensitive (Logto may store lower case)
+    f.sie.color.primaryColor = '#15295a';
+    f.calls = [];
+    await reconcile(new Logto('http://l', 'mgmt-token', f.fetch as any), open, () => {});
+    expect(f.writes()).toEqual([]);
+    // display name drift: PUT keeps the other app-level fields
+    f.appSie[site.id].displayName = 'old';
+    await reconcile(new Logto('http://l', 'mgmt-token', f.fetch as any), open, () => {});
+    expect(f.appSie[site.id].branding).toEqual({ logoUrl: 'https://snatcherseal.com/logo.svg' });
+    expect(f.appSie[site.id].displayName).toBe('SnatcherSeal');
+  });
+
+  test('an unknown SIGN_IN_MODE is refused', () => {
+    expect(() => desired('https://a', 'https://s', 'Open')).toThrow(/SIGN_IN_MODE must be one of/);
+  });
+
+  test('adopts objects made by hand (RUNBOOK 6 of old) and fixes only what differs', async () => {
+    const f = new FakeLogto();
+    const site = f.addApp({ name: 'nitrite-site', type: 'Traditional', oidcClientMetadata: { redirectUris: ['https://old/callback'], postLogoutRedirectUris: ['https://snatcherseal.com'], backchannelLogoutUri: 'keep' } }, 'hand-site');
+    const tin = f.addApp({ name: 'nitrite-tin', type: 'MachineToMachine' }, 'hand-tin');
+    f.roles.push({ id: 'hand-admin', name: 'admin', type: 'User' });
+    const creds = await reconcile(new Logto('http://l', 'mgmt-token', f.fetch as any), WANT, () => {});
+    expect(f.apps.filter((a) => a.name === 'nitrite-site')).toHaveLength(1);
+    expect(f.roles.filter((r) => r.name === 'admin')).toHaveLength(1);
+    expect(site.oidcClientMetadata).toEqual({
+      redirectUris: ['https://snatcherseal.com/callback'],
+      postLogoutRedirectUris: ['https://snatcherseal.com'],
+      backchannelLogoutUri: 'keep',
+    });
+    expect(creds.SITE_APP_ID).toBe(site.id);
+    expect(creds.SITE_APP_SECRET).toBe('hand-site'); // existing secret kept: no rotation
+    expect(creds.TIN_CLIENT_SECRET).toBe('hand-tin');
+  });
+
+  test('expired secret is skipped and a new one is made; the oldest valid wins', async () => {
+    const f = new FakeLogto();
+    await reconcile(new Logto('http://l', 'mgmt-token', f.fetch as any), WANT, () => {});
+    const tin = f.apps.find((a) => a.name === 'nitrite-tin');
+    f.secrets[tin.id] = [{ name: 'old', value: 'expired', createdAt: 1, expiresAt: 5 }];
+    const a = await reconcile(new Logto('http://l', 'mgmt-token', f.fetch as any), WANT, () => {}, 10);
+    expect(a.TIN_CLIENT_SECRET).toMatch(/^new-/);
+    f.secrets[tin.id].push({ name: 'later', value: 'later', createdAt: 9, expiresAt: null });
+    const b = await reconcile(new Logto('http://l', 'mgmt-token', f.fetch as any), WANT, () => {}, 10);
+    expect(b.TIN_CLIENT_SECRET).toBe(a.TIN_CLIENT_SECRET);
+  });
+
+  test('refuses ambiguity and type clashes instead of guessing', async () => {
+    const f = new FakeLogto();
+    f.addApp({ name: 'nitrite-tin', type: 'MachineToMachine' });
+    f.addApp({ name: 'nitrite-tin', type: 'MachineToMachine' });
+    await expect(reconcile(new Logto('http://l', 'mgmt-token', f.fetch as any), WANT, () => {})).rejects.toThrow(/2 applications named "nitrite-tin"/);
+
+    const g = new FakeLogto();
+    g.addApp({ name: 'nitrite-helium', type: 'Traditional' });
+    await expect(reconcile(new Logto('http://l', 'mgmt-token', g.fetch as any), WANT, () => {})).rejects.toThrow(/exists as Traditional/);
+
+    const h = new FakeLogto();
+    h.roles.push({ id: 'x', name: 'tin', type: 'User' });
+    await expect(reconcile(new Logto('http://l', 'mgmt-token', h.fetch as any), WANT, () => {})).rejects.toThrow(/role "tin" exists as User/);
+  });
+
+  test('pages through long lists (more than one page of apps)', async () => {
+    const f = new FakeLogto();
+    for (let i = 0; i < 230; i++) f.addApp({ name: `other-${i}`, type: 'SPA' });
+    const site = f.addApp({ name: 'nitrite-site', type: 'Traditional' }, 'late-site');
+    const creds = await reconcile(new Logto('http://l', 'mgmt-token', f.fetch as any), WANT, () => {});
+    expect(creds.SITE_APP_ID).toBe(site.id);
+    expect(f.apps.filter((a) => a.name === 'nitrite-site')).toHaveLength(1);
+  });
+});
+
+describe('deliver (Kubernetes)', () => {
+  const creds = Object.fromEntries(KEYS.map((k) => [k, `v-${k}`])) as any;
+
+  test('placeholder -> real values, then force-sync the consumers that exist', async () => {
+    const k = new FakeKube(placeholder());
+    const r = await deliver(new Kube('https://k', 'sa-token', 'nitrite', k.fetch as any), 'nitrite-logto-apps', creds, ['zinc', 'argon', 'tin', 'helium'], () => {}, '123');
+    expect(k.plain()).toEqual(creds);
+    expect(r.changed).toEqual([...KEYS]);
+    expect(r.synced).toEqual(['zinc', 'argon', 'helium']); // tin not synced yet: skipped, not an error
+    expect(k.externalSecrets.zinc['force-sync']).toBe('123');
+    expect(k.annotations[PENDING]).toBeUndefined(); // all delivered: nothing owed
+  });
+
+  test('a failed force-sync stays owed and the next run finishes it (CodeRabbit PR 22)', async () => {
+    const k = new FakeKube(placeholder());
+    k.failing.add('argon');
+    const kube = new Kube('https://k', 'sa-token', 'nitrite', k.fetch as any);
+    await expect(deliver(kube, 'nitrite-logto-apps', creds, ['zinc', 'argon', 'helium'], () => {}, '1')).rejects.toThrow(/force-sync failed for argon/);
+    expect(k.plain()).toEqual(creds); // values written
+    expect(k.annotations[PENDING]).toBe('argon'); // only argon still owed
+    expect(k.externalSecrets.zinc['force-sync']).toBe('1');
+
+    // retry (Job backoff or the next sync): data equal, but argon is owed
+    k.failing.clear();
+    const lines: string[] = [];
+    const r = await deliver(kube, 'nitrite-logto-apps', creds, ['zinc', 'argon', 'helium'], (m) => lines.push(m), '2');
+    expect(r).toEqual({ changed: [], synced: ['argon'] });
+    expect(k.externalSecrets.argon['force-sync']).toBe('2');
+    expect(k.externalSecrets.zinc['force-sync']).toBe('1'); // not re-synced
+    expect(k.annotations[PENDING]).toBeUndefined();
+    // and then truly idle
+    k.calls = [];
+    await deliver(kube, 'nitrite-logto-apps', creds, ['zinc', 'argon', 'helium'], () => {}, '3');
+    expect(k.calls.map((c) => c.method)).toEqual(['GET']);
+  });
+
+  test('unchanged values: no write, no force-sync (nothing rolls)', async () => {
+    const k = new FakeKube(creds);
+    const r = await deliver(new Kube('https://k', 'sa-token', 'nitrite', k.fetch as any), 'nitrite-logto-apps', creds, ['zinc', 'argon'], () => {});
+    expect(r).toEqual({ changed: [], synced: [] });
+    expect(k.calls.map((c) => c.method)).toEqual(['GET']);
+  });
+
+  test('one rotated secret: only that key is reported, consumers re-synced', async () => {
+    const k = new FakeKube(creds);
+    const r = await deliver(new Kube('https://k', 'sa-token', 'nitrite', k.fetch as any), 'nitrite-logto-apps', { ...creds, TIN_CLIENT_SECRET: 'rotated' }, ['zinc'], () => {});
+    expect(r.changed).toEqual(['TIN_CLIENT_SECRET']);
+    expect(r.synced).toEqual(['zinc']);
+    expect(k.plain().TIN_CLIENT_SECRET).toBe('rotated');
+  });
+
+  test('missing Secret is an error (Argo creates it; the Job may not)', async () => {
+    const k = new FakeKube(undefined);
+    await expect(deliver(new Kube('https://k', 'sa-token', 'nitrite', k.fetch as any), 'nitrite-logto-apps', creds, [], () => {})).rejects.toThrow(/created by Argo/);
+    expect(k.calls.some((c) => c.method === 'POST')).toBe(false);
+  });
+});
+
+describe('main (end to end, fakes)', () => {
+  test('fresh run then rerun; logs never hold a secret, id or token', async () => {
+    const f = new FakeLogto();
+    const k = new FakeKube(placeholder());
+    const sa = mkdtempSync(join(tmpdir(), 'sa-'));
+    writeFileSync(join(sa, 'token'), 'sa-token\n');
+    writeFileSync(join(sa, 'namespace'), 'nitrite');
+    writeFileSync(join(sa, 'ca.crt'), 'CA');
+    const both = async (url: string, init: any) => (url.startsWith('https://kube') ? k.fetch(url, init) : f.fetch(url, init));
+    const env = {
+      LOGTO_ENDPOINT: 'http://lithium/',
+      API_RESOURCE: 'https://api.snatcherseal.com',
+      SITE_URL: 'https://snatcherseal.com',
+      LOGTO_M2M_APP_ID: 'bootstrapm2m',
+      LOGTO_M2M_APP_SECRET: 'boot-secret',
+      KUBE_API: 'https://kube',
+      SA_DIR: sa,
+    };
+    const { lines, log } = quiet();
+    await main(env, both as any, log);
+    expect(Object.values(k.plain()).every((v) => v !== UNSET)).toBe(true);
+    expect(k.plain().TIN_CLIENT_ID).toBe(f.apps.find((a) => a.name === 'nitrite-tin').id);
+
+    const { lines: again, log: log2 } = quiet();
+    k.calls = [];
+    await main(env, both as any, log2);
+    expect(again).toContain('Logto reconciled (0 write(s))');
+    expect(again).toContain('Secret nitrite-logto-apps already up to date');
+    expect(k.calls.filter((c) => c.method !== 'GET')).toEqual([]);
+
+    const secretish = [...Object.values(k.plain()), 'boot-secret', 'mgmt-token', 'sa-token'];
+    for (const line of [...lines, ...again]) for (const s of secretish) expect(line.includes(s)).toBe(false);
+  });
+
+  test('wrong bootstrap secret: fails with the reason, never the secret', async () => {
+    const f = new FakeLogto();
+    const { lines, log } = quiet();
+    const env = { API_RESOURCE: 'https://api.snatcherseal.com', SITE_URL: 'https://snatcherseal.com', LOGTO_M2M_APP_ID: 'bootstrapm2m', LOGTO_M2M_APP_SECRET: 'WRONG-secret' };
+    const { mgmtToken } = await import('./provision');
+    await expect(mgmtToken('http://l', env.LOGTO_M2M_APP_ID, env.LOGTO_M2M_APP_SECRET, 'https://default.logto.app/api', f.fetch as any, log, 2, 1)).rejects.toThrow(/status 401 invalid_client/);
+    expect(lines.join('\n')).not.toContain('WRONG-secret');
+  });
+});

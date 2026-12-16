@@ -1,0 +1,62 @@
+# lithium-provisioner may touch exactly two things, both by NAME:
+#   - Secret nitrite-logto-apps: get + patch (no create: "create secrets" could
+#     mint a token for any service account in the namespace)
+#   - the consumer ExternalSecrets: patch, and ONLY the ESO "force-sync"
+#     annotation (ValidatingAdmissionPolicy lithium-provisioner-force-sync-only,
+#     gitops/platform/config/secrets.yaml; RBAC alone cannot narrow a patch)
+# Logto itself is reached with the bootstrap master M2M, not with this account.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: lithium-provisioner
+  namespace: nitrite
+  labels:
+    durian.cloud/landscape: raichu
+    durian.cloud/platform: nitrite
+    durian.cloud/service: lithium
+    durian.cloud/module: provisioner
+  annotations:
+    argocd.argoproj.io/sync-wave: "-2"
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: lithium-provisioner
+  namespace: nitrite
+  labels:
+    durian.cloud/landscape: raichu
+    durian.cloud/platform: nitrite
+    durian.cloud/service: lithium
+    durian.cloud/module: provisioner
+  annotations:
+    argocd.argoproj.io/sync-wave: "-2"
+rules:
+  - apiGroups: [""]
+    resources: [secrets]
+    resourceNames: [nitrite-logto-apps]
+    verbs: [get, patch]
+  - apiGroups: [external-secrets.io]
+    resources: [externalsecrets]
+    resourceNames: [zinc, argon, tin, helium]
+    verbs: [patch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: lithium-provisioner
+  namespace: nitrite
+  labels:
+    durian.cloud/landscape: raichu
+    durian.cloud/platform: nitrite
+    durian.cloud/service: lithium
+    durian.cloud/module: provisioner
+  annotations:
+    argocd.argoproj.io/sync-wave: "-2"
+subjects:
+  - kind: ServiceAccount
+    name: lithium-provisioner
+    namespace: nitrite
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: lithium-provisioner

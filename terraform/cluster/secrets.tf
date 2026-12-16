@@ -10,10 +10,11 @@
 #   STRICT    ktmb.*: no value = no parameter, so only the tin Secret waits
 #             (tin is manual-sync anyway). Never faked: a fake login would
 #             still be sent to KTMB.
-#   OPTIONAL  airwallex.*, logto.*: always created; unset = the placeholder
-#             "__UNSET__". The ExternalSecret templates (gitops/nitrite/secrets/)
-#             never pass it on: zinc turns Airwallex OFF and empties the user
-#             audience; argon/tin/helium get EMPTY Logto creds and fail closed.
+#   OPTIONAL  airwallex.*: always created; unset = the placeholder "__UNSET__".
+#             The zinc ExternalSecret template never passes it on: zinc turns
+#             Airwallex OFF.
+#   (Logto app creds are NOT here: the in-cluster lithium-provisioner Job
+#    creates the apps and writes Secret nitrite-logto-apps; RUNBOOK 6.)
 #   OPTIONAL  ktmb.proxy: not wired into any ExternalSecret yet (D9).
 #
 # Values sit in the terraform state (encrypted, private, versioned S3 bucket),
@@ -90,49 +91,6 @@ variable "airwallex_demo_webhook_key" {
   sensitive   = true
 }
 
-# ---------- logto (created in the Logto console, RUNBOOK step 6) ----------
-variable "logto_site_app_id" {
-  description = "Logto app nitrite-site id (argon LOGTO_APP_ID + zinc user audience)."
-  type        = string
-  default     = null
-  sensitive   = true
-}
-
-variable "logto_site_app_secret" {
-  description = "Logto app nitrite-site secret."
-  type        = string
-  default     = null
-  sensitive   = true
-}
-
-variable "logto_tin_client_id" {
-  description = "Logto M2M app nitrite-tin id."
-  type        = string
-  default     = null
-  sensitive   = true
-}
-
-variable "logto_tin_client_secret" {
-  description = "Logto M2M app nitrite-tin secret."
-  type        = string
-  default     = null
-  sensitive   = true
-}
-
-variable "logto_helium_client_id" {
-  description = "Logto M2M app nitrite-helium id."
-  type        = string
-  default     = null
-  sensitive   = true
-}
-
-variable "logto_helium_client_secret" {
-  description = "Logto M2M app nitrite-helium secret."
-  type        = string
-  default     = null
-  sensitive   = true
-}
-
 locals {
   unset = "__UNSET__"
 
@@ -150,13 +108,6 @@ locals {
     "zinc/ATOMI_Payment__Airwallex__ClientId"   = var.airwallex_demo_client_id
     "zinc/ATOMI_Payment__Airwallex__ApiKey"     = var.airwallex_demo_api_key
     "zinc/ATOMI_Payment__Airwallex__WebhookKey" = var.airwallex_demo_webhook_key
-    "argon/LOGTO_APP_ID"                        = var.logto_site_app_id
-    "zinc/ATOMI_Auth__Settings__UserAudience"   = var.logto_site_app_id
-    "argon/LOGTO_APP_SECRET"                    = var.logto_site_app_secret
-    "tin/NITRITE_AUTH__CLIENT_ID"               = var.logto_tin_client_id
-    "tin/NITRITE_AUTH__CLIENT_SECRET"           = var.logto_tin_client_secret
-    "helium/NITRITE_AUTH__CLIENT_ID"            = var.logto_helium_client_id
-    "helium/NITRITE_AUTH__CLIENT_SECRET"        = var.logto_helium_client_secret
   }
 
   user_params = merge(

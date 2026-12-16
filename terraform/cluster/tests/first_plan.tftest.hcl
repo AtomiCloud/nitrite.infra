@@ -38,8 +38,8 @@ run "first_build_plans" {
     error_message = "expected one ACM validation record per brand name"
   }
   assert {
-    condition     = length(aws_ssm_parameter.user) == 10
-    error_message = "with no KTMB values, exactly the 10 optional parameters (placeholders) are planned"
+    condition     = length(aws_ssm_parameter.user) == 3
+    error_message = "with no KTMB values, exactly the 3 optional Airwallex parameters (placeholders) are planned"
   }
 }
 

@@ -49,7 +49,7 @@ describe('sops round trip', () => {
         SNATCHERSEAL_KTMB_CONTACT_NUMBER: '0000',
         SNATCHERSEAL_CLOUDFLARE_DNS_TOKEN: 'cf-test-token',
         SNATCHERSEAL_NOT_IN_SCHEMA: 'ignored',
-        SNATCHERSEAL_LOGTO_SITE_APP_ID: 'REPLACE_ME', // placeholder: skipped
+        SNATCHERSEAL_AIRWALLEX_DEMO_API_KEY: 'REPLACE_ME', // placeholder: skipped
       },
       dir,
     );
@@ -65,10 +65,10 @@ describe('sops round trip', () => {
   });
 
   t('a second seal merges and keeps old keys; a no-op seal does not rewrite', () => {
-    seal({ SNATCHERSEAL_LOGTO_TIN_CLIENT_ID: 'tin-id' }, dir);
+    seal({ SNATCHERSEAL_AIRWALLEX_DEMO_CLIENT_ID: 'aw-id' }, dir);
     expect(decrypt(files(dir).user, dir).ktmb?.email).toBe('robot@example.test');
     const before = readFileSync(files(dir).user, 'utf8');
-    seal({ SNATCHERSEAL_LOGTO_TIN_CLIENT_ID: 'tin-id' }, dir);
+    seal({ SNATCHERSEAL_AIRWALLEX_DEMO_CLIENT_ID: 'aw-id' }, dir);
     expect(readFileSync(files(dir).user, 'utf8')).toBe(before);
   });
 
@@ -81,7 +81,7 @@ describe('sops round trip', () => {
     const env = tfEnv(dir, { AWS_ACCESS_KEY_ID: 'set' });
     expect(env.TF_VAR_ktmb_email).toBe('robot@example.test');
     expect(env.TF_VAR_cloudflare_dns_token).toBe('cf-test-token');
-    expect(env.TF_VAR_logto_tin_client_id).toBe('tin-id');
+    expect(env.TF_VAR_airwallex_demo_client_id).toBe('aw-id');
     expect(env.AWS_ACCESS_KEY_ID).toBeUndefined();
     expect(JSON.parse(env.TF_VAR_derived_secrets!).zinc.encryption_secret).toBe('a'.repeat(32));
   });

@@ -79,12 +79,6 @@ The fy secret name is always `SNATCHERSEAL_<NAMESPACE>_<KEY>`. The terraform var
 | `airwallex.demo_client_id` | `SNATCHERSEAL_AIRWALLEX_DEMO_CLIENT_ID` | `zinc/ATOMI_Payment__Airwallex__ClientId` | zinc (demo account only) | optional (placeholder) |
 | `airwallex.demo_api_key` | `SNATCHERSEAL_AIRWALLEX_DEMO_API_KEY` | `zinc/ATOMI_Payment__Airwallex__ApiKey` | zinc | optional (placeholder) |
 | `airwallex.demo_webhook_key` | `SNATCHERSEAL_AIRWALLEX_DEMO_WEBHOOK_KEY` | `zinc/ATOMI_Payment__Airwallex__WebhookKey` | zinc (≥ 16 chars) | optional (placeholder) |
-| `logto.site_app_id` | `SNATCHERSEAL_LOGTO_SITE_APP_ID` | `argon/LOGTO_APP_ID` **and** `zinc/ATOMI_Auth__Settings__UserAudience` | argon `LOGTO_APP_ID`; zinc user-token audience | optional (placeholder) until Logto (RUNBOOK 6) |
-| `logto.site_app_secret` | `SNATCHERSEAL_LOGTO_SITE_APP_SECRET` | `argon/LOGTO_APP_SECRET` | argon | optional (placeholder) |
-| `logto.tin_client_id` | `SNATCHERSEAL_LOGTO_TIN_CLIENT_ID` | `tin/NITRITE_AUTH__CLIENT_ID` | tin | optional (placeholder) |
-| `logto.tin_client_secret` | `SNATCHERSEAL_LOGTO_TIN_CLIENT_SECRET` | `tin/NITRITE_AUTH__CLIENT_SECRET` | tin | optional (placeholder) |
-| `logto.helium_client_id` | `SNATCHERSEAL_LOGTO_HELIUM_CLIENT_ID` | `helium/NITRITE_AUTH__CLIENT_ID` | helium CronJobs + pollee Jobs (`HELIUM_NITRITE_AUTH__*`) | optional (placeholder) |
-| `logto.helium_client_secret` | `SNATCHERSEAL_LOGTO_HELIUM_CLIENT_SECRET` | `helium/NITRITE_AUTH__CLIENT_SECRET` | same | optional (placeholder) |
 
 - The Cloudflare token needs **Zone → Zone → Read** and **Zone → DNS → Edit**, on the
   snatcherseal.com zone only. Terraform uses it for the ACM validation records and
@@ -101,23 +95,22 @@ The fy secret name is always `SNATCHERSEAL_<NAMESPACE>_<KEY>`. The terraform var
 - **REQUIRED (strict)**: `ktmb.*`. An unset key gets **no** SSM parameter, so only
   the `tin` Secret waits. tin is manual-sync anyway. These are never faked, because a
   fake login would still be sent to KTMB. `--preflight` asks for them too.
-- **optional (placeholder)**: `airwallex.*` and `logto.*` are always created. An unset
-  key holds the literal `__UNSET__`, so no ExternalSecret ever fails on it:
-  - zinc: its ExternalSecret template sets `ATOMI_Payment__Airwallex__Enabled=false`
-    unless all three demo values are real (zinc then skips its Airwallex checks).
-    It also leaves `ATOMI_Auth__Settings__UserAudience` empty (user-token sync is
-    rejected with a warning until Logto exists).
-  - argon, tin, helium: the template turns `__UNSET__` into an EMPTY value, so the
-    placeholder never reaches Logto client code. They fail CLOSED with a clear error until
-    the Logto apps exist: argon at startup (env schema), tin's token client at startup,
-    each helium job at run time. App follow-ups: `docs/APP-DEPLOY-PLAN.md` G13.
+- **optional (placeholder)**: `airwallex.*` is always created. An unset key holds the
+  literal `__UNSET__`, so no ExternalSecret ever fails on it: the zinc template sets
+  `ATOMI_Payment__Airwallex__Enabled=false` unless all three demo values are real (zinc
+  then skips its Airwallex checks).
+- **Logto app creds are not user secrets** (no `logto.*` in SOPS, no SSM): the in-cluster
+  `lithium-provisioner` Job creates the apps and writes Secret `nitrite-logto-apps` (§4,
+  RUNBOOK 6). Until it has run, that Secret holds `__UNSET__` too and the templates turn it
+  into EMPTY: zinc has no user audience (user-token sync is rejected with a warning), argon
+  serves with sign-in off, tin's token client and each helium job fail closed with a clear
+  error (`docs/APP-DEPLOY-PLAN.md` G13).
 - **optional**: `ktmb.proxy` is not wired into any ExternalSecret yet (D9).
 
 Setting an optional key later: run `bun scripts/secrets/import.ts <ns>`, then
 `scripts/tf cluster apply`. The parameter is updated in place. Then `scripts/refresh-secrets`
 waits for fresh data and for the Reloader rollouts of zinc and argon (tin: by hand, RUNBOOK 7).
-argon, tin and helium never see the placeholder: their templates turn `__UNSET__` into
-an EMPTY value, so they fail closed with a clear error (APP-DEPLOY-PLAN G13).
+(Logto values need none of this: RUNBOOK 6.)
 
 ## 2. MACHINE secrets (`secrets/derived.sops.yaml`)
 
@@ -160,7 +153,9 @@ The cookie secret, the email token key and the tin encryptor key are safe to rot
 |---|---|---|
 | ExternalSecret `zinc` template (no SSM) | non-secret env pins: `ATOMI_Cache__MAIN__SSL=false`, OTLP off, Swagger off, money/email fences `false` (gap G12) | git (`gitops/nitrite/data/secrets.yaml`) |
 | k8s `zinc-maindb-app`, `lithium-maindb-app` | Postgres users `zinc`, `logto` (+ `uri`) | CNPG |
-| k8s `nitrite-cache-passwords` (`MAINCACHE`, `STREAMCACHE`, `LIVECACHE`) | Dragonfly passwords | ESO Password generator, created once |
+| k8s `nitrite-cache-passwords` (`MAINCACHE`, `STREAMCACHE`, `LIVECACHE`), `nitrite-statecache-password` (`STATECACHE`) | Dragonfly passwords | ESO Password generator, created once |
+| k8s `lithium-bootstrap-m2m` (`LOGTO_M2M_APP_ID` fixed `nitriteprovisionerm2m`, `LOGTO_M2M_APP_SECRET`) | Logto bootstrap master M2M (Management API access) | ESO Password generator, created once; seeded into Logto by the chart Job `lithium-bootstrap-m2m` |
+| k8s `nitrite-logto-apps` (`SITE_APP_ID/SECRET`, `TIN_CLIENT_ID/SECRET`, `HELIUM_CLIENT_ID/SECRET`) | Logto app creds for argon + zinc audience, tin, helium | Argo creates it with `__UNSET__`; the `lithium-provisioner` Job writes the real values (RUNBOOK 6). Read via the `local` store |
 | k8s `lithium-redis` | Logto's own cache URL | lithium chart |
 | k8s `argocd-initial-admin-secret` | Argo CD admin | Argo CD |
 
@@ -178,7 +173,6 @@ To add a secret, make a data change in three places:
 | Need | Add |
 |---|---|
 | Email (zinc `Notification.Enabled: true`) | `smtp.username`, `smtp.password` → `zinc/ATOMI_Smtp__TRANSACTIONAL__Username/Password` (+ add `smtp` to `TF_NAMESPACES` in `scripts/secrets/lib.ts`), plus a verified sender domain (D-SMTP) |
-| Logto bootstrap M2M (automation) | `logto.m2m_app_id`/`logto.m2m_app_secret` + `bootstrap.enable: true` |
 
 ## 6. Env names per service (complete)
 

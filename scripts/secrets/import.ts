@@ -3,7 +3,7 @@
 // stdin; they are never printed or put on a command line.
 //
 //   bun scripts/secrets/import.ts            # all schema keys that exist in fy
-//   bun scripts/secrets/import.ts ktmb logto # only these namespaces
+//   bun scripts/secrets/import.ts ktmb airwallex # only these namespaces
 //
 // Missing fy secrets are listed (names only) and skipped.
 import { join } from 'node:path';
