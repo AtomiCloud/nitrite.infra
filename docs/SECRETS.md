@@ -7,7 +7,7 @@ SOPS, DurianCloud convention: the same layout as primordial `secrets/`
 owner: fy secret set SNATCHERSEAL_<NS>_<KEY>
    │  bun scripts/secrets/import.ts   (fy -> env -> sops stdin; no value on argv/screen/disk)
    v
-secrets/secrets.sops.yaml   USER secrets, <ns>.<key>, encrypted to age (+ KMS), committed
+secrets/secrets.sops.yaml   USER secrets, <ns>.<key>, encrypted to age (only), committed
    │  scripts/tf cluster apply        (tfenv.ts: <ns>.<key> -> TF_VAR_<ns>_<key>)
    v
 SSM SecureString /nitrite/raichu/<service>/<KEY>          (terraform/cluster/secrets.tf + ssm.tf)
@@ -26,7 +26,7 @@ terraform/cluster random keys --writeback.ts--> secrets/derived.sops.yaml   MACH
 
 | File | What | Who writes it |
 |---|---|---|
-| `secrets/.sops.yaml` | recipients: age key(s) + optional KMS key | `scripts/secrets/recipients.ts` |
+| `secrets/.sops.yaml` | recipients: age key(s) only (D-SOPS-KMS) | `scripts/secrets/recipients.ts` |
 | `secrets/age.pub` | age PUBLIC keys, one per line | humans |
 | `secrets/secrets.sops.yaml` | USER secrets, encrypted | `import.ts` / `seal.ts` |
 | `secrets/derived.sops.yaml` | MACHINE secrets, encrypted | `writeback.ts` after each cluster apply |
@@ -38,7 +38,7 @@ Guards: `bun scripts/secrets/check.ts`. It runs on the working tree by default,
 commit) and `--preflight` (`scripts/up`). Enable the hooks once per clone with
 `git config core.hooksPath .githooks`. Each guard fails the run:
 - Any `*.sops.yaml` value or comment is not SOPS ciphertext, the file has no MAC,
-  or its `sops:` metadata is not the plain age/KMS shape.
+  or its `sops:` metadata is not the plain age shape (a KMS recipient is rejected).
 - A `*.dec.yaml`/`*.dec.yml`/`*.dec.json` file is tracked, staged or not ignored.
 - A file holds an age or PEM private key, a terraform state, or a saved plan
   (also gitignored: `*.tfplan`, `tfplan*`, `*.plan`, `*plan*.json`).
@@ -53,13 +53,13 @@ commit) and `--preflight` (`scripts/up`). Enable the hooks once per clone with
 
 | Recipient | Who holds it | Notes |
 |---|---|---|
-| age key(s) in `secrets/age.pub` | the lead's machine: `~/.config/sops/age/keys.txt` (0600). The **owner keeps an offline backup** | made by `bun scripts/secrets/keygen.ts`, which prints only the public key |
-| KMS `alias/nitrite-raichu-sops` (`terraform/bootstrap`) | any IAM identity in the account with `kms:Decrypt` | optional, see below |
-
-**KMS recipient (decision D-SOPS-KMS).** A KMS ARN contains the AWS account id.
-SOPS writes it into `.sops.yaml` and into the `sops:` metadata of every encrypted
-file, so adding it puts the account id into this public repo. D7 said "no account ids
-in git", so the owner decides (agenda !A86). The key is created either way; `recipients.ts --kms-from-bootstrap` turns it on.
+| age key(s) in `secrets/age.pub` | the lead's machine: `~/.config/sops/age/keys.txt` (0600). The **owner keeps TWO offline copies** (RUNBOOK 3) | made by `bun scripts/secrets/keygen.ts`, which prints only the public key |
+**Age only (D-SOPS-KMS, decided by the owner).** No KMS recipient: its ARN holds the AWS
+account id, which SOPS would copy into `.sops.yaml` and every encrypted file of this
+public repo. `check.ts` rejects one, `recipients.ts` writes age only, and the bootstrap
+KMS key is off (`sops_kms_key = false`, so no unused ~$1/month key). **The age key is
+the only way in**: two offline copies, each tested with `scripts/secrets/prove-decrypt`
+(RUNBOOK 3). More people or machines = more age recipients in `secrets/age.pub`.
 
 ## 1. USER secrets (`secrets/secrets.sops.yaml`)
 

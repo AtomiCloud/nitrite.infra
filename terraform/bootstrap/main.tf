@@ -1,5 +1,5 @@
-# Bootstrap stack: the remote-state bucket + lock table for every stack, and
-# the KMS key SOPS encrypts secrets/*.sops.yaml to (next to the age key).
+# Bootstrap stack: the remote-state bucket + lock table for every stack.
+# (SOPS is AGE ONLY, D-SOPS-KMS; the optional KMS key below is off by default.)
 #
 # First run keeps LOCAL state; scripts/tf then moves it INTO the bucket it
 # just made (key nitrite/raichu/bootstrap.tfstate) via a generated, gitignored
@@ -115,11 +115,13 @@ resource "aws_dynamodb_table" "lock" {
   }
 }
 
-# KMS key that SOPS encrypts secrets/*.sops.yaml to, next to the age key
-# (secrets/.sops.yaml). Anyone with kms:Decrypt on it in this account can read
-# the secrets without the age key. The default key policy hands control to IAM
-# in this account. ~$1/month.
+# OFF by default (D-SOPS-KMS, decided: AGE KEY ONLY). A KMS recipient would put
+# the account id into this public repo, and an unused key costs ~$1/month.
+# Kept as an opt-in (var.sops_kms_key) only so a later reversal is one flag;
+# scripts/secrets/check.ts currently REJECTS any KMS recipient.
 resource "aws_kms_key" "sops" {
+  count = var.sops_kms_key ? 1 : 0
+
   description             = "SOPS key for ${var.platform}.infra (${var.landscape}) secrets/*.sops.yaml"
   enable_key_rotation     = true
   deletion_window_in_days = 30
@@ -132,6 +134,7 @@ resource "aws_kms_key" "sops" {
 }
 
 resource "aws_kms_alias" "sops" {
+  count         = var.sops_kms_key ? 1 : 0
   name          = "alias/${var.platform}-${var.landscape}-sops"
-  target_key_id = aws_kms_key.sops.key_id
+  target_key_id = aws_kms_key.sops[0].key_id
 }

@@ -18,6 +18,6 @@ output "state_keys" {
 }
 
 output "sops_kms_key_arn" {
-  description = "KMS key for secrets/.sops.yaml (bun scripts/secrets/recipients.ts --kms-from-bootstrap). Holds the account id."
-  value       = aws_kms_key.sops.arn
+  description = "Optional SOPS KMS key (null unless sops_kms_key = true). Unused: SOPS is age only (D-SOPS-KMS). Holds the account id."
+  value       = try(aws_kms_key.sops[0].arn, null)
 }

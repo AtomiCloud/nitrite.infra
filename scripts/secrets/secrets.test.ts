@@ -30,7 +30,7 @@ beforeAll(() => {
   const pub = gen.stderr.toString().match(/age1[0-9a-z]+/)![0];
   process.env.SOPS_AGE_KEY_FILE = keyFile;
   for (const n of ['secrets.dec.yaml.example', 'derived.dec.yaml.example']) copyFileSync(join(repoRoot, 'secrets', n), join(dir, n));
-  writeFileSync(files(dir).config, renderConfig([pub], undefined));
+  writeFileSync(files(dir).config, renderConfig([pub]));
   writeFileSync(join(root, '.gitignore'), '*.dec.yaml\n*.dec.json\nthrowaway-age-key.txt\n');
   Bun.spawnSync(['git', 'init', '-q', root]);
 });
@@ -393,5 +393,22 @@ describe('follow-up (CodeRabbit)', () => {
     expect(check(root, dir, { kind: 'index' }).some((e) => e.includes('cloudflare.extra'))).toBe(true);
     Bun.spawnSync(['git', '-C', root, 'add', '-A']);
     expect(check(root, dir, { kind: 'index' })).toEqual([]);
+  });
+});
+
+describe('D-SOPS-KMS: age only', () => {
+  t('a KMS recipient in .sops.yaml or in file metadata is rejected', () => {
+    const cfg = files(dir).config;
+    const goodCfg = readFileSync(cfg, 'utf8');
+    writeFileSync(cfg, `${goodCfg}    kms: arn:aws:kms:ap-southeast-1:000000000000:alias/nitrite-raichu-sops\n`);
+    expect(check(root, dir).some((e) => e.includes('creation_rules[0] has a KMS recipient'))).toBe(true);
+    writeFileSync(cfg, goodCfg);
+
+    const p = join(dir, 'secrets.sops.yaml');
+    const good = readFileSync(p, 'utf8');
+    writeFileSync(p, good.replace(/^(\s+)lastmodified:/m, '$1kms: [{arn: "arn:aws:kms:ap-southeast-1:000000000000:key/x", enc: QUJD}]\n$1lastmodified:'));
+    expect(check(root, dir).some((e) => e.includes('has a KMS recipient. D-SOPS-KMS is AGE ONLY'))).toBe(true);
+    writeFileSync(p, good);
+    expect(check(root, dir)).toEqual([]);
   });
 });

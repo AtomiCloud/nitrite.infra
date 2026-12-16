@@ -14,15 +14,15 @@ DurianCloud landscape `raichu`, cluster `raichu-emerald`.
 | [docs/DECISIONS.md](docs/DECISIONS.md) | every choice, and the ones the **owner** must make |
 | [docs/SECRETS.md](docs/SECRETS.md) | every secret by NAME, who supplies it |
 | [docs/APP-DEPLOY-PLAN.md](docs/APP-DEPLOY-PLAN.md) | what runs, effect fences, repo gaps (blocker G2: images) |
-| [docs/COST.md](docs/COST.md) | ≈ $326/month at minimum size |
+| [docs/COST.md](docs/COST.md) | ≈ $325/month at minimum size |
 | [docs/MIGRATION-TO-DURIANCLOUD.md](docs/MIGRATION-TO-DURIANCLOUD.md) | what moves, what is thrown away |
 
 ## Layout
 
 ```
-secrets/               SOPS (age + optional KMS): secrets.sops.yaml (user), derived.sops.yaml
+secrets/               SOPS (age only): secrets.sops.yaml (user), derived.sops.yaml
                        (machine), schemas *.dec.yaml.example, recipients .sops.yaml + age.pub
-terraform/bootstrap/   S3 state bucket + DynamoDB lock + SOPS KMS key (state moves into the bucket)
+terraform/bootstrap/   S3 state bucket + DynamoDB lock (state moves into the bucket)
 terraform/cluster/     VPC (2 AZ, 1 NAT), EKS Auto Mode, IAM, pod identity, S3 store + backup
                        buckets, ALL SSM secrets (from SOPS + generated), ACM + Cloudflare validation
 terraform/platform/    Argo CD + the root Application (helm releases)
@@ -45,8 +45,9 @@ scripts/set-image-tags pin image tags in the values
 
 - PUBLIC repo: no secret values and no AWS account id in git. Secrets live in SOPS,
   encrypted. `bun scripts/secrets/check.ts` (also CI) fails on any plaintext value,
-  tracked `*.dec.yaml` file or private key. The KMS recipient would add the account
-  id, so it is a lead decision (D-SOPS-KMS).
+  tracked `*.dec.yaml` file, private key or KMS recipient (age only, D-SOPS-KMS:
+  a KMS ARN would add the account id). The age key is the only way in: the owner keeps
+  two offline copies (RUNBOOK 3).
 - Everything is code: clean checkout + sops key + AWS creds → `scripts/up`. The few
   manual steps are listed, with reasons, at the end of `RUNBOOK.md`.
 - Every AWS resource is tagged `durian.cloud/{landscape,platform,mark,cluster,...}`.

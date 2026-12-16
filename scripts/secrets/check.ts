@@ -9,6 +9,7 @@
 // Fails when:
 //   1. a decrypted working copy (*.dec.yaml/.yml/.json) is in the set
 //   2. a *.sops.yaml has a value or comment that is not SOPS ciphertext, no MAC,
+//      a KMS recipient (D-SOPS-KMS: age only),
 //      or sops metadata outside the known shape (e.g. a changed unencrypted_suffix)
 //   3. secrets/.sops.yaml uses encrypted_regex / unencrypted_* (RE2 has no
 //      lookahead: `^(?!sops).*` silently leaves values in plaintext)
@@ -111,24 +112,18 @@ export function checkSopsText(text: string, label: string): string[] {
   // Every remaining metadata value has a fixed shape, so nothing else can hide there.
   if (!ISO_TIME.test(String(meta.lastmodified))) errors.push(`${label}: sops.lastmodified is not a timestamp`);
   if (!/^\d+\.\d+\.\d+$/.test(String(meta.version))) errors.push(`${label}: sops.version is not a version`);
+  // AGE ONLY (D-SOPS-KMS): a KMS recipient would put the account id in git.
   const ageList = meta.age ?? [];
-  const kmsList = meta.kms ?? [];
-  if (!Array.isArray(ageList) || !Array.isArray(kmsList)) errors.push(`${label}: sops.age / sops.kms must be lists`);
-  else if (ageList.length + kmsList.length === 0) errors.push(`${label}: no recipients in sops metadata`);
+  if (!Array.isArray(ageList)) errors.push(`${label}: sops.age must be a list`);
+  else if (ageList.length === 0) errors.push(`${label}: no age recipient in sops metadata`);
+  if (meta.kms !== undefined && !(Array.isArray(meta.kms) && meta.kms.length === 0)) {
+    errors.push(`${label}: has a KMS recipient. D-SOPS-KMS is AGE ONLY (the ARN holds the account id); re-run bun scripts/secrets/recipients.ts`);
+  }
   for (const [i, a] of ((meta.age ?? []) as Record<string, unknown>[]).entries()) {
     const keys = Object.keys(a ?? {}).sort().join(',');
     if (keys !== 'enc,recipient' || !/^age1[0-9a-z]{58}$/.test(String(a.recipient)) || !AGE_BLOCK.test(String(a.enc))) {
       errors.push(`${label}: sops.age[${i}] is not a plain age recipient entry`);
     }
-  }
-  for (const [i, k] of ((meta.kms ?? []) as Record<string, unknown>[]).entries()) {
-    const ok =
-      /^arn:aws[a-z-]*:kms:[a-z0-9-]+:\d{12}:(key|alias)\/.+$/.test(String(k?.arn)) &&
-      /^[A-Za-z0-9+/=]+$/.test(String(k?.enc)) &&
-      (k?.created_at === undefined || ISO_TIME.test(String(k.created_at))) &&
-      (k?.aws_profile === undefined || k.aws_profile === '') &&
-      Object.keys(k ?? {}).every((x) => ['arn', 'enc', 'created_at', 'aws_profile'].includes(x));
-    if (!ok) errors.push(`${label}: sops.kms[${i}] is not a plain KMS entry`);
   }
   const found: [string, unknown][] = [];
   for (const [k, v] of Object.entries(doc)) if (k !== 'sops') leaves(v, k, found);
@@ -182,6 +177,7 @@ export function check(
   if (rules.length === 0) errors.push(`${secretsRel}/.sops.yaml: no creation_rules`);
   for (const [i, r] of rules.entries()) {
     for (const k of BANNED_RULE_KEYS) if (k in r) errors.push(`${secretsRel}/.sops.yaml: creation_rules[${i}] sets ${k} (encrypt every value; RE2 has no lookahead)`);
+    if ('kms' in r) errors.push(`${secretsRel}/.sops.yaml: creation_rules[${i}] has a KMS recipient (D-SOPS-KMS: age only; the ARN holds the account id)`);
   }
 
   // 5. schema <-> terraform/cluster variables, read from the SAME source as

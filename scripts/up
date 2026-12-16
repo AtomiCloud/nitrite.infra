@@ -4,11 +4,11 @@
 #
 #   scripts/up
 #
-# Needs: AWS creds (fy SNATCHERSEAL_AWS_* or ambient), a sops key (age in
-# ~/.config/sops/age/keys.txt, or KMS access) and secrets/secrets.sops.yaml with
+# Needs: AWS creds (fy SNATCHERSEAL_AWS_* or ambient), the age key (in
+# ~/.config/sops/age/keys.txt; SOPS is age only) and secrets/secrets.sops.yaml with
 # at least cloudflare.dns_token + ktmb.* (Airwallex demo and Logto are optional).
 #
-#   1. terraform/bootstrap   state bucket + lock + sops KMS key, then
+#   1. terraform/bootstrap   state bucket + lock, then
 #                            `scripts/tf bootstrap migrate` (verified move into the bucket)
 #   2. terraform/cluster     VPC, EKS Auto Mode, IAM, S3, ACM, SSM (secrets from sops)
 #      -> writeback          generated keys -> secrets/derived.sops.yaml (commit it)

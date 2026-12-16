@@ -33,8 +33,8 @@ Time budget, first build: ~60–90 min. EKS takes ~15 min; the rest is waiting o
 
 | # | What | Holds |
 |---|---|---|
-| 0 | `secrets/secrets.sops.yaml` | user secrets, encrypted (age, + KMS if D-SOPS-KMS) |
-| 1 | `terraform/bootstrap` | state bucket, lock table, SOPS KMS key. State starts local; `scripts/tf bootstrap migrate` moves it into the bucket (verified) |
+| 0 | `secrets/secrets.sops.yaml` | user secrets, encrypted (age only, D-SOPS-KMS) |
+| 1 | `terraform/bootstrap` | state bucket, lock table (no KMS key: age only). State starts local; `scripts/tf bootstrap migrate` moves it into the bucket (verified) |
 | 2 | `terraform/cluster` | VPC, EKS Auto Mode, IAM, pod identity, S3, ACM + its Cloudflare validation, **all SSM secrets** |
 | 2b | `secrets/derived.sops.yaml` | the generated keys, written back from the cluster outputs |
 | 3 | `terraform/platform` | Argo CD + the root Application |
@@ -68,8 +68,9 @@ scripts/ss aws sts get-caller-identity     # right account?
    bun scripts/secrets/recipients.ts          # writes secrets/.sops.yaml
    ```
 
-   The owner backs up `~/.config/sops/age/keys.txt` somewhere offline. Without
-   that key or the KMS key (step 3), the secrets cannot be read.
+   **The age key is the ONLY way in** (no KMS recipient, D-SOPS-KMS). The owner makes
+   **two offline copies** of `~/.config/sops/age/keys.txt` right now and tests them
+   (step 3). Lose every copy and the secrets can never be read again.
 
 2. **Import** every fy secret the schema knows. Values flow fy → env → sops stdin:
 
@@ -128,17 +129,28 @@ Notes:
   gitignored `terraform/cluster/terraform.tfvars` and apply. Remember every machine that runs
   `scripts/tf platform` or kubectl must be in the list.
 
-## 3. KMS recipient (decision D-SOPS-KMS, owner agenda !A86)
+## 3. Back up the age key: it is the ONLY way in
 
-This lets anyone with `kms:Decrypt` on the bootstrap key read the secrets without the age key.
-**The KMS ARN holds the AWS account id, and it lands in `.sops.yaml` and in the
-metadata of every `*.sops.yaml`** (this repo is public). Do this only once the
-owner has decided yes:
+SOPS is **age only** (D-SOPS-KMS, decided by the owner): there is no KMS recipient, so
+no AWS account id lands in this public repo, and no AWS permission can read the
+secrets. The flip side: **if every copy of the age key is lost, `secrets/*.sops.yaml`
+can never be decrypted again.**
 
-```bash
-bun scripts/secrets/recipients.ts --kms-from-bootstrap   # rewrites .sops.yaml + sops updatekeys
-git add secrets/ && git commit -m "secrets: add KMS recipient" && git push
-```
+1. The owner keeps **two offline copies** of `~/.config/sops/age/keys.txt`, in two
+   different places (for example an encrypted USB stick in one place, a printed copy
+   in a safe in another). Never in git, chat, email or a synced cloud folder.
+2. Prove each copy works, once when it is made and once a year. Point the check at
+   the copy, not at the live file:
+   ```bash
+   scripts/secrets/prove-decrypt <path to the backup copy>   # must print ok for BOTH files
+   ```
+3. A new machine or person gets the key FROM a backup, or (better) its own age key:
+   add its public key to `secrets/age.pub` and run `bun scripts/secrets/recipients.ts`.
+   Each extra recipient is one more way in.
+
+If the key is lost anyway: the owner re-enters the USER secrets from fy (step 2). The
+MACHINE keys (`derived.sops.yaml`, above all the zinc data key) can only be read back
+from SSM while the cluster stack still exists: never destroy it before re-sealing them.
 
 ## 4. Watch GitOps come up
 
@@ -315,7 +327,7 @@ show KTMB 403/429s or timeouts, while the same calls from a home IP work.
 Orphaned load balancers and their ENIs silently block subnet/VPC deletion
 (`design/spikes-ur-t3/cluster-vpc.md`), so Kubernetes-made AWS objects go first.
 
-**Phase A: cluster down, data kept.** Buckets, SSM, state and the KMS key stay (~$2/month).
+**Phase A: cluster down, data kept.** Buckets, SSM and state stay (~$1/month).
 
 ```bash
 # 1. final backups
@@ -390,12 +402,10 @@ order matters: the state of every stack lives in the bucket that is deleted last
    ```bash
    scripts/tf bootstrap unmigrate
    scripts/tf bootstrap apply   -target=aws_s3_bucket.state -var force_destroy_state=true
-   scripts/tf bootstrap destroy -var force_destroy_state=true   # bucket (all versions), lock table, KMS key
+   scripts/tf bootstrap destroy -var force_destroy_state=true   # bucket (all versions), lock table
    ```
-   The KMS key waits 30 days before it is deleted. Before you retire it, prove
-   that BOTH files decrypt with ONLY the surviving age key. The helper strips every AWS
-   credential and blocks instance metadata, so KMS cannot quietly help:
-   `scripts/secrets/prove-decrypt <surviving age key file>`. It must print `ok` for both files (a missing file is a FAIL).
+   Keep the age key backups (step 3) afterwards: the encrypted files stay in git,
+   and the age key is the only way to read them.
 
 ---
 
@@ -404,8 +414,7 @@ order matters: the state of every stack lives in the bucket that is deleted last
 | Step | Why it cannot be code (yet) |
 |---|---|
 | Owner sets the secret **values** in fy (§0, §6) | Only the owner holds them (KTMB robot account, Airwallex demo, Cloudflare token). Everything after `fy secret set` is scripted |
-| Age key creation + **offline backup** (§1) | A root credential must not be made or stored by the repo. KMS (§3) is the second way in |
-| Adding the KMS recipient (§3) | It puts the account id into the public repo: an owner decision (D-SOPS-KMS, agenda !A86) |
+| Age key creation + **two offline backups** (§1, §3) | A root credential must not be made or stored by the repo. It is the ONLY way in (age only, D-SOPS-KMS) |
 | Reviewing each `terraform apply` | Deliberate: cloud spend is lead-only. `TF_APPLY_ARGS=-auto-approve scripts/up` skips it |
 | Logto admin, apps, roles (§6) | Logto's first admin must sign up in the console, and its Management API needs an M2M app that only that admin can create. Later: `bootstrap.enable` in the lithium chart with an M2M key in SOPS |
 | tin **manual sync** (§7) | Fence: tin holds real KTMB seats, so a human reads the diff first |

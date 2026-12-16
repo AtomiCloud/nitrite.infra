@@ -38,7 +38,7 @@ Everything here is code with state in one place, so "where are we" is always rea
 
 | State | Where | Read it with | At the move |
 |---|---|---|---|
-| bootstrap (bucket, lock, SOPS KMS key) | `s3://nitrite-raichu-tfstate-<acct>/nitrite/raichu/bootstrap.tfstate` | `scripts/tf bootstrap state list` / `output` | stays until phase B |
+| bootstrap (bucket, lock) | `s3://nitrite-raichu-tfstate-<acct>/nitrite/raichu/bootstrap.tfstate` | `scripts/tf bootstrap state list` / `output` | stays until phase B |
 | cluster (VPC, EKS, IAM, S3, ACM, SSM) | `…/nitrite/raichu/cluster.tfstate` | `scripts/tf cluster state list` | not reused (DurianCloud's cluster controller owns its clusters). Export below |
 | platform (Argo CD, root app) | `…/nitrite/raichu/platform.tfstate` | `scripts/tf platform state list` | thrown away |
 | user + machine secrets | `secrets/*.sops.yaml` (git) | `sops --config secrets/.sops.yaml decrypt …` (own terminal) | copied + re-keyed |
@@ -71,8 +71,7 @@ passes `-reconfigure`, which would point it back at our bucket. Run Terraform
 through `tfenv` instead, so the SOPS variables still reach it. `tfenv` DECRYPTS
 `secrets/*.sops.yaml`, so whoever runs these must hold a key that is still a
 recipient. Order:
-- **Before cutover step 2.5** (our recipients still present): run it with OUR age key
-  (or KMS access).
+- **Before cutover step 2.5** (our recipients still present): run it with OUR age key.
 - **After step 2.5** (only DurianCloud's recipients left): run it with DURIANCLOUD's
   age key. Ours no longer decrypts, so `tfenv` stops before Terraform starts.
 
@@ -104,7 +103,7 @@ plaintext.
    cluster controller owns VPC/EKS. Nothing from `terraform/cluster` is reused.
 2. **Secrets (SOPS → DurianCloud).** Every value is in the two SOPS files, so nothing has to be read out of AWS by hand.
    1. **Re-key** to DurianCloud's recipients, using a key that can decrypt today
-      (our age key, or KMS):
+      (our age key: SOPS is age only, D-SOPS-KMS):
       ```bash
       # add DurianCloud's age public key(s) to secrets/age.pub (keep ours until the move is done)
       bun scripts/secrets/recipients.ts          # rewrites .sops.yaml + sops updatekeys on both files
@@ -122,13 +121,12 @@ plaintext.
       `tin.encryptor_key`), or encrypted data becomes unreadable. Take them from
       `derived.sops.yaml`; never generate new ones.
    5. Afterwards, drop our recipients. **First prove that BOTH files decrypt with
-      ONLY DurianCloud's key.** The helper strips every AWS credential and blocks
-      instance metadata, so our KMS recipient cannot quietly make the test pass:
+      ONLY DurianCloud's key.** The helper runs sops with nothing but that key (no other
+      key file, no AWS credentials):
       `scripts/secrets/prove-decrypt <durian age key file>`. It must print `ok` for
       both files. Then:
       1. Delete our line from `secrets/age.pub`.
-      2. Run `bun scripts/secrets/recipients.ts --no-kms`. The plain re-run would keep
-         both the old age line and the KMS key.
+      2. Run `bun scripts/secrets/recipients.ts` (age only; re-keys both files).
       3. Commit.
       4. Rotate what the old cluster could read, and DELIVER each new value before
          the new cluster needs it. For every rotated value: write it into both SOPS
@@ -216,7 +214,7 @@ plaintext.
 
 - `terraform/` entirely: VPC, EKS Auto Mode, IAM roles, pod-identity bindings, NAT,
   ACM, SSM, Argo CD. DurianCloud's cluster controller provisions through provider APIs.
-- The bootstrap state bucket, lock table and SOPS KMS key (after phase B, once no file is encrypted to it).
+- The bootstrap state bucket and lock table (after phase B).
 - Argo CD on this cluster (DurianCloud's Argo CD + Kargo live on Primordial).
 - `gitops/platform/*`: the NodePool, StorageClass, ALB IngressClass, external-dns and
   ACM TLS. DurianCloud uses kgateway + cert-manager DNS-01 + an NLB with fixed IPs.

@@ -202,7 +202,7 @@ See `docs/APP-DEPLOY-PLAN.md` §3. Summary:
 Target: clean checkout + sops key + AWS creds → `scripts/up` → the whole platform.
 
 - **Stacks**:
-  1. `terraform/bootstrap`: state bucket + lock + SOPS KMS key. Its own state moves into the bucket.
+  1. `terraform/bootstrap`: state bucket + lock (the SOPS KMS key is off: age only). Its own state moves into the bucket.
   2. `terraform/cluster`.
   3. `terraform/platform`: Argo CD + the root Application, by helm release, with values from `gitops/bootstrap/`.
   4. GitOps.
@@ -230,8 +230,8 @@ Target: clean checkout + sops key + AWS creds → `scripts/up` → the whole pla
   catches plaintext, tracked `.dec` files and private keys (CI: `.github/workflows/secrets.yaml`).
 - Every value is encrypted (no `encrypted_regex`: RE2 has no lookahead).
 - Import from fy by NAME: `bun scripts/secrets/import.ts`. No value is ever on argv, stdout or disk.
-- Recipients: an age key (the lead's machine, owner keeps an offline backup) and,
-  optionally, the bootstrap KMS key.
+- Recipients: age key(s) only (D-SOPS-KMS). The lead's machine holds one; the owner keeps
+  two offline copies (the only way in).
 - **What the first apply + boot needs**: AWS + `cloudflare.dns_token` (required,
   validated, preflight) + `ktmb.*` (strict: no fake logins). `airwallex.*` and `logto.*`
   are optional: unset = SSM placeholder `__UNSET__`. zinc then switches Airwallex off and
@@ -254,11 +254,13 @@ Target: clean checkout + sops key + AWS creds → `scripts/up` → the whole pla
 - **Guards**: `check.ts` runs on the worktree, the staged index (pre-commit) and every
   pushed commit (pre-push, CI). It covers values, comments, the sops metadata shape,
   `.dec` files, private keys, and terraform state/plan files.
-- **D-SOPS-KMS (open, owner agenda !A86)**: the KMS ARN holds the account id, and SOPS
-  copies it into `.sops.yaml` and every encrypted file's metadata. That conflicts with
-  D7 ("no account ids in git"). The key exists either way; turning it on is one
-  command (RUNBOOK §3). Recommendation: turn it on. An AWS account id is an
-  identifier, not a credential, and KMS gives a second way in if the age key is lost.
+- **D-SOPS-KMS — DECIDED (owner, 2026-12-16): AGE KEY ONLY.** No KMS recipient: the KMS
+  ARN holds the account id, and SOPS would copy it into `.sops.yaml` and every encrypted
+  file's metadata, against D7 ("no account ids in git"). Enforced in code: `check.ts`
+  rejects a KMS recipient, `recipients.ts` writes age only, and the bootstrap KMS key is
+  off by default (`sops_kms_key = false`), so we do not pay for an unused key.
+  Consequence: **the age key is the only way in.** The owner keeps two offline copies and
+  tests them (RUNBOOK 3). Extra people or machines get their own age recipients.
 
 ## D17 Accepted risks — DECIDED (lead, PR 3 review, 2026-12-16)
 
