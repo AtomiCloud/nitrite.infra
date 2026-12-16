@@ -76,6 +76,10 @@ spec:
   syncPolicy:
     automated: { prune: true, selfHeal: true }
     syncOptions: [RespectIgnoreDifferences=true]
+    # Auto-sync never retries the same commit on its own: without this, one
+    # failed lithium-provisioner run (e.g. an image pull hiccup) would leave the
+    # consumers on "__UNSET__" until a human syncs.
+    retry: { limit: 5, backoff: { duration: 1m, factor: 2, maxDuration: 15m } }
 ---
 apiVersion: argoproj.io/v1alpha1
 kind: Application

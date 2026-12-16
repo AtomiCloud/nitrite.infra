@@ -253,14 +253,16 @@ Rotations (all in-cluster, no repo change):
 - **An app secret** (site, tin, helium): in the Logto console (port-forward below) add a new secret
   to the app and delete the old one, then sync `nitrite-lithium`. The provisioner hands out the
   oldest unexpired secret, so delete the old one first or it keeps winning.
-- **The bootstrap master key:** `scripts/ss kubectl -n nitrite delete secret lithium-bootstrap-m2m job/lithium-bootstrap-m2m`,
+- **The bootstrap master key:** `scripts/ss kubectl -n nitrite delete secret/lithium-bootstrap-m2m job/lithium-bootstrap-m2m`,
   then sync `nitrite-data` (new secret) and `nitrite-lithium` (re-seed + provision).
 
 **Rebuild from scratch** (new cluster, same repo): the same chain runs by itself. A new
 master key is generated, Logto is seeded, the provisioner creates the objects and the consumers
 pick up the new ids/secrets. With an EMPTY Logto DB the app ids are new (fine for the services;
 users must sign up again). With the Logto DB restored (CNPG backup), the existing apps are
-adopted by name and keep their ids and secrets. Nothing goes through SOPS or SSM.
+adopted by name and keep their ids and secrets. Nothing goes through SOPS or SSM. (Restoring the
+Logto DB IN PLACE on a running cluster: also delete `job/lithium-bootstrap-m2m` so the master M2M
+is re-seeded into the restored DB; it is a plain chart Job and runs only when created.)
 
 The admin console is optional now (no admin account is needed for any of the above). To look:
 

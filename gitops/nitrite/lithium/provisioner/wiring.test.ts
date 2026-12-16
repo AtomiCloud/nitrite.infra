@@ -106,6 +106,22 @@ describe('provisioner Job + RBAC', () => {
     ]);
   });
 
+  test('its ExternalSecret patch is held to the force-sync annotation (ValidatingAdmissionPolicy)', () => {
+    const vap = find('gitops/platform/config/secrets.yaml', 'ValidatingAdmissionPolicy', 'lithium-provisioner-force-sync-only');
+    const bind = find('gitops/platform/config/secrets.yaml', 'ValidatingAdmissionPolicyBinding', 'lithium-provisioner-force-sync-only');
+    expect(vap.spec.failurePolicy).toBe('Fail');
+    expect(vap.spec.matchConditions[0].expression).toBe(`request.userInfo.username == "system:serviceaccount:${job.metadata.namespace}:${job.spec.template.spec.serviceAccountName}"`);
+    expect(vap.spec.matchConstraints.resourceRules[0].resources).toEqual(['externalsecrets']);
+    expect(vap.spec.validations.map((v: any) => v.expression)).toContain('object.spec == oldObject.spec');
+    expect(bind.spec.policyName).toBe(vap.metadata.name);
+    expect(bind.spec.validationActions).toEqual(['Deny']);
+  });
+
+  test('a failed provisioner run is retried by Argo', () => {
+    const app = find('gitops/clusters/raichu-emerald/nitrite.yaml', 'Application', 'nitrite-lithium');
+    expect(app.spec.syncPolicy.retry.limit).toBeGreaterThan(0);
+  });
+
   test('bootstrap key: generated in-cluster, fixed 21-char id, wired into the chart and the Job', () => {
     const es = find('gitops/nitrite/data/secrets.yaml', 'ExternalSecret', 'lithium-bootstrap-m2m');
     expect(es.spec.refreshPolicy).toBe('CreatedOnce');

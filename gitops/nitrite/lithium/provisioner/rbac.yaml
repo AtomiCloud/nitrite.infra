@@ -1,7 +1,9 @@
 # lithium-provisioner may touch exactly two things, both by NAME:
 #   - Secret nitrite-logto-apps: get + patch (no create: "create secrets" could
 #     mint a token for any service account in the namespace)
-#   - the consumer ExternalSecrets: patch (the ESO "force-sync" annotation)
+#   - the consumer ExternalSecrets: patch, and ONLY the ESO "force-sync"
+#     annotation (ValidatingAdmissionPolicy lithium-provisioner-force-sync-only,
+#     gitops/platform/config/secrets.yaml; RBAC alone cannot narrow a patch)
 # Logto itself is reached with the bootstrap master M2M, not with this account.
 apiVersion: v1
 kind: ServiceAccount
