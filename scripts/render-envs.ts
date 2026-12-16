@@ -44,7 +44,17 @@ function gitChart(cache: string, repoURL: string, rev: string, path: string): st
   if (!existsSync(dir)) run(['git', 'clone', '-q', '--depth', '1', '--branch', rev, repoURL, dir]);
   const chart = join(dir, path);
   if (!existsSync(join(chart, 'charts')) || readdirSync(join(chart, 'charts')).length === 0) {
-    run(['helm', 'dependency', 'build', '--skip-refresh', chart]);
+    // Registries (Docker Hub) rate-limit CI runners (429): retry with backoff.
+    for (let i = 1; ; i++) {
+      try {
+        run(['helm', 'dependency', 'build', '--skip-refresh', chart]);
+        break;
+      } catch (e) {
+        if (i >= 4 || !/429|Too Many Requests|timeout|EOF/i.test(String(e))) throw e;
+        console.error(`helm dependency build: attempt ${i} failed (rate limit?), retrying in ${15 * i}s`);
+        Bun.sleepSync(15_000 * i);
+      }
+    }
   }
   return chart;
 }
