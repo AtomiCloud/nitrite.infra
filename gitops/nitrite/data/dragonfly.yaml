@@ -108,7 +108,10 @@ spec:
 # tin STATE: durable state (seat claims, pay markers, outbox; tin PR 20 reads
 # cache.STATE). NOT a cache: no --cache_mode, so at maxmemory writes are
 # REFUSED, never evicted. Snapshot every minute to a PVC (at most ~1 min of
-# writes at risk if the pod dies).
+# writes at risk if the pod dies). --dbfilename=dump: ONE fixed name, so each
+# save replaces the last (Dragonfly writes dump-*.dfs.tmp and renames it only
+# when the save completes; restart loads it). The default dump-{timestamp}
+# keeps every snapshot and fills the PVC.
 apiVersion: dragonflydb.io/v1alpha1
 kind: Dragonfly
 metadata:
@@ -130,7 +133,7 @@ spec:
     passwordFromSecret:
       name: nitrite-statecache-password
       key: STATECACHE
-  args: ["--maxmemory=300mb", "--proactor_threads=1"]
+  args: ["--maxmemory=300mb", "--proactor_threads=1", "--dbfilename=dump"]
   snapshot:
     cron: "* * * * *"
     persistentVolumeClaimSpec:
