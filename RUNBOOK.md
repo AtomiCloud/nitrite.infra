@@ -285,6 +285,8 @@ The Airwallex demo keys still come from SOPS: `import.ts airwallex` → `scripts
 ```bash
 # In the Argo CD UI: nitrite-tin -> App Diff. Confirm in the diff:
 #   - Deployments: tin-cdc, tin-poller, tin-enricher, tin-loginer; StatefulSet tin-reserver
+#     (PROD: poller/enricher/loginer/reserver at replicas 0 until ktmb_prod.* is sealed:
+#     ktmbLoginReplicas, "Environments")
 #   - NO tin-buyer, tin-terminator, tin-recoverer, tin-withdrawer
 #   - ConfigMap tin-*-config: buyer.payEnabled: false
 # then press Sync.
@@ -360,7 +362,7 @@ there, then prod.**
 | Logto | own, provisioner run, sign-up closed | own, own provisioner run, sign-up closed |
 | Ticket bucket | `…-raichu-store` | `…-raichu-staging-store` |
 | Airwallex | DEMO until launch (live: launch PR, `airwallex.live_*`, owner only) | DEMO, permanently |
-| KTMB login | `ktmb_prod.*` once sealed, else `ktmb.*` (see below) | `ktmb.*` (the current account) |
+| KTMB login (ONE session per account: never shared) | `ktmb_prod.*` once sealed; until then NONE (login modules off) | `ktmb.*` (the current account) |
 | tin | manual sync, buyer + pay OFF | manual sync, buyer + pay OFF |
 
 **Promotion.** Files under `gitops/nitrite/**` are the base of BOTH envs, so a change there
@@ -384,21 +386,37 @@ curl -fsSI https://staging.snatcherseal.com | head -1
 The reserver has ONE toggle: `reserver.replicaCount` in `gitops/nitrite-staging/values/tin.yaml`
 (1 = on, 0 = off). Commit, push, sync `nitrite-staging-tin` by hand.
 
-**KTMB accounts (owner, !A98).** Staging logs in with `ktmb.*` (the current robot account).
-Prod gets its own, different account, `ktmb_prod.*`. **The switch:**
+**KTMB accounts (owner, !A98). Rule: ONE KTMB account per env, never shared.** KTMB allows
+ONE session per account: a second login of the same account is rejected (or kicks the first).
+So two envs on one account lock each other out.
 
-1. Owner: `fy secret set SNATCHERSEAL_KTMB_PROD_EMAIL` and `fy secret set SNATCHERSEAL_KTMB_PROD_PASSWORD`.
+- **Staging** logs in with `ktmb.*` (the current robot account).
+- **Prod** logs in with its own, different account, `ktmb_prod.*`. Until BOTH keys are sealed,
+  prod has **NO KTMB login**:
+  - SSM `tin/KTMB_EMAIL` / `tin/KTMB_PASSWORD` hold `__UNSET__`;
+  - the tin ExternalSecret turns that into `ATOMI_POOL__LOGINS=[]` and an empty enricher login;
+  - prod's KTMB-login modules are OFF. The one switch is `ktmbLoginReplicas: 0` in
+    `gitops/nitrite/values/tin.yaml`; it covers enricher, loginer, poller and reserver. tin
+    cannot run them without a login: loginer exits "no pool logins configured", enricher
+    exits "enricher.email is required", and poller fails to pick a pool token.
+  - `tin-cdc` stays on (no KTMB login).
+  - terraform output `prod_ktmb_account` says `none (...)`.
+
+**Give prod its own account (the switch):**
+
+1. Owner: `fy secret set SNATCHERSEAL_KTMB_PROD_EMAIL` and `fy secret set SNATCHERSEAL_KTMB_PROD_PASSWORD`
+   (a DIFFERENT KTMB account from `ktmb.*`).
 2. `bun scripts/secrets/import.ts ktmb_prod` → `scripts/tf cluster plan`: exactly
-   `aws_ssm_parameter.user["tin/KTMB_EMAIL"]` and `["tin/KTMB_PASSWORD"]` change, and output
-   `prod_ktmb_account` says `ktmb_prod (prod's own account)` → apply → commit `secrets/`.
-3. `scripts/refresh-secrets tin` (prod), then restart prod tin by hand (tin is never auto-rolled):
-   `scripts/ss kubectl -n nitrite rollout restart deploy/tin-enricher deploy/tin-loginer sts/tin-reserver`.
+   `aws_ssm_parameter.user["tin/KTMB_EMAIL"]` and `["tin/KTMB_PASSWORD"]` change (in place), and
+   output `prod_ktmb_account` says `ktmb_prod (prod's own account)` → apply → commit `secrets/`.
+   The plan FAILS on a half pair, or if `ktmb_prod.email` equals `ktmb.email`.
+3. `scripts/refresh-secrets tin` (prod): the tin Secret now has the prod login.
+4. PR: `ktmbLoginReplicas: 1` in `gitops/nitrite/values/tin.yaml` (CI refuses 1 while
+   `ktmb_prod.*` is not in `secrets/secrets.sops.yaml`). Merge, then sync `nitrite-tin` by
+   hand (step 7 checks).
 
-Until step 1 is done, prod uses `ktmb.*` too (no outage). While both envs share that account,
-turn the staging reserver off outside test windows, so two reserver pools do not double the
-load on one login. Bookings never mix: each env has its own DBs and caches, so a seat hold
-belongs to exactly one env. A half pair (only email or only password) or a `ktmb_prod.email`
-equal to `ktmb.email` fails the plan.
+Bookings never mix between envs either: each env has its own DBs and caches, so a seat hold
+belongs to exactly one env.
 
 **First rollout of staging** (once, by the lead; prod keeps running throughout):
 

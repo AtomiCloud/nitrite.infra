@@ -38,8 +38,8 @@ run "first_build_plans" {
     error_message = "expected one ACM validation record per brand name"
   }
   assert {
-    condition     = length(aws_ssm_parameter.user) == 6
-    error_message = "with no KTMB values, exactly the 3 optional Airwallex parameters (placeholders) are planned, for prod AND staging"
+    condition     = length(aws_ssm_parameter.user) == 8
+    error_message = "with no KTMB values: the 3 Airwallex placeholders for prod AND staging, plus prod's 2 KTMB login placeholders (no login)"
   }
   assert {
     condition     = aws_ssm_parameter.user["staging:zinc/ATOMI_Payment__Airwallex__ClientId"].name == "/nitrite-staging/raichu/zinc/ATOMI_Payment__Airwallex__ClientId" && aws_ssm_parameter.user["zinc/ATOMI_Payment__Airwallex__ClientId"].name == "/nitrite/raichu/zinc/ATOMI_Payment__Airwallex__ClientId"
@@ -218,8 +218,9 @@ run "missing_cloudflare_token_fails" {
 }
 
 # ---- KTMB per environment (owner, !A98) ----
-# Default: ktmb_prod.* unset -> prod keeps the current (staging) account.
-run "prod_ktmb_falls_back_to_the_current_account" {
+# Default: ktmb_prod.* unset -> prod has NO login ("__UNSET__"), never staging's
+# account (KTMB allows one session per account: it would lock staging out).
+run "prod_ktmb_unset_means_no_login" {
   command = plan
   variables {
     allow_new_generated_secrets = true
@@ -229,12 +230,29 @@ run "prod_ktmb_falls_back_to_the_current_account" {
     ktmb_prod_email             = "__UNSET__"
   }
   assert {
-    condition     = nonsensitive(aws_ssm_parameter.user["tin/KTMB_EMAIL"].value) == "staging@example.com" && nonsensitive(aws_ssm_parameter.user["staging:tin/KTMB_EMAIL"].value) == "staging@example.com"
-    error_message = "until ktmb_prod.* is sealed, prod must keep the current account (no outage)"
+    condition     = nonsensitive(aws_ssm_parameter.user["tin/KTMB_EMAIL"].value) == "__UNSET__" && nonsensitive(aws_ssm_parameter.user["tin/KTMB_PASSWORD"].value) == "__UNSET__"
+    error_message = "until ktmb_prod.* is sealed, prod tin must get NO KTMB login (placeholder), never ktmb.*"
   }
   assert {
-    condition     = startswith(output.prod_ktmb_account, "ktmb (shared")
-    error_message = "the output must say prod still shares the account"
+    condition     = nonsensitive(aws_ssm_parameter.user["staging:tin/KTMB_EMAIL"].value) == "staging@example.com"
+    error_message = "staging keeps ktmb.*"
+  }
+  assert {
+    condition     = startswith(output.prod_ktmb_account, "none")
+    error_message = "the output must say prod has no KTMB login"
+  }
+}
+
+# Even with NO KTMB values at all, prod's login params exist (placeholder), so the
+# prod tin Secret always builds.
+run "prod_ktmb_params_exist_without_any_ktmb_value" {
+  command = plan
+  variables {
+    allow_new_generated_secrets = true
+  }
+  assert {
+    condition     = contains(keys(aws_ssm_parameter.user), "tin/KTMB_EMAIL") && !contains(keys(aws_ssm_parameter.user), "staging:tin/KTMB_EMAIL")
+    error_message = "prod login params are always present (placeholder); staging's stay strict"
   }
 }
 

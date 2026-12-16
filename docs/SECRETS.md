@@ -77,9 +77,9 @@ The fy secret name is always `SNATCHERSEAL_<NAMESPACE>_<KEY>`. The terraform var
 | `aws.access_key_id` | `SNATCHERSEAL_AWS_ACCESS_KEY_ID` | — (not a TF var; `AWS_*` only if no creds are set) | — | optional (fy path is normal) |
 | `aws.secret_access_key` | `SNATCHERSEAL_AWS_SECRET_ACCESS_KEY` | — | — | optional |
 | `cloudflare.dns_token` | `SNATCHERSEAL_CLOUDFLARE_DNS_TOKEN` | `/platform/raichu-emerald/external-dns/CF_API_TOKEN` (outside the app tree) | external-dns `CF_API_TOKEN`; also the terraform Cloudflare provider | **REQUIRED**: terraform fails at once without it |
-| `ktmb.email` | `SNATCHERSEAL_KTMB_EMAIL` | `tin/KTMB_EMAIL` (STAGING always; prod until `ktmb_prod.*` is sealed) | tin `ATOMI_ENRICHER__EMAIL` + `ATOMI_POOL__LOGINS[0].email` | **REQUIRED** (strict) |
-| `ktmb.password` | `SNATCHERSEAL_KTMB_PASSWORD` | `tin/KTMB_PASSWORD` (same) | tin `ATOMI_ENRICHER__PASSWORD` + `ATOMI_POOL__LOGINS[0].password` | **REQUIRED** (strict) |
-| `ktmb_prod.email` | `SNATCHERSEAL_KTMB_PROD_EMAIL` | PROD `tin/KTMB_EMAIL` once BOTH `ktmb_prod.*` are sealed | prod tin (a DIFFERENT account from `ktmb.*`, owner !A98) | optional: unset = prod uses `ktmb.*` |
+| `ktmb.email` | `SNATCHERSEAL_KTMB_EMAIL` | STAGING `tin/KTMB_EMAIL` only (never prod: one KTMB session per account) | tin `ATOMI_ENRICHER__EMAIL` + `ATOMI_POOL__LOGINS[0].email` | **REQUIRED** (strict) |
+| `ktmb.password` | `SNATCHERSEAL_KTMB_PASSWORD` | STAGING `tin/KTMB_PASSWORD` only | tin `ATOMI_ENRICHER__PASSWORD` + `ATOMI_POOL__LOGINS[0].password` | **REQUIRED** (strict) |
+| `ktmb_prod.email` | `SNATCHERSEAL_KTMB_PROD_EMAIL` | PROD `tin/KTMB_EMAIL` once BOTH `ktmb_prod.*` are sealed | prod tin (a DIFFERENT account from `ktmb.*`, owner !A98) | optional: unset = prod gets `__UNSET__` = NO KTMB login (login modules off) |
 | `ktmb_prod.password` | `SNATCHERSEAL_KTMB_PROD_PASSWORD` | PROD `tin/KTMB_PASSWORD` (same rule) | prod tin | optional (with the email) |
 | `ktmb.request_signature` | `SNATCHERSEAL_KTMB_REQUEST_SIGNATURE` | `tin/ATOMI_KTMB__REQUESTSIGNATURE` | tin. KTMB web-app constant; helium already ships one in its public config | **REQUIRED** (strict) |
 | `ktmb.contact_number` | `SNATCHERSEAL_KTMB_CONTACT_NUMBER` | `tin/ATOMI_BUYER__CONTACTNUMBER` | tin `ATOMI_BUYER__CONTACTNUMBER`. Only the buyer (OFF) uses it, but ESO needs the key or tin's Secret is not built | **REQUIRED** (strict) |
@@ -93,10 +93,14 @@ The fy secret name is always `SNATCHERSEAL_<NAMESPACE>_<KEY>`. The terraform var
   external-dns for the brand CNAMEs.
 - Rotating it: RUNBOOK "Rotate the Cloudflare token". Reloader restarts external-dns when its
   Secret changes (`scripts/refresh-secrets external-dns` waits for that); revoke the old token last.
-- The KTMB accounts are **SnatcherSeal robot accounts**, never BunnyBooker's. `ktmb.*` is
-  staging's login; `ktmb_prod.*` is prod's (RUNBOOK "Environments" has the switch; output
-  `prod_ktmb_account` says which one prod uses). `request_signature`, `contact_number` and
-  `proxy` are shared.
+- The KTMB accounts are **SnatcherSeal robot accounts**, never BunnyBooker's.
+- **Single-session rule: ONE KTMB account per env, never shared.** KTMB allows one session per
+  account, so two envs on one account lock each other out. `ktmb.*` is staging's login and
+  `ktmb_prod.*` is prod's. Until `ktmb_prod.*` is sealed, prod has NO login: SSM holds
+  `__UNSET__`, the tin ExternalSecret makes an empty pool and enricher login, and prod's login
+  modules are off (`ktmbLoginReplicas: 0`). RUNBOOK "Environments" has the switch; output
+  `prod_ktmb_account` says `none` or `ktmb_prod`. `request_signature`, `contact_number` and
+  `proxy` are shared (no login).
 - **Every user value also goes to the STAGING tree** (`/nitrite-staging/raichu/…`, same keys),
   except the KTMB login above. Airwallex: the DEMO keys for both envs; prod moves to live keys
   only at launch (separate `airwallex.live_*` keys, a launch PR, owner only). Staging stays DEMO.

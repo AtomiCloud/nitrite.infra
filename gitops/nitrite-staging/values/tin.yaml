@@ -5,12 +5,11 @@
 # if a prod host, prod namespace or prod bucket leaks into staging.
 #
 # Same fences as prod: buyer OFF and payEnabled false (both from the base).
-# KTMB: staging logs in with ktmb.* (the CURRENT robot account); prod moves to
-# its own ktmb_prod.* account (owner, !A98; terraform/cluster/secrets.tf). Until
-# that is sealed both envs share one account: then turn the staging reserver
-# off outside test windows (the toggle below), so two reserver pools do not
-# double the KTMB load on one login. Separate DBs and caches, so a booking and
-# its seat hold always belong to exactly one env.
+# KTMB: staging logs in with ktmb.* (the CURRENT robot account, owner !A98).
+# Prod has its own ktmb_prod.* account, or NO login at all until that is sealed
+# (never staging's: KTMB allows one session per account). So staging's login
+# modules are ON here, whatever prod's switch (ktmbLoginReplicas) says.
+# Separate DBs and caches: a booking and its seat hold belong to one env.
 image: &image
   tag: 1.63.1 # image-tag:tin (scripts/set-image-tags --env staging)
 
@@ -31,20 +30,23 @@ cdc:
 poller:
   image: *image
   appSettings: *appSettings
+  replicaCount: 1 # staging has its KTMB account (base = prod's ktmbLoginReplicas)
 
 enricher:
   image: *image
   appSettings: *appSettings
+  replicaCount: 1 # staging has its KTMB account (base = prod's ktmbLoginReplicas)
 
 loginer:
   image: *image
   appSettings: *appSettings
+  replicaCount: 1 # staging has its KTMB account (base = prod's ktmbLoginReplicas)
 
 reserver:
   image: *image
   appSettings: *appSettings
-  # THE staging reserver toggle: 1 = on, 0 = off (e.g. while prod still shares
-  # the KTMB account). Commit, then sync nitrite-staging-tin by hand.
+  # THE staging reserver toggle: 1 = on, 0 = off. Commit, then sync
+  # nitrite-staging-tin by hand.
   replicaCount: 1
 
 buyer:
