@@ -5,8 +5,8 @@
 
 locals {
   buckets = {
-    store  = { name = "${local.platform_prefix}-${local.account_id}-store", tags = local.svc_tags.ticketstore, retention = var.ticket_retention_days }
-    backup = { name = "${local.platform_prefix}-${local.account_id}-backup", tags = local.svc_tags.backup, retention = var.backup_retention_days }
+    store  = { name = "${var.bucket_prefix}-store", tags = local.svc_tags.ticketstore, retention = var.ticket_retention_days }
+    backup = { name = "${var.bucket_prefix}-backup", tags = local.svc_tags.backup, retention = var.backup_retention_days }
   }
 }
 

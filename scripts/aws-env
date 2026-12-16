@@ -18,6 +18,12 @@ export AWS_ACCESS_KEY_ID="$SNATCHERSEAL_AWS_ACCESS_KEY_ID"
 export AWS_SECRET_ACCESS_KEY="$SNATCHERSEAL_AWS_SECRET_ACCESS_KEY"
 unset SNATCHERSEAL_AWS_ACCESS_KEY_ID SNATCHERSEAL_AWS_SECRET_ACCESS_KEY
 
+# Cloudflare DNS token (zone snatcherseal.com only), for terraform/cluster.
+if [[ -n "${SNATCHERSEAL_CLOUDFLARE_DNS_TOKEN:-}" ]]; then
+  export CLOUDFLARE_API_TOKEN="$SNATCHERSEAL_CLOUDFLARE_DNS_TOKEN"
+  unset SNATCHERSEAL_CLOUDFLARE_DNS_TOKEN
+fi
+
 export AWS_REGION="${AWS_REGION:-ap-southeast-1}"
 export AWS_DEFAULT_REGION="$AWS_REGION"
 # Shared config/credential files are ignored so only the key above is used.

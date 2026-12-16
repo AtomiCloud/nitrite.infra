@@ -21,7 +21,8 @@ Time budget, first build: ~60–90 min (EKS ~15 min, the rest is waiting on sync
 | What | Who | How |
 |---|---|---|
 | IAM user key for the credits account | owner | `fy secret set SNATCHERSEAL_AWS_ACCESS_KEY_ID`, `fy secret set SNATCHERSEAL_AWS_SECRET_ACCESS_KEY` |
-| Owner decisions D2, D5, D7, D8, D9 | owner | `docs/DECISIONS.md` |
+| Cloudflare DNS token (Zone:DNS:Edit, snatcherseal.com only) | owner | `fy secret set SNATCHERSEAL_CLOUDFLARE_DNS_TOKEN` |
+| Owner decisions D2, D8, D9 (D5, D7 are decided) | owner | `docs/DECISIONS.md` |
 | App blockers G1 (chart deps) + G2 (images) fixed | repo workers | `docs/APP-DEPLOY-PLAN.md` §4 |
 | Tools | — | terraform ≥ 1.11 (have 1.15.3), aws CLI v2, kubectl, helm 3, jq, yq |
 
@@ -31,12 +32,18 @@ Check the key works and is the right account:
 scripts/ss aws sts get-caller-identity
 ```
 
-## 1. Init the repo remote (decision D7)
+## 1. Push the repo (decision D7: PUBLIC)
+
+The lead creates the public repo `AtomiCloud/nitrite.infra`, then:
 
 ```bash
-git remote add origin git@github.com:AtomiCloud/nitrite.infra.git   # PRIVATE repo
-# (do not push until step 5 has filled the gitops placeholders)
+git remote add origin git@github.com:AtomiCloud/nitrite.infra.git
+git push -u origin main
 ```
+
+Argo CD reads it anonymously over `https://github.com/AtomiCloud/nitrite.infra.git`.
+The repo holds **no secrets and no account id**. Keep it that way: never
+commit `terraform.tfvars`, `backend.hcl`, state, or the ACM ARN (all gitignored or kept in-cluster).
 
 ## 2. 💸 Bootstrap remote state (S3 bucket + DynamoDB lock)
 
@@ -58,38 +65,37 @@ scripts/ss terraform -chdir=terraform/cluster init -backend-config=backend.hcl
 
 ## 4. 💸 Plan and apply the cluster
 
-Set the domain (decision D5) so the ACM certificate is made:
+Needs the Cloudflare token too: the owner sets
+`fy secret set SNATCHERSEAL_CLOUDFLARE_DNS_TOKEN` (API token, permission
+**Zone → DNS → Edit**, zone resources **snatcherseal.com only**).
+`scripts/ss` passes it to Terraform as `CLOUDFLARE_API_TOKEN`.
+
+Local, gitignored overrides (only if needed):
 
 ```bash
-cat > terraform/cluster/terraform.tfvars <<'EOF'
-domain = "raichu.cluster.durian.cloud"   # D5
-# mark = "emerald"                       # D2
-# public_access_cidrs = ["<your IP>/32"] # optional hardening
-EOF
+cat > terraform/cluster/terraform.tfvars <<'EOF2'
+# mark = "emerald"                        # D2
+# public_access_cidrs = ["<your IP>/32"]  # optional hardening
+# alias_domain = "raichu.cluster.durian.cloud"  # optional LPSM alias cert (step 10b)
+EOF2
 scripts/ss terraform -chdir=terraform/cluster plan -out=tfplan
-#   review: ~45 resources; NO aws_eks_node_group, NO addons, ONE aws_nat_gateway
+#   review: ~55 resources; NO aws_eks_node_group, NO addons, ONE aws_nat_gateway,
+#   4 cloudflare_dns_record.acm_validation, 0 cloudflare_dns_record.brand (no ALB yet)
 scripts/ss terraform -chdir=terraform/cluster apply tfplan
 ```
 
-Then add the ACM validation CNAMEs at the DNS provider for the domain:
+The apply writes the ACM validation CNAMEs into Cloudflare and **waits until
+the brand certificate is ISSUED** (usually a few minutes; timeout 30 min).
+Bucket names are fixed (`snatcherseal-nitrite-raichu-{store,backup}`); if
+AWS says a name is taken, set `bucket_prefix` and update the two gitops files
+that mention it (`values/zinc.yaml`, `data/postgres.yaml`).
 
-```bash
-scripts/ss terraform -chdir=terraform/cluster output -json acm_validation_records
-```
-
-For `durian.cloud` (owner ruling 17 Nov 2026: served by BOTH Cloudflare and
-Route 53) add each record at **both** providers, DNS-only (grey cloud).
-
-## 5. Kubeconfig + fill gitops placeholders, then push
+## 5. Kubeconfig
 
 ```bash
 scripts/ss aws eks update-kubeconfig --region ap-southeast-1 --name raichu-emerald --alias raichu-emerald
 scripts/ss kubectl get nodeclass default          # must exist (Auto Mode built-in)
 scripts/ss kubectl get nodes                      # empty is fine: nodes appear on demand
-
-scripts/ss scripts/fill-gitops                    # bucket names + ACM ARN into gitops/
-git add -A && git -c core.hooksPath=/dev/null -c commit.gpgsign=false commit -m "fill raichu-emerald outputs"
-git push -u origin main
 ```
 
 ## 6. 💸 Install Argo CD and point it at this repo
@@ -99,10 +105,7 @@ scripts/ss helm upgrade --install argocd argo-cd \
   --repo https://argoproj.github.io/argo-helm --version 10.20.12 \
   -n argocd --create-namespace -f gitops/bootstrap/argocd-values.yaml --wait
 
-# read-only deploy key for the private infra repo (fy secret SNATCHERSEAL_ARGOCD_DEPLOY_KEY)
-scripts/argocd-repo-secret
-
-scripts/ss kubectl apply -f gitops/bootstrap/root.yaml
+scripts/ss kubectl apply -f gitops/bootstrap/root.yaml   # public repo: no credentials
 ```
 
 UI (no public endpoint):
@@ -150,10 +153,10 @@ Create (names matter; see zinc `infra/local/logto/README.md`):
 
 | Logto object | Type | Notes |
 |---|---|---|
-| API resource `https://api.zinc.nitrite.raichu.cluster.durian.cloud` | API | permission/scope `tin` |
+| API resource `https://api.snatcherseal.com` | API | permission/scope `tin` (this is the audience zinc checks) |
 | Role `tin` | Machine-to-machine | grants the `tin` scope |
 | Role `admin` | User | for SnatcherSeal admins |
-| `nitrite-site` | Traditional web | redirect `https://web.argon.nitrite.raichu.cluster.durian.cloud/callback`, post-logout `https://web.argon.nitrite.raichu.cluster.durian.cloud` |
+| `nitrite-site` | Traditional web | redirect URI `https://snatcherseal.com/callback`; post sign-out `https://snatcherseal.com`; CORS allowed origin `https://snatcherseal.com` |
 | `nitrite-tin` | Machine-to-machine | role `tin` |
 | `nitrite-helium` | Machine-to-machine | role `tin` |
 | custom JWT claim `roles` | Access token | zinc authorises on the `roles` claim |
@@ -180,25 +183,63 @@ scripts/ss kubectl -n argocd get applications
 # then press Sync.
 ```
 
-## 10. DNS + smoke test
+## 10. 💸 DNS, TLS check + smoke test
 
-```bash
-scripts/ss kubectl -n nitrite get ingress   # ADDRESS = the shared ALB hostname
-```
+1. Get the shared ALB name and give it to Terraform (local, gitignored tfvars):
 
-Create CNAMEs (DNS-only) at both providers for `durian.cloud`:
-`api.zinc.nitrite.raichu`, `web.argon.nitrite.raichu`, `auth.lithium.nitrite.raichu`
-→ the ALB hostname. Then:
+   ```bash
+   ALB=$(scripts/ss kubectl -n nitrite get ingress zinc-api -o jsonpath='{.status.loadBalancer.ingress[0].hostname}')
+   echo "alb_dns_name = \"$ALB\"" >> terraform/cluster/terraform.tfvars
+   scripts/ss terraform -chdir=terraform/cluster plan -out=tfplan   # +4 cloudflare_dns_record.brand
+   scripts/ss terraform -chdir=terraform/cluster apply tfplan
+   ```
 
-```bash
-curl -fsS https://api.zinc.nitrite.raichu.cluster.durian.cloud/health/ready
-curl -fsS https://auth.lithium.nitrite.raichu.cluster.durian.cloud/api/status
-curl -fsSI https://web.argon.nitrite.raichu.cluster.durian.cloud/api/health
-scripts/ss kubectl -n nitrite get cluster,scheduledbackup,dragonfly,externalsecret,pods
-```
+   This creates DNS-only CNAMEs (TTL 60) in Cloudflare: `snatcherseal.com`
+   (flattened apex), `www`, `auth`, `api` → the ALB.
 
-Register the Airwallex **demo** webhook in the Airwallex demo dashboard (owner):
-`https://api.zinc.nitrite.raichu.cluster.durian.cloud/<zinc webhook path>`.
+2. Check the ALB found the ACM certificate by hostname (certificate discovery):
+
+   ```bash
+   curl -fsS https://api.snatcherseal.com/health/ready
+   ```
+
+   **If TLS fails** (no HTTPS listener or wrong certificate), discovery is not
+   working under Auto Mode. Fallback, in-cluster only (the ARN holds the account
+   id, so it never goes in git; Argo CD ignores this field):
+
+   ```bash
+   ARN=$(scripts/ss terraform -chdir=terraform/cluster output -raw brand_certificate_arn)
+   scripts/ss kubectl patch ingressclassparams alb --type merge -p "{\"spec\":{\"certificateARNs\":[\"$ARN\"]}}"
+   ```
+
+3. Smoke test:
+
+   ```bash
+   curl -fsS  https://api.snatcherseal.com/health/ready
+   curl -fsS  https://auth.snatcherseal.com/api/status
+   curl -fsS  https://auth.snatcherseal.com/oidc/.well-known/openid-configuration | jq -r .issuer   # https://auth.snatcherseal.com/oidc
+   curl -fsSI https://snatcherseal.com/api/health
+   curl -sSI  https://www.snatcherseal.com/x | grep -i -E '^(HTTP|location)'                     # 301 -> https://snatcherseal.com/x
+   scripts/ss kubectl -n nitrite get cluster,scheduledbackup,dragonfly,externalsecret,pods
+   ```
+
+4. Owner registers the Airwallex **demo** webhook in the Airwallex demo dashboard:
+   `https://api.snatcherseal.com/<zinc webhook path>`.
+
+### 10b. Optional: DurianCloud LPSM alias names
+
+Not needed to launch. It makes `api.zinc.nitrite.raichu.cluster.durian.cloud` and
+the other alias names work on this cluster too.
+
+1. Set `alias_domain = "raichu.cluster.durian.cloud"` in `terraform.tfvars`, then plan and apply.
+2. Get the records with `scripts/ss terraform -chdir=terraform/cluster output -json alias_acm_validation_records`.
+   Add each validation CNAME by hand in the `durian.cloud` zone at **both**
+   Cloudflare and Route 53 (owner ruling 17 Nov 2026). The DNS token cannot do
+   this, because it is scoped to snatcherseal.com only.
+3. Wait until the cert shows `ISSUED`:
+   `scripts/ss aws acm describe-certificate --certificate-arn $(scripts/ss terraform -chdir=terraform/cluster output -raw alias_certificate_arn) --query Certificate.Status`.
+4. Uncomment the alias host lines in `gitops/nitrite/values/{zinc,lithium,argon}.yaml`, commit and push.
+   Then add CNAMEs `<module>.<service>.nitrite.raichu` → the ALB in the `durian.cloud` zone.
 
 ## 11. Day-2
 
@@ -224,6 +265,11 @@ scripts/ss kubectl cnpg backup zinc-maindb -n nitrite --method plugin --plugin-n
 scripts/ss kubectl cnpg backup lithium-maindb -n nitrite --method plugin --plugin-name barman-cloud.cloudnative-pg.io
 #    + pg_dump both DBs into the backup bucket (step 11) and check they are there:
 scripts/ss aws s3 ls s3://$(scripts/ss terraform -chdir=terraform/cluster output -raw backup_bucket)/ --recursive | tail
+
+# 1b. take the brand names off the ALB (removes the 4 Cloudflare CNAMEs;
+#     ACM validation records stay until phase B). Delete the alb_dns_name
+#     line from terraform/cluster/terraform.tfvars, then:
+scripts/ss terraform -chdir=terraform/cluster apply
 
 # 2. stop Argo CD from recreating things
 scripts/ss kubectl -n argocd delete application root --cascade=orphan

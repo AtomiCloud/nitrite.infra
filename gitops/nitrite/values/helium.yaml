@@ -44,8 +44,8 @@ appSettings: &appSettings
       tls: false
   auth:
     logto:
-      tokenEndpoint: https://auth.lithium.nitrite.raichu.cluster.durian.cloud/oidc/token
-      resource: https://api.zinc.nitrite.raichu.cluster.durian.cloud
+      tokenEndpoint: https://auth.snatcherseal.com/oidc/token
+      resource: https://api.snatcherseal.com
       scopes: tin
       timeoutSeconds: 10
   otel:

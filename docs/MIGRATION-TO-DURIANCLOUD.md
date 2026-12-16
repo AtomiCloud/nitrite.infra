@@ -10,8 +10,13 @@ mostly a re-point, not a rewrite.
 
 - **LPSM coordinate**: landscape `raichu`, platform `nitrite`, services
   `zinc|argon|tin|helium|lithium`, modules as in the pod labels.
-- **Hostnames**: `<module>.<service>.nitrite.raichu.cluster.durian.cloud`
-  (ARCHITECTURE §2) → the Logto issuer, OIDC redirect URIs and Airwallex webhook URL survive.
+- **Brand hostnames** `snatcherseal.com`, `www.`, `auth.`, `api.` (Cloudflare) are
+  the only names users, the Logto issuer (`https://auth.snatcherseal.com/oidc`),
+  OIDC redirect URIs, M2M clients and the Airwallex webhook know. They move by
+  re-pointing four CNAMEs, so none of those change.
+- **LPSM alias hostnames** `<module>.<service>.nitrite.raichu.cluster.durian.cloud`
+  (ARCHITECTURE §2) are DurianCloud's own names; on DurianCloud they are
+  derived by the traffic controller with no change on our side.
 - **Pod labels** `durian.cloud/*` → Alloy picks them up as-is (observability.md §2).
 - **Secret shape**: ESO + one env Secret per service with the same keys. SSM
   `/nitrite/raichu/<service>/<KEY>` maps 1:1 to Infisical project `nitrite`,
@@ -44,9 +49,15 @@ mostly a re-point, not a rewrite.
    issuer URL (hostname unchanged), so no client re-config.
 6. **Dark-verify** the new cluster on its per-cluster ops name
    (`*.<mark>.raichu.cluster.durian.cloud`).
-7. **Traffic flip**: the DurianCloud traffic controller takes over the
-   `*.nitrite.raichu` records (it is the sole writer of the gray zone). Remove
-   our hand-made CNAMEs at the same moment.
+7. **Traffic flip**:
+   - brand: re-point the four `snatcherseal.com` CNAMEs (Cloudflare, TTL 60) to the
+     DurianCloud raichu LB. Either set `alb_dns_name` to that LB here or move the
+     records into DurianCloud's DNS management, and remove them from this Terraform
+     with `terraform state rm` so a destroy here cannot delete them.
+   - LPSM aliases: the DurianCloud traffic controller takes over the
+     `*.nitrite.raichu` gray-zone records (sole writer). Remove any hand-made alias CNAMEs at the same moment.
+   - The new cluster needs a certificate for the brand names: ACM, or cert-manager
+     DNS-01 with the same Cloudflare token.
 8. Drain, then tear this cluster down (RUNBOOK step 12 phase A). Keep the S3
    buckets ~30 days as a fallback, then phase B.
 
@@ -60,7 +71,7 @@ mostly a re-point, not a rewrite.
 | SSM parameters | Infisical `nitrite`/`raichu` |
 | Postgres data (zinc, Logto) | Neon via `pg_dump`/`pg_restore` |
 | Ticket PDFs | Tigris (or S3) via sync |
-| DNS names | DurianCloud traffic controller |
+| DNS names | brand CNAMEs (Cloudflare) re-pointed to the new LB; LPSM aliases → DurianCloud traffic controller |
 | The SnatcherSeal KTMB robot account + Airwallex demo keys | Infisical (same `fy secret` values) |
 
 ## What gets thrown away
@@ -72,5 +83,6 @@ mostly a re-point, not a rewrite.
 - `gitops/platform/*`: the NodePool, StorageClass, ALB IngressClass and ACM
   TLS. DurianCloud uses kgateway + cert-manager DNS-01 + an NLB with fixed IPs.
 - CNPG clusters, Dragonfly instances, barman backups (after the fallback window).
-- `scripts/ss`, `scripts/sync-secrets`, `scripts/fill-gitops`, `scripts/set-image-tags`.
+- `scripts/ss`, `scripts/sync-secrets`, `scripts/set-image-tags`.
+- The ACM certificates (after the brand records point elsewhere).
 - Ingress objects in our values (the charts will need Gateway-API routes for kgateway; that work belongs to the charts, not here).

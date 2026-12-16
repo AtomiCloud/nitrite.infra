@@ -3,34 +3,29 @@ serviceTree:
   platform: nitrite
   service: argon
   module: web
-
 image:
   repository: ghcr.io/atomicloud/nitrite.argon/nitrite-argon
   tag: ""
   pullPolicy: IfNotPresent
-
 replicaCount: 1
-
 # Secret with LOGTO_APP_ID, LOGTO_APP_SECRET, LOGTO_COOKIE_SECRET.
 envFromSecret: argon
-
 # Non-secret runtime env (src/lib/env.server.ts).
 env: {}
-
 service:
   port: 80
   containerPort: 3000
-
 ingress:
   enabled: true
   className: alb
-  host: ""
+  hosts: []
+  redirect:
+    to: ""
+    hosts: []
   annotations: {}
-
 resources:
-  requests: { cpu: 100m, memory: 256Mi }
-  limits: { cpu: "1", memory: 512Mi }
-
+  requests: {cpu: 100m, memory: 256Mi}
+  limits: {cpu: "1", memory: 512Mi}
 podSecurityContext:
   runAsNonRoot: true
   runAsUser: 1001
@@ -39,4 +34,4 @@ podSecurityContext:
 securityContext:
   allowPrivilegeEscalation: false
   readOnlyRootFilesystem: false # Next.js writes its cache under .next/cache
-  capabilities: { drop: [ALL] }
+  capabilities: {drop: [ALL]}

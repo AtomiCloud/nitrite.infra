@@ -11,8 +11,8 @@ metadata:
 spec:
   project: default
   source:
-    # OWNER DECISION D7: where this repo lives. Placeholder until it has a remote.
-    repoURL: git@github.com:AtomiCloud/nitrite.infra.git
+    # PUBLIC repo (owner decision D7): Argo CD reads it with no credentials.
+    repoURL: https://github.com/AtomiCloud/nitrite.infra.git
     targetRevision: main
     path: gitops/clusters/raichu-emerald
   destination:

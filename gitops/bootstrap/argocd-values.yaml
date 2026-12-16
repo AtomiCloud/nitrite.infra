@@ -77,8 +77,7 @@ configs:
       name: bitnamicharts
       url: registry-1.docker.io/bitnamicharts
       enableOCI: "true"
-  # The infra repo itself (this repo) is PRIVATE: its read-only deploy key is
-  # added by RUNBOOK step 6 with `argocd repo add` / a labelled Secret, never here.
+  # The infra repo itself is PUBLIC (decision D7): no repository credentials needed.
 
 dex:
   enabled: false

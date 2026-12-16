@@ -50,36 +50,70 @@ approved DurianCloud design (`ProtoDurian/diene-corpus` origin/main:
 - If the NAT's AZ fails, the other AZ has no egress. That is the accepted cost cut.
 - All egress (KTMB, Airwallex) leaves from one EIP (`terraform output nat_public_ip`).
 
-## D5 Hostnames / domain — OWNER (recommendation below)
+## D5 Hostnames: brand domain `snatcherseal.com` — DECIDED (owner 2026-12-15)
 
-Recommendation: use the DurianCloud names **now**:
-`api.zinc.nitrite.raichu.cluster.durian.cloud`, `web.argon.…`, `auth.lithium.…`.
-Then nothing user-facing changes at migration (Logto issuer, redirect URIs,
-Airwallex webhook URL).
+| Name | Serves | Notes |
+|---|---|---|
+| `snatcherseal.com` | argon (site) | Cloudflare CNAME flattening at the apex |
+| `www.snatcherseal.com` | 301 → `https://snatcherseal.com` | redirect done by the ALB (argon chart `ingress.redirect`) |
+| `auth.snatcherseal.com` | lithium / Logto | Logto issuer `https://auth.snatcherseal.com/oidc` |
+| `api.snatcherseal.com` | zinc | also the Logto API resource / JWT audience |
 
-- Cost: the owner adds CNAMEs by hand at both Cloudflare and Route 53 (owner
-  ruling 17 Nov 2026), until DurianCloud's traffic controller takes those names over.
-- A SnatcherSeal brand domain can later CNAME to the same ALB. Add its names to
-  `public_hostnames` and the Logto redirect URIs.
+- **DNS**: the zone is on Cloudflare (AtomiCloud account). Terraform manages it
+  with the `cloudflare/cloudflare` provider (v5.30). The token is
+  `fy secret SNATCHERSEAL_CLOUDFLARE_DNS_TOKEN`, with Zone:DNS:Edit on
+  snatcherseal.com only. Terraform makes:
+  - ACM validation CNAMEs;
+  - after the ALB exists, the four traffic CNAMEs (TTL 60, `alb_dns_name`, RUNBOOK step 10).
+- **DNS-only (grey cloud) by default** (`cloudflare_proxied = false`).
+  - This matches DurianCloud's "gray by default" posture (ARCHITECTURE §4).
+  - It keeps TLS simple, ending at the ALB with ACM.
+  - Orange-cloud later is one variable. Set SSL mode Full (strict) when you do.
+- **App wiring**:
+  - Logto `app.endpoint`; zinc issuer and audience.
+  - zinc CORS origins `https://snatcherseal.com` + `https://www.snatcherseal.com`.
+  - zinc `Brand.Domain`/`SiteUrl`.
+  - argon `APP_BASE_URL=https://snatcherseal.com`, so the Logto callback is `/callback` and the session cookie is `Secure`, host-only on the apex.
+  - argon has no cookie-domain setting. The host-only cookie is right because `www` always redirects.
+  - tin and helium use M2M token endpoint `https://auth.snatcherseal.com/oidc/token`, resource `https://api.snatcherseal.com`.
+- **DurianCloud LPSM names kept as aliases**: `<module>.<service>.nitrite.raichu.cluster.durian.cloud`.
+  - Optional ACM cert via `alias_domain`. Validation is by hand in the durian.cloud zone, because the token is brand-only.
+  - The alias host lines in the values are commented until that cert is ISSUED (RUNBOOK 10b). Otherwise the ALB would have a host with no certificate.
+  - Logto serves ONE issuer (the brand name). The alias is for ops/dark-verify, not login.
+- **Why the move stays unchanged**:
+  - Users, Logto clients, the Airwallex webhook and the M2M apps only know the brand names.
+  - At cutover the four Cloudflare CNAMEs are re-pointed to the DurianCloud raichu LB.
+  - The LPSM names are DurianCloud's own and need no change.
 
-## D6 TLS + ingress: ALB (Auto Mode) + ACM, no cert-manager issuer, no Cloudflare tunnel — DECIDED
+## D6 TLS + ingress: ALB (Auto Mode) + ACM, cert found by hostname — DECIDED
 
 | Option | Verdict |
 |---|---|
 | **ALB via Auto Mode + ACM cert** | **chosen.** No extra pods, free auto-renewing certs, works with the charts' plain `Ingress` (only `className` changes). One shared ALB (IngressClassParams group `nitrite`). |
-| NLB + in-cluster gateway + cert-manager DNS-01 | This is the DurianCloud end-state (kgateway at "platinum"). It needs a gateway, DNS API tokens and Gateway-API routes the charts don't have yet. Revisit at migration. |
+| NLB + in-cluster gateway + cert-manager DNS-01 | DurianCloud end-state (kgateway at "platinum"); needs a gateway, DNS API tokens and Gateway-API routes the charts don't have yet. Revisit at migration. |
 | Cloudflare tunnel | Rejected: DurianCloud rule "tunnels are private/admin only; every serving cluster sits behind a provider cloud LB" (ARCHITECTURE §3). |
 
-- cert-manager IS installed, but only because the CNPG barman-cloud backup
-  plugin needs it for internal mTLS.
+- The certificate ARN contains the account id, so it is **not in git**. The ALB
+  finds the ACM cert by the Ingress hostnames (certificate discovery).
+- AWS documents discovery for the AWS Load Balancer Controller. The Auto Mode
+  docs list `certificateARNs` on IngressClassParams but say nothing about
+  discovery. **Verify on first sync.**
+- Fallback (RUNBOOK step 10): patch `certificateARNs` in-cluster from the
+  Terraform output. Argo CD has `ignoreDifferences` on that one field.
+- cert-manager IS installed, but only because the CNPG barman-cloud plugin needs it for internal mTLS.
 - ingress-nginx is avoided (retired upstream in 2026). The charts' `nginx` class is replaced by `alb`.
 
-## D7 Where this repo lives — OWNER
+## D7 This repo is PUBLIC `AtomiCloud/nitrite.infra` — DECIDED (owner 2026-12-15)
 
-Argo CD must read this repo over the network. Recommendation: **private**
-`AtomiCloud/nitrite.infra`, with a read-only deploy key held as
-`fy secret SNATCHERSEAL_ARGOCD_DEPLOY_KEY`. Keep it private, not public like the
-service repos: after `scripts/fill-gitops` it holds the AWS account id (in bucket names) and the ACM ARN.
+- The lead creates the repo and pushes. Argo CD reads
+  `https://github.com/AtomiCloud/nitrite.infra.git` anonymously: no deploy key, no repo secret.
+- **Zero secrets and zero account ids in git.**
+  - Bucket names are fixed strings (`bucket_prefix`), not `…-<account id>`.
+  - The ACM ARN stays out (D6).
+  - `backend.hcl` (state bucket name with account id), `terraform.tfvars`, state and kubeconfig are gitignored.
+  - Terraform gets the account id from `data.aws_caller_identity` only.
+- What IS public (accepted): the infrastructure shape, hostnames, SSM parameter
+  *paths* (names, never values) and the effect-fence settings.
 
 ## D8 Images: GHCR, not ECR — DECIDED; how to publish — OWNER
 

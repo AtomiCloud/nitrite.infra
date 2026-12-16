@@ -27,12 +27,27 @@ securityContext: &securityContext
   runAsGroup: 1000
   capabilities: { drop: [ALL] }
 
-# Non-secret settings shared by the API and the migration job. They are merged
-# over the chart's app/settings.raichu.yaml (appSettings wins).
+# Non-secret settings shared by the API and the migration job, merged with the
+# chart's app/settings.raichu.yaml. CAUTION (gap G12): the chart's merge lets
+# these win for strings/lists/true, but a `false` here LOSES to a `true` in the
+# chart file. Every false that matters is therefore ALSO forced by env var in
+# the ExternalSecret "zinc" (gitops/nitrite/data/secrets.yaml).
 appSettings: &appSettings
   App:
     Landscape: raichu
-    EnableSwagger: false
+    EnableSwagger: false # forced by env too (G12)
+  # Browser calls come only from the SnatcherSeal site.
+  Cors:
+    - Name: AllowAll
+      Origins:
+        - https://snatcherseal.com
+        - https://www.snatcherseal.com
+      PreflightMaxAge: 600
+  Brand:
+    Domain: snatcherseal.com
+    SiteUrl: https://snatcherseal.com
+    # Support/sender emails, logo URL and legal entity stay placeholders until
+    # the owner supplies them (email is off anyway).
   # No collector on this cluster yet: log to stdout, no OTLP export.
   Logs:
     Exporter:
@@ -60,15 +75,15 @@ appSettings: &appSettings
       SSL: false
   BlockStorage:
     MAIN:
-      Bucket: __STORE_BUCKET__
+      Bucket: snatcherseal-nitrite-raichu-store
       Read: { Host: s3.ap-southeast-1.amazonaws.com, Port: 443, Scheme: https }
       Write: { Host: s3.ap-southeast-1.amazonaws.com, Port: 443, Scheme: https }
       UseSSL: true
       EnsureBucketCreation: false
   Auth:
     Settings:
-      Issuer: https://auth.lithium.nitrite.raichu.cluster.durian.cloud/oidc
-      Audience: https://api.zinc.nitrite.raichu.cluster.durian.cloud
+      Issuer: https://auth.snatcherseal.com/oidc
+      Audience: https://api.snatcherseal.com
   # ---- EFFECT FENCE: money ----
   # Airwallex DEMO only. AllowLive stays false: raichu is zinc's "live"
   # landscape, so this flag is the only thing refusing live keys.
@@ -123,11 +138,15 @@ api:
       alb.ingress.kubernetes.io/ssl-redirect: "443"
       alb.ingress.kubernetes.io/healthcheck-path: /health/ready
     hosts:
-      - host: api.zinc.nitrite.raichu.cluster.durian.cloud
+      - host: api.snatcherseal.com
         paths:
           - path: /
             pathType: Prefix
-    tls: [] # TLS ends at the ALB (ACM certificate on the IngressClassParams)
+      # DurianCloud LPSM alias. Uncomment once the alias ACM cert is ISSUED
+      # (terraform var alias_domain; RUNBOOK step 10b), or the ALB has no cert for it.
+      # - host: api.zinc.nitrite.raichu.cluster.durian.cloud
+      #   paths: [{ path: /, pathType: Prefix }]
+    tls: [] # TLS ends at the ALB; ACM cert found by hostname (certificate discovery)
 
 migration:
   enabled: true

@@ -177,11 +177,17 @@ metadata:
 spec:
   project: default
   source:
-    repoURL: git@github.com:AtomiCloud/nitrite.infra.git # OWNER DECISION D7
+    repoURL: https://github.com/AtomiCloud/nitrite.infra.git
     targetRevision: main
     path: gitops/platform/config
   destination:
     server: https://kubernetes.default.svc
+  # RUNBOOK step 10 fallback: the cert ARN is patched in-cluster, never in git.
+  ignoreDifferences:
+    - group: eks.amazonaws.com
+      kind: IngressClassParams
+      name: alb
+      jsonPointers: [/spec/certificateARNs]
   syncPolicy:
     automated: { prune: true, selfHeal: true }
-    syncOptions: [ServerSideApply=true]
+    syncOptions: [ServerSideApply=true, RespectIgnoreDifferences=true]

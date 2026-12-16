@@ -1,22 +1,48 @@
-# One ACM certificate for every public SnatcherSeal hostname, used by the
-# shared ALB (Auto Mode load balancer controller). Free, auto-renewing.
-# Only created once var.domain is set (OWNER DECISION D5).
+# TLS for the shared ALB: ACM certificates (free, auto-renewing).
 #
-# Validation is DNS: `terraform output acm_validation_records` lists the CNAMEs
-# to add at whoever serves var.domain (Cloudflare / Route 53 / registrar).
-# The certificate stays PENDING_VALIDATION until they exist; that does not
-# block the rest of the apply.
+#   brand  snatcherseal.com, www., auth., api.  -> validated automatically
+#          through Cloudflare (dns.tf), apply waits until ISSUED.
+#   alias  <module>.<service>.nitrite.raichu.cluster.durian.cloud (optional,
+#          var.alias_domain) -> validation CNAMEs added BY HAND in the
+#          durian.cloud zone (output alias_acm_validation_records).
+#
+# The ALB finds the right certificate by hostname (certificate discovery), so
+# no certificate ARN (which contains the account id) is written to git.
 
 locals {
-  fqdns = var.domain == "" ? [] : [for h in var.public_hostnames : "${h}.${var.domain}"]
+  brand_fqdns = [for k, h in var.brand_hostnames : h == "" ? var.brand_domain : "${h}.${var.brand_domain}"]
+  alias_fqdns = var.alias_domain == "" ? [] : [for h in var.alias_hostnames : "${h}.${var.alias_domain}"]
 }
 
-resource "aws_acm_certificate" "public" {
-  count = var.domain == "" ? 0 : 1
-
-  domain_name               = local.fqdns[0]
-  subject_alternative_names = slice(local.fqdns, 1, length(local.fqdns))
+resource "aws_acm_certificate" "brand" {
+  domain_name               = var.brand_domain
+  subject_alternative_names = [for f in local.brand_fqdns : f if f != var.brand_domain]
   validation_method         = "DNS"
+
+  tags = { Name = "${local.cluster_name}-brand" }
+
+  lifecycle {
+    create_before_destroy = true
+  }
+}
+
+resource "aws_acm_certificate_validation" "brand" {
+  certificate_arn         = aws_acm_certificate.brand.arn
+  validation_record_fqdns = [for name, _ in cloudflare_dns_record.acm_validation : name]
+
+  timeouts {
+    create = "30m"
+  }
+}
+
+resource "aws_acm_certificate" "alias" {
+  count = var.alias_domain == "" ? 0 : 1
+
+  domain_name               = local.alias_fqdns[0]
+  subject_alternative_names = slice(local.alias_fqdns, 1, length(local.alias_fqdns))
+  validation_method         = "DNS"
+
+  tags = { Name = "${local.cluster_name}-alias" }
 
   lifecycle {
     create_before_destroy = true

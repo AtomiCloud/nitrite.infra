@@ -2,7 +2,7 @@
 # (LPSM module "maindb"), so each moves to its own Neon database later.
 # Backups: barman-cloud plugin -> s3://<backup bucket>/cnpg/<cluster>/
 # (Pod Identity role per cluster SA, terraform/cluster/pod_identity.tf).
-# __BACKUP_BUCKET__ is filled in by scripts/fill-gitops.
+# Bucket name is fixed and has no account id (terraform/cluster/s3.tf).
 ---
 apiVersion: barmancloud.cnpg.io/v1
 kind: ObjectStore
@@ -12,7 +12,7 @@ metadata:
 spec:
   retentionPolicy: "30d"
   configuration:
-    destinationPath: s3://__BACKUP_BUCKET__/cnpg
+    destinationPath: s3://snatcherseal-nitrite-raichu-backup/cnpg
     s3Credentials:
       inheritFromIAMRole: true
     wal:
@@ -73,7 +73,7 @@ metadata:
 spec:
   retentionPolicy: "30d"
   configuration:
-    destinationPath: s3://__BACKUP_BUCKET__/cnpg
+    destinationPath: s3://snatcherseal-nitrite-raichu-backup/cnpg
     s3Credentials:
       inheritFromIAMRole: true
     wal:

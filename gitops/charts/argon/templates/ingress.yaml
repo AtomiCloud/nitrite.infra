@@ -10,14 +10,46 @@ metadata:
 spec:
   ingressClassName: {{ .Values.ingress.className }}
   rules:
-    - host: {{ required "ingress.host is required" .Values.ingress.host | quote }}
+    {{- range (required "ingress.hosts is required" .Values.ingress.hosts) }}
+    - host: {{ . | quote }}
       http:
         paths:
           - path: /
             pathType: Prefix
             backend:
               service:
-                name: {{ include "argon.name" . }}
+                name: {{ include "argon.name" $ }}
                 port:
                   name: http
+    {{- end }}
+{{- end }}
+{{- if and .Values.ingress.enabled .Values.ingress.redirect.hosts }}
+---
+# 301 every redirect host (e.g. www) to the canonical site host, at the ALB.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ include "argon.name" . }}-redirect
+  labels: {{- include "argon.labels" . | nindent 4 }}
+  annotations:
+    {{- with .Values.ingress.annotations }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+    alb.ingress.kubernetes.io/actions.to-canonical: >-
+      {"type":"redirect","redirectConfig":{"host":{{ .Values.ingress.redirect.to | quote }},"path":"/#{path}","query":"#{query}","port":"443","protocol":"HTTPS","statusCode":"HTTP_301"}}
+spec:
+  ingressClassName: {{ .Values.ingress.className }}
+  rules:
+    {{- range .Values.ingress.redirect.hosts }}
+    - host: {{ . | quote }}
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: to-canonical
+                port:
+                  name: use-annotation
+    {{- end }}
 {{- end }}

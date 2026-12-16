@@ -12,11 +12,11 @@ image:
 envFromSecret: argon
 
 env:
-  APP_BASE_URL: https://web.argon.nitrite.raichu.cluster.durian.cloud
+  APP_BASE_URL: https://snatcherseal.com
   # Server-side calls stay inside the cluster (no hairpin through the ALB).
   ZINC_API_URL: http://zinc-api.nitrite.svc.cluster.local
-  LOGTO_ENDPOINT: https://auth.lithium.nitrite.raichu.cluster.durian.cloud
-  LOGTO_API_RESOURCE: https://api.zinc.nitrite.raichu.cluster.durian.cloud
+  LOGTO_ENDPOINT: https://auth.snatcherseal.com
+  LOGTO_API_RESOURCE: https://api.snatcherseal.com
   LOGTO_API_SCOPES: ""
   ERROR_PORTAL_URL: https://errors.atomi.cloud
   # EFFECT FENCE: Airwallex demo only. "prod" = live; never set it here.
@@ -25,7 +25,13 @@ env:
 ingress:
   enabled: true
   className: alb
-  host: web.argon.nitrite.raichu.cluster.durian.cloud
+  hosts:
+    - snatcherseal.com
+    # DurianCloud LPSM alias: uncomment once the alias cert is ISSUED (RUNBOOK 10b).
+    # - web.argon.nitrite.raichu.cluster.durian.cloud
+  redirect:
+    to: snatcherseal.com
+    hosts: [www.snatcherseal.com]
   annotations:
     alb.ingress.kubernetes.io/target-type: ip
     alb.ingress.kubernetes.io/listen-ports: '[{"HTTP":80},{"HTTPS":443}]'

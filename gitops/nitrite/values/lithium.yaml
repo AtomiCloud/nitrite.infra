@@ -9,7 +9,8 @@ serviceTree:
   platform: nitrite
   service: lithium
   landscape: raichu
-  module: auth
+  # no `module` here: the chart sets its own per-workload module label
+  # (adding one duplicates the atomi.cloud/module key).
 
 tags:
   atomi.cloud/platform: nitrite
@@ -30,7 +31,7 @@ maindb:
   enable: false # CNPG lithium-maindb instead
 
 app:
-  endpoint: https://auth.lithium.nitrite.raichu.cluster.durian.cloud
+  endpoint: https://auth.snatcherseal.com
   # Admin console is not public. Reach it with:
   #   scripts/ss kubectl -n nitrite port-forward svc/lithium 3002:3002
   adminEndpoint: http://localhost:3002
@@ -50,11 +51,15 @@ ingress:
     alb.ingress.kubernetes.io/ssl-redirect: "443"
     alb.ingress.kubernetes.io/healthcheck-path: /api/status
   hosts:
-    - host: auth.lithium.nitrite.raichu.cluster.durian.cloud
+    - host: auth.snatcherseal.com
       paths:
         - path: /
           pathType: Prefix
-  tls: []
+    # DurianCloud LPSM alias: uncomment once the alias cert is ISSUED (RUNBOOK 10b).
+    # Logto serves ONE issuer (app.endpoint); the alias is for ops/dark-verify only.
+    # - host: auth.lithium.nitrite.raichu.cluster.durian.cloud
+    #   paths: [{ path: /, pathType: Prefix }]
+  tls: [] # TLS ends at the ALB; ACM cert found by hostname
 
 adminIngress:
   enabled: false

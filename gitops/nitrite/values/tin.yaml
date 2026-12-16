@@ -65,8 +65,8 @@ appSettings: &appSettings
       endpoints: { 0: "tin-livecache:6379" }
   auth:
     logto:
-      tokenEndpoint: https://auth.lithium.nitrite.raichu.cluster.durian.cloud/oidc/token
-      resource: https://api.zinc.nitrite.raichu.cluster.durian.cloud
+      tokenEndpoint: https://auth.snatcherseal.com/oidc/token
+      resource: https://api.snatcherseal.com
       scopes: tin
       timeoutSeconds: 10
   poller:

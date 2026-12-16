@@ -17,9 +17,6 @@ locals {
   # Its own VPC carries the same name (own-VPC-per-cluster, cluster-vpc.md).
   cluster_name = "${var.landscape}-${var.mark}"
 
-  # Platform-scoped prefix for things that belong to SnatcherSeal, not the cluster.
-  platform_prefix = "${var.platform}-${var.landscape}"
-
   azs = slice(data.aws_availability_zones.available.names, 0, var.az_count)
 
   # /24 public (LB + NAT only), /20 private (Auto Mode nodes AND pods take VPC IPs).

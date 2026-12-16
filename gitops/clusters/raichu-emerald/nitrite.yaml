@@ -21,7 +21,7 @@ metadata:
 spec:
   project: default
   source:
-    repoURL: git@github.com:AtomiCloud/nitrite.infra.git # OWNER DECISION D7
+    repoURL: https://github.com/AtomiCloud/nitrite.infra.git
     targetRevision: main
     path: gitops/nitrite/data
   destination:
@@ -51,7 +51,7 @@ spec:
       helm:
         releaseName: lithium
         valueFiles: [$values/gitops/nitrite/values/lithium.yaml]
-    - repoURL: git@github.com:AtomiCloud/nitrite.infra.git
+    - repoURL: https://github.com/AtomiCloud/nitrite.infra.git
       targetRevision: main
       ref: values
   destination:
@@ -80,7 +80,7 @@ spec:
       helm:
         releaseName: zinc
         valueFiles: [$values/gitops/nitrite/values/zinc.yaml]
-    - repoURL: git@github.com:AtomiCloud/nitrite.infra.git
+    - repoURL: https://github.com/AtomiCloud/nitrite.infra.git
       targetRevision: main
       ref: values
   destination:
@@ -109,7 +109,7 @@ spec:
       helm:
         releaseName: helium
         valueFiles: [$values/gitops/nitrite/values/helium.yaml]
-    - repoURL: git@github.com:AtomiCloud/nitrite.infra.git
+    - repoURL: https://github.com/AtomiCloud/nitrite.infra.git
       targetRevision: main
       ref: values
   destination:
@@ -138,7 +138,7 @@ spec:
       helm:
         releaseName: tin
         valueFiles: [$values/gitops/nitrite/values/tin.yaml]
-    - repoURL: git@github.com:AtomiCloud/nitrite.infra.git
+    - repoURL: https://github.com/AtomiCloud/nitrite.infra.git
       targetRevision: main
       ref: values
   destination:
@@ -162,13 +162,16 @@ metadata:
     durian.cloud/service: argon
 spec:
   project: default
-  source:
-    repoURL: git@github.com:AtomiCloud/nitrite.infra.git
-    targetRevision: main
-    path: gitops/charts/argon
-    helm:
-      releaseName: argon
-      valueFiles: [../../nitrite/values/argon.yaml]
+  sources:
+    - repoURL: https://github.com/AtomiCloud/nitrite.infra.git
+      targetRevision: main
+      path: gitops/charts/argon
+      helm:
+        releaseName: argon
+        valueFiles: [$values/gitops/nitrite/values/argon.yaml]
+    - repoURL: https://github.com/AtomiCloud/nitrite.infra.git
+      targetRevision: main
+      ref: values
   destination:
     server: https://kubernetes.default.svc
     namespace: nitrite

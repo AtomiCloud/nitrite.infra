@@ -13,9 +13,12 @@ parameters:
   type: gp3
   encrypted: "true"
 ---
-# One shared internet-facing ALB for every SnatcherSeal Ingress (group "nitrite"),
-# TLS with the ACM certificate terraform made (acm.tf). __ACM_CERT_ARN__ is
-# filled in by scripts/fill-gitops (RUNBOOK step 5).
+# One shared internet-facing ALB for every SnatcherSeal Ingress (group "nitrite").
+# TLS: the ACM certificates terraform made (acm.tf) are found by HOSTNAME
+# (certificate discovery), so no certificate ARN (it holds the account id) is
+# in this public repo. Fallback if discovery does not work under Auto Mode:
+# RUNBOOK step 10 patches spec.certificateARNs in-cluster; Argo CD ignores
+# that field (platform.yaml, ignoreDifferences).
 apiVersion: eks.amazonaws.com/v1
 kind: IngressClassParams
 metadata:
@@ -24,8 +27,6 @@ spec:
   scheme: internet-facing
   group:
     name: nitrite
-  certificateARNs:
-    - __ACM_CERT_ARN__
 ---
 apiVersion: networking.k8s.io/v1
 kind: IngressClass

@@ -9,11 +9,13 @@ Mapping: `scripts/secrets.map`.
 
 ## 1. Owner, before anything (Terraform + kubectl)
 
+The infra repo is public; Argo CD needs no credentials for it (D7).
+
 | fy secret NAME | Used for |
 |---|---|
 | `SNATCHERSEAL_AWS_ACCESS_KEY_ID` | IAM user in the owner's credits account (via `scripts/ss`) |
 | `SNATCHERSEAL_AWS_SECRET_ACCESS_KEY` | same |
-| `SNATCHERSEAL_ARGOCD_DEPLOY_KEY` | private SSH key; its public half is a **read-only** deploy key on the infra repo (D7) |
+| `SNATCHERSEAL_CLOUDFLARE_DNS_TOKEN` | Cloudflare API token, **Zone → DNS → Edit on snatcherseal.com only**; Terraform manages the brand records + ACM validation (D5). Mapped to `CLOUDFLARE_API_TOKEN` by `scripts/aws-env` |
 | `SNATCHERSEAL_GHCR_PUSH_TOKEN` | only if images are pushed from a laptop (D8 option a); `write:packages` |
 
 ## 2. Owner, before the first app sync (`scripts/sync-secrets pre`)
@@ -51,6 +53,7 @@ Created in the Logto admin console by whoever sets Logto up, then stored with `f
 | SSM `tin/ATOMI_ENCRYPTOR__KEY` | encrypts FindStore/ReserveDto in KV | Terraform |
 | SSM `argon/LOGTO_COOKIE_SECRET` | site session cookie | Terraform |
 | SSM `zinc/ATOMI_BlockStorage__MAIN__AccessKey` / `…SecretKey` | IAM user limited to the ticket bucket | Terraform (`aws_iam_access_key`) |
+| ExternalSecret `zinc` template (no SSM) | non-secret env pins: `ATOMI_Cache__MAIN__SSL=false`, OTLP off, Swagger off, money/email fences `false` (gap G12) | git (`gitops/nitrite/data/secrets.yaml`) |
 | k8s `zinc-maindb-app`, `lithium-maindb-app` | Postgres users `zinc`, `logto` (+ `uri`) | CNPG |
 | k8s `nitrite-cache-passwords` (`MAINCACHE`, `STREAMCACHE`, `LIVECACHE`) | Dragonfly passwords | ESO Password generator, created once |
 | k8s `lithium-redis` | Logto's own cache URL | lithium chart |

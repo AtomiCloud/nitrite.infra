@@ -44,14 +44,19 @@ output "ssm_prefix" {
   value       = local.ssm_prefix
 }
 
-output "acm_certificate_arn" {
-  value = try(aws_acm_certificate.public[0].arn, "")
+output "brand_certificate_arn" {
+  description = "Only for the IngressClassParams fallback (RUNBOOK step 10) if certificate discovery does not work. Never commit it (holds the account id)."
+  value       = aws_acm_certificate_validation.brand.certificate_arn
 }
 
-output "acm_validation_records" {
-  description = "CNAMEs to create at the DNS provider for var.domain."
+output "alias_certificate_arn" {
+  value = try(aws_acm_certificate.alias[0].arn, "")
+}
+
+output "alias_acm_validation_records" {
+  description = "Add these CNAMEs by hand in the durian.cloud zone (Cloudflare AND Route 53) to issue the alias certificate."
   value = try([
-    for o in aws_acm_certificate.public[0].domain_validation_options : {
+    for o in aws_acm_certificate.alias[0].domain_validation_options : {
       name  = o.resource_record_name
       type  = o.resource_record_type
       value = o.resource_record_value
@@ -59,22 +64,10 @@ output "acm_validation_records" {
   ], [])
 }
 
-output "kubeconfig_command" {
-  value = "scripts/ss aws eks update-kubeconfig --region ${var.region} --name ${aws_eks_cluster.this.name} --alias ${aws_eks_cluster.this.name}"
+output "brand_hostnames" {
+  value = local.brand_fqdns
 }
 
-# Values the gitops layer needs; RUNBOOK step 5 pastes them into
-# gitops/cluster-values.yaml (gitignored copy) — none of them are secrets.
-output "gitops_values" {
-  value = {
-    clusterName    = aws_eks_cluster.this.name
-    region         = var.region
-    landscape      = var.landscape
-    mark           = var.mark
-    platform       = var.platform
-    storeBucket    = aws_s3_bucket.this["store"].bucket
-    backupBucket   = aws_s3_bucket.this["backup"].bucket
-    ssmPrefix      = local.ssm_prefix
-    certificateArn = try(aws_acm_certificate.public[0].arn, "")
-  }
+output "kubeconfig_command" {
+  value = "scripts/ss aws eks update-kubeconfig --region ${var.region} --name ${aws_eks_cluster.this.name} --alias ${aws_eks_cluster.this.name}"
 }

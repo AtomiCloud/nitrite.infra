@@ -10,6 +10,10 @@ terraform {
       source  = "hashicorp/random"
       version = "~> 3.7"
     }
+    cloudflare = {
+      source  = "cloudflare/cloudflare"
+      version = "~> 5.30"
+    }
   }
 
   # Partial config: the values come from terraform/cluster/backend.hcl, which
@@ -27,3 +31,7 @@ provider "aws" {
     tags = local.base_tags
   }
 }
+
+# Token comes from CLOUDFLARE_API_TOKEN (scripts/aws-env maps it from
+# fy secret SNATCHERSEAL_CLOUDFLARE_DNS_TOKEN). Nothing configured here.
+provider "cloudflare" {}

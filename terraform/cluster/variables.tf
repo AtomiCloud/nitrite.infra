@@ -62,21 +62,55 @@ variable "control_plane_log_types" {
   default     = []
 }
 
-variable "domain" {
-  description = "Public DNS base for SnatcherSeal hostnames. Empty = no ACM certificate yet. OWNER DECISION D5 (e.g. 'raichu.cluster.durian.cloud' or a SnatcherSeal brand domain)."
+variable "brand_domain" {
+  description = "SnatcherSeal brand zone (Cloudflare, AtomiCloud account). Owner decision D5."
+  type        = string
+  default     = "snatcherseal.com"
+}
+
+variable "brand_hostnames" {
+  description = "Public names on the shared ALB, relative to brand_domain. \"\" = the apex."
+  type        = map(string)
+  default = {
+    site = ""     # argon (SnatcherSeal site)
+    www  = "www"  # 301 -> apex (argon chart redirect Ingress)
+    auth = "auth" # lithium / Logto
+    api  = "api"  # zinc
+  }
+}
+
+variable "alb_dns_name" {
+  description = "DNS name of the shared ALB (kubectl -n nitrite get ingress). Empty = no Cloudflare traffic records yet (RUNBOOK step 10)."
   type        = string
   default     = ""
 }
 
-variable "public_hostnames" {
-  description = "Hostnames (relative to var.domain) that get a TLS certificate on the shared ALB. LPSM order: <module>.<service>.<platform>."
+variable "cloudflare_proxied" {
+  description = "Orange-cloud the brand records. false = DNS-only (DurianCloud 'gray by default'; TLS ends at the ALB with ACM)."
+  type        = bool
+  default     = false
+}
+
+variable "alias_domain" {
+  description = "DurianCloud LPSM alias base, e.g. raichu.cluster.durian.cloud. Empty = no alias certificate. Its validation records go in the durian.cloud zone by hand (the Cloudflare token only covers the brand zone)."
+  type        = string
+  default     = ""
+}
+
+variable "alias_hostnames" {
+  description = "LPSM alias names relative to alias_domain (<module>.<service>.<platform>)."
   type        = list(string)
   default = [
-    "api.zinc.nitrite",
     "web.argon.nitrite",
     "auth.lithium.nitrite",
-    # Logto admin console is NOT public: reach it with kubectl port-forward.
+    "api.zinc.nitrite",
   ]
+}
+
+variable "bucket_prefix" {
+  description = "Prefix for the store/backup bucket names. Fixed (no account id) so the names can live in the public gitops values. Change it if a name is already taken."
+  type        = string
+  default     = "snatcherseal-nitrite-raichu"
 }
 
 variable "ticket_retention_days" {

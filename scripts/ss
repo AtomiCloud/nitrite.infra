@@ -5,12 +5,16 @@
 #   scripts/ss terraform -chdir=terraform/cluster plan
 #   scripts/ss kubectl get nodes
 #
-# The key comes from `fy secret` by NAME; it is never written to disk or shown.
-# Output is masked by fy.
+# Secrets come from `fy secret` by NAME; they are never written to disk or shown.
+# The Cloudflare DNS token (SNATCHERSEAL_CLOUDFLARE_DNS_TOKEN) is added when it
+# exists; terraform/cluster needs it, kubectl/aws do not. Output is masked by fy.
 set -euo pipefail
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$REPO_ROOT"
-exec fy secret use \
-  -w SNATCHERSEAL_AWS_ACCESS_KEY_ID \
-  -w SNATCHERSEAL_AWS_SECRET_ACCESS_KEY \
-  -- "$REPO_ROOT/scripts/aws-env" "$@"
+
+ARGS=(-w SNATCHERSEAL_AWS_ACCESS_KEY_ID -w SNATCHERSEAL_AWS_SECRET_ACCESS_KEY)
+if fy secret ls --json | jq -e '.secrets[] | select(.name == "SNATCHERSEAL_CLOUDFLARE_DNS_TOKEN")' >/dev/null; then
+  ARGS+=(-w SNATCHERSEAL_CLOUDFLARE_DNS_TOKEN)
+fi
+
+exec fy secret use "${ARGS[@]}" -- "$REPO_ROOT/scripts/aws-env" "$@"

@@ -1,7 +1,8 @@
 # nitrite.infra — SnatcherSeal starter cluster
 
 One small **EKS Auto Mode** cluster in **ap-southeast-1**. It runs SnatcherSeal
-(platform `nitrite`) and is built to move into DurianCloud later. It is
+(platform `nitrite`) at **snatcherseal.com** (site), **auth.snatcherseal.com**
+(Logto) and **api.snatcherseal.com** (API), and is built to move into DurianCloud later. It is
 DurianCloud landscape `raichu`, cluster `raichu-emerald`.
 
 > **Written, not applied.** Nothing here has touched AWS. Only the lead applies
@@ -21,7 +22,8 @@ DurianCloud landscape `raichu`, cluster `raichu-emerald`.
 ```
 terraform/bootstrap/   S3 state bucket + DynamoDB lock (local state)
 terraform/cluster/     VPC (2 AZ, 1 NAT), EKS Auto Mode, IAM, pod identity,
-                       S3 store + backup buckets, SSM generated secrets, ACM cert
+                       S3 store + backup buckets, SSM generated secrets, ACM certs,
+                       Cloudflare DNS for snatcherseal.com
 gitops/bootstrap/      Argo CD helm values + the one root Application
 gitops/clusters/raichu-emerald/   app-of-apps: platform.yaml, nitrite.yaml
 gitops/platform/config/           NodePool, StorageClass, ALB IngressClass, ESO stores
@@ -29,12 +31,13 @@ gitops/nitrite/data/              CNPG, Dragonfly, ExternalSecrets
 gitops/nitrite/values/            per-service values for raichu
 gitops/charts/argon/              stop-gap argon chart
 scripts/               ss (run as the SnatcherSeal AWS user), sync-secrets,
-                       fill-gitops, set-image-tags, argocd-repo-secret
+                       set-image-tags
 ```
 
 ## Rules baked in
 
-- AWS keys only via `fy secret use` (`scripts/ss`); no secret values in git.
+- PUBLIC repo: no secret values and no AWS account id in git. AWS + Cloudflare
+  tokens only via `fy secret use` (`scripts/ss`).
 - Every AWS resource is tagged `durian.cloud/{landscape,platform,mark,cluster,...}`.
   Every pod is labelled `durian.cloud/{landscape,platform,service,module}`.
 - KTMB: reads + seat holds ON with the SnatcherSeal robot account. **The final
