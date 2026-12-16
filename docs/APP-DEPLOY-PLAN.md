@@ -60,6 +60,7 @@ below are the only fence.** They live in reviewed git, and tin never auto-syncs.
 | Booking refunds/reverts in zinc | helium `refunder`, `reverter` | OFF at first sync | demo money only; turn on after the first smoke test |
 | Airwallex | zinc `Payment.Airwallex.Enabled: true`, `Binding: sandbox`, `BaseAddress: https://api-demo.airwallex.com`, **`AllowLive: false`**; argon `AIRWALLEX_ENV=demo` | demo | ruling: demo only |
 | Card payments | zinc `Payment.Card.Enabled/BookingsEnabled: false` | OFF | not launched |
+| Wallet (card-only fork) | zinc `Payment.Wallet.{TopUp,Withdrawal,Purchase}Enabled: false` in values **and** pinned as env in the `zinc` ExternalSecret (zinc defaults them to true) | OFF | owner 2026-12-16: "we dont need wallet anymore". Flags only, no code deleted; admin wallet tools stay. Check: `GET /api/v1/Payment/features` shows every wallet flag false |
 | Email | zinc `Notification.Enabled: false`, `AllowAnyRecipient: false` | OFF | no SMTP yet |
 
 With buyer OFF and reserver ON, the reserver keeps pushing holds onto the
