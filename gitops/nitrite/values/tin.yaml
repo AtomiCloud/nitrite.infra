@@ -76,7 +76,7 @@ appSettings: &appSettings
     pollee:
       namespace: nitrite
       image: ghcr.io/atomicloud/nitrite.helium/nitrite-helium
-      version: v1.22.0 # image-tag:helium (must equal helium.yaml image.tag)
+      version: v1.22.1 # image-tag:helium (must equal helium.yaml image.tag)
       secretRef: helium
       configRef: helium-pollee-config
       authKeyPrefix: HELIUM_ # canonical helium Secret keys (HELIUM_NITRITE_AUTH__*)

@@ -56,7 +56,7 @@ appSettings: &appSettings
 
 image: &image
   repository: ghcr.io/atomicloud/nitrite.helium/nitrite-helium
-  tag: v1.22.0 # image-tag:helium
+  tag: v1.22.1 # image-tag:helium
 
 job: &job
   image: *image
