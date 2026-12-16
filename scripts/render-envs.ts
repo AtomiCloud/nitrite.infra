@@ -39,18 +39,46 @@ function run(cmd: string[], cwd = root): string {
   return p.stdout.toString();
 }
 
-function gitChart(cache: string, repoURL: string, rev: string, path: string): string {
+const at = (o: any, dotted: string): unknown => dotted.split('.').reduce((x, k) => (x == null ? undefined : x[k]), o);
+
+/**
+ * Drop REMOTE dependencies that our values switch off (condition false in the
+ * last value file that sets it). Helm renders nothing for them, so the output
+ * is the same, and CI does not have to pull them (Docker Hub rate-limits and
+ * then 401s GitHub runners for e.g. bitnamicharts/postgresql, which zinc has off).
+ */
+function pruneDisabledRemoteDeps(chart: string, valueFiles: string[]): string[] {
+  const file = join(chart, 'Chart.yaml');
+  const c = Bun.YAML.parse(readFileSync(file, 'utf8')) as any;
+  const values = valueFiles.map((f) => Bun.YAML.parse(readFileSync(f, 'utf8')) as any);
+  const off = (cond?: string) =>
+    !!cond &&
+    cond.split(',').every((k) => {
+      const set = values.map((v) => at(v, k.trim())).filter((x) => x !== undefined);
+      return set.length > 0 && set[set.length - 1] === false;
+    });
+  const dropped = (c.dependencies ?? []).filter((d: any) => !String(d.repository).startsWith('file://') && off(d.condition));
+  if (dropped.length === 0) return [];
+  c.dependencies = c.dependencies.filter((d: any) => !dropped.includes(d));
+  writeFileSync(file, JSON.stringify(c)); // JSON is YAML
+  rmSync(join(chart, 'Chart.lock'), { force: true });
+  return dropped.map((d: any) => d.alias ?? d.name);
+}
+
+function gitChart(cache: string, repoURL: string, rev: string, path: string, valueFiles: string[]): string {
   const dir = join(cache, `${repoURL.replace(/[^A-Za-z0-9]+/g, '_')}@${rev}`);
   if (!existsSync(dir)) run(['git', 'clone', '-q', '--depth', '1', '--branch', rev, repoURL, dir]);
   const chart = join(dir, path);
   if (!existsSync(join(chart, 'charts')) || readdirSync(join(chart, 'charts')).length === 0) {
+    const dropped = pruneDisabledRemoteDeps(chart, valueFiles);
+    if (dropped.length) console.error(`${repoURL}/${path}: not pulling disabled dependencies ${dropped.join(', ')}`);
     // Registries (Docker Hub) rate-limit CI runners (429): retry with backoff.
     for (let i = 1; ; i++) {
       try {
-        run(['helm', 'dependency', 'build', '--skip-refresh', chart]);
+        run(['helm', 'dependency', 'update', '--skip-refresh', chart]);
         break;
       } catch (e) {
-        if (i >= 4 || !/429|Too Many Requests|timeout|EOF/i.test(String(e))) throw e;
+        if (i >= 4 || !/429|Too Many Requests|401|Unauthorized|timeout|EOF/i.test(String(e))) throw e;
         console.error(`helm dependency build: attempt ${i} failed (rate limit?), retrying in ${15 * i}s`);
         Bun.sleepSync(15_000 * i);
       }
@@ -61,7 +89,8 @@ function gitChart(cache: string, repoURL: string, rev: string, path: string): st
 
 function renderSource(src: any, ns: string, cache: string): string {
   if (src.ref && !src.path && !src.chart) return ''; // the $values ref
-  const valueArgs = (src.helm?.valueFiles ?? []).flatMap((f: string) => ['-f', join(root, f.replace(/^\$values\//, ''))]);
+  const valuePaths: string[] = (src.helm?.valueFiles ?? []).map((f: string) => join(root, f.replace(/^\$values\//, '')));
+  const valueArgs = valuePaths.flatMap((f) => ['-f', f]);
   const helm = (chart: string, extra: string[] = []) =>
     run(['helm', 'template', src.helm?.releaseName ?? 'release', chart, '--namespace', ns, ...extra, ...valueArgs]);
   if (src.chart) {
@@ -78,7 +107,7 @@ function renderSource(src: any, ns: string, cache: string): string {
       .map((f) => readFileSync(join(dir, f), 'utf8'))
       .join('\n---\n');
   }
-  return helm(gitChart(cache, src.repoURL, src.targetRevision, src.path));
+  return helm(gitChart(cache, src.repoURL, src.targetRevision, src.path, valuePaths));
 }
 
 export function renderAll(out: string): Record<string, string[]> {
