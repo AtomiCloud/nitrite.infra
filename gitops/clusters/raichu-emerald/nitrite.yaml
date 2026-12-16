@@ -92,8 +92,16 @@ spec:
   destination:
     server: https://kubernetes.default.svc
     namespace: nitrite
+  # Reloader (platform.yaml) stamps this annotation to roll the pods when the
+  # env Secret changes; Argo CD must not revert it (that would roll them again).
+  ignoreDifferences:
+    - group: apps
+      kind: Deployment
+      jqPathExpressions:
+        - .spec.template.metadata.annotations."reloader.stakater.com/last-reloaded-from"
   syncPolicy:
     automated: { prune: true, selfHeal: true }
+    syncOptions: [RespectIgnoreDifferences=true]
 ---
 apiVersion: argoproj.io/v1alpha1
 kind: Application
@@ -194,5 +202,13 @@ spec:
   destination:
     server: https://kubernetes.default.svc
     namespace: nitrite
+  # Reloader (platform.yaml) stamps this annotation to roll the pods when the
+  # env Secret changes; Argo CD must not revert it (that would roll them again).
+  ignoreDifferences:
+    - group: apps
+      kind: Deployment
+      jqPathExpressions:
+        - .spec.template.metadata.annotations."reloader.stakater.com/last-reloaded-from"
   syncPolicy:
     automated: { prune: true, selfHeal: true }
+    syncOptions: [RespectIgnoreDifferences=true]

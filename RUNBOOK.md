@@ -152,10 +152,13 @@ scripts/ss kubectl -n argocd port-forward svc/argocd-server 8080:80   # UI, user
 Order:
 1. `platform-nodes` (−30): the workload NodePool. Argo CD itself runs on the built-in system pool.
 2. Operators (−20): cert-manager, CNPG, ESO, Dragonfly, metrics-server.
-3. barman (−15).
-4. `platform-config` (−10): two secret stores, `aws-ssm` (namespace `nitrite` only) and
-   `aws-ssm-external-dns` (namespace `external-dns` only).
-5. `external-dns` (−5): it writes the four brand CNAMEs once the ALB exists.
+3. barman (−15), and `external-secrets-dns` (−15): a second, namespace-scoped ESO
+   controller with its own IAM role, used only for the external-dns token.
+4. `platform-config` (−10): ClusterSecretStore `aws-ssm` (namespace `nitrite` only,
+   main ESO role = app tree only), and in `external-dns.yaml` the namespaced store
+   for the token (scoped controller, platform tree only).
+5. `external-dns` (−5): it writes the four brand CNAMEs once the ALB exists. `reloader`
+   (−5) rolls zinc/argon when their Secrets change.
 6. `nitrite-data` (0): CNPG, Dragonfly, cache passwords, lithium's `DB_URL`.
 7. The apps. Each service's env Secret is an ExternalSecret inside its own app
    (`gitops/nitrite/secrets/<svc>`, wave −1 of that app). So nothing in an earlier wave waits on Logto.
@@ -193,10 +196,26 @@ The owner stores the ids and secrets: `fy secret set SNATCHERSEAL_LOGTO_*` (name
 
 ```bash
 bun scripts/secrets/import.ts logto
-scripts/tf cluster apply                  # 💸 creates the logto SSM parameters
-scripts/ss kubectl -n nitrite annotate externalsecret --all force-sync=$(date +%s) --overwrite
+scripts/tf cluster apply                  # 💸 replaces the 6 "__UNSET__" placeholders in place
+scripts/refresh-secrets                   # force-sync, wait Ready + FRESH, wait for the zinc/argon rollouts
 git add secrets/ && git commit -m "secrets: logto" && git push
 ```
+
+`scripts/refresh-secrets` returns only once the pods run with the new values:
+1. It force-syncs the ExternalSecrets and waits until each is `Ready` with a
+   `refreshTime` newer than the start.
+2. For zinc and argon, Reloader (`platform.yaml`) rolls the Deployment because their
+   Secrets are labelled `durian.cloud/reload=true`. The script waits for that rollout
+   and fails loudly if Reloader did not act.
+3. helium's CronJobs read the Secret on their next run.
+4. **tin is never rolled automatically.** The script prints the restart command; run
+   it yourself in step 7.
+
+Before this step, argon (site) fails closed at startup and tin/helium fail to get
+M2M tokens. They see an EMPTY Logto client id, never the placeholder. That is
+expected; see `docs/APP-DEPLOY-PLAN.md` G13 for the app follow-ups. The Airwallex
+demo keys work the same way: `import.ts airwallex` → `scripts/tf cluster apply` →
+`scripts/refresh-secrets zinc` (zinc switches Airwallex on once all three are real).
 
 ## 7. tin sync (manual on purpose: it holds real KTMB seats)
 
@@ -264,7 +283,7 @@ other alias names work on this cluster too.
 | Task | Command |
 |---|---|
 | Upgrade an app | `scripts/set-image-tags zinc=<tag>` → commit → push |
-| Change / add a secret | owner `fy secret set <NAME>` → `bun scripts/secrets/import.ts` → `scripts/tf cluster apply` → commit `secrets/` → force-sync the ExternalSecret, restart the pods |
+| Change / add a secret | owner `fy secret set <NAME>` → `bun scripts/secrets/import.ts` → `scripts/tf cluster apply` → `scripts/refresh-secrets [svc…]` → commit `secrets/` |
 | Edit secrets by hand | `sops --config secrets/.sops.yaml secrets/secrets.sops.yaml` (in your own terminal), or decrypt to the gitignored `secrets/secrets.dec.yaml`, edit, `bun scripts/secrets/seal.ts --dec`, delete the .dec file |
 | Add a teammate / CI key | their age public key → `secrets/age.pub` → `bun scripts/secrets/recipients.ts` → commit |
 | Rotate a generated key | `docs/SECRETS.md` §3 |
@@ -321,7 +340,10 @@ scripts/ss aws elbv2 describe-load-balancers --query "LoadBalancers[?VpcId=='$VP
 scripts/ss aws ec2 describe-network-interfaces --filters Name=vpc-id,Values=$VPC Name=status,Values=available --query 'NetworkInterfaces[].NetworkInterfaceId' --output text
 scripts/ss aws ec2 describe-volumes --filters Name=tag:eks:cluster-name,Values=raichu-emerald --query 'Volumes[].VolumeId' --output text
 
-# 5. let Auto Mode drain its nodes, then remove Argo CD + the root app
+# 5. remove the Applications that carry a finalizer while Argo CD still runs
+#    (external-dns: its records are already gone after step 3), let Auto Mode
+#    drain its nodes, then remove Argo CD + the root app
+scripts/ss kubectl -n argocd delete application external-dns --wait
 scripts/ss kubectl delete nodepool nitrite
 scripts/tf platform destroy
 
@@ -356,9 +378,10 @@ order matters: the state of every stack lives in the bucket that is deleted last
    scripts/tf bootstrap apply   -target=aws_s3_bucket.state -var force_destroy_state=true
    scripts/tf bootstrap destroy -var force_destroy_state=true   # bucket (all versions), lock table, KMS key
    ```
-   The KMS key waits 30 days before it is deleted. Before that, check that every
-   `*.sops.yaml` you still need decrypts with a remaining recipient:
-   `SOPS_AGE_KEY_FILE=<that key> sops --config secrets/.sops.yaml decrypt secrets/secrets.sops.yaml >/dev/null`.
+   The KMS key waits 30 days before it is deleted. Before you retire it, prove
+   that BOTH files decrypt with ONLY the surviving age key. The helper strips every AWS
+   credential and blocks instance metadata, so KMS cannot quietly help:
+   `scripts/secrets/prove-decrypt <surviving age key file>`. It must print `ok` for both files.
 
 ---
 

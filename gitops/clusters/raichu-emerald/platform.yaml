@@ -125,6 +125,57 @@ spec:
 apiVersion: argoproj.io/v1alpha1
 kind: Application
 metadata:
+  name: external-secrets-dns
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "-15"
+spec:
+  project: default
+  source:
+    repoURL: https://charts.external-secrets.io
+    chart: external-secrets
+    targetRevision: 2.15.0
+    helm:
+      releaseName: external-secrets-dns
+      # A SECOND, namespace-scoped ESO controller with its OWN pod identity role
+      # (terraform/cluster/pod_identity.tf "eso_external_dns", platform tree only).
+      # It only sees namespace external-dns and only stores with
+      # `spec.controller: external-dns`; the main controller ignores those stores.
+      # CRDs, webhook and cert controller come from the main release (wave -20).
+      valuesObject:
+        installCRDs: false
+        controllerClass: external-dns
+        scopedNamespace: external-dns
+        scopedRBAC: true
+        processClusterStore: false
+        processClusterExternalSecret: false
+        processClusterPushSecret: false
+        processClusterGenerator: false
+        processPushSecret: false
+        webhook:
+          create: false
+        certController:
+          create: false
+        serviceAccount:
+          name: external-secrets-dns
+        podLabels:
+          durian.cloud/landscape: raichu
+          durian.cloud/platform: external-dns
+          durian.cloud/service: external-secrets
+          durian.cloud/module: controller
+        resources:
+          requests: { cpu: 10m, memory: 48Mi }
+          limits: { memory: 128Mi }
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: external-dns
+  syncPolicy:
+    automated: { prune: true, selfHeal: true }
+    syncOptions: [CreateNamespace=true, ServerSideApply=true]
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
   name: dragonfly-operator
   namespace: argocd
   annotations:
@@ -228,6 +279,11 @@ kind: Application
 metadata:
   name: external-dns
   namespace: argocd
+  # Deleting this Application also deletes the controller it deployed (not
+  # the DNS records). Cutover order: replicaCount 0 in Git, verify, THEN delete
+  # (docs/MIGRATION-TO-DURIANCLOUD.md step 7).
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
   annotations:
     argocd.argoproj.io/sync-wave: "-5"
 spec:
@@ -238,6 +294,8 @@ spec:
     targetRevision: 1.24.0 # external-dns v0.24.0
     helm:
       valuesObject:
+        # 1 = running. Set 0 (in Git) to stop it writing DNS before a cutover.
+        replicaCount: 1
         provider:
           name: cloudflare
         env:
@@ -273,3 +331,47 @@ spec:
   syncPolicy:
     automated: { prune: true, selfHeal: true }
     syncOptions: [CreateNamespace=true, ServerSideApply=true]
+---
+# Rolls a Deployment/StatefulSet in namespace nitrite when a Secret it uses
+# CHANGES, but only Secrets labelled durian.cloud/reload=true (zinc, argon). So
+# setting the Logto / Airwallex values later reaches the running pods without a
+# hand restart. tin's Secret is NOT labelled: tin only restarts when a human
+# acts (RUNBOOK 6). Jobs/CronJobs are ignored (they read env on every run).
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: reloader
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "-5"
+spec:
+  project: default
+  source:
+    repoURL: https://stakater.github.io/stakater-charts
+    chart: reloader
+    targetRevision: 2.2.21 # reloader v1.4.25
+    helm:
+      valuesObject:
+        reloader:
+          watchGlobally: false # only its own namespace (nitrite)
+          autoReloadAll: true
+          resourceLabelSelector: durian.cloud/reload=true
+          reloadStrategy: annotations # Argo CD ignores this annotation (nitrite.yaml)
+          ignoreConfigMaps: true
+          ignoreJobs: true
+          ignoreCronJobs: true
+          deployment:
+            labels: # also stamped on the pod template
+              durian.cloud/landscape: raichu
+              durian.cloud/platform: nitrite
+              durian.cloud/service: reloader
+              durian.cloud/module: controller
+            resources:
+              requests: { cpu: 10m, memory: 48Mi }
+              limits: { memory: 128Mi }
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: nitrite
+  syncPolicy:
+    automated: { prune: true, selfHeal: true }
+    syncOptions: [ServerSideApply=true]

@@ -101,10 +101,11 @@ plaintext.
    4. **Copy the derived values EXACTLY** (`zinc.encryption_secret`,
       `tin.encryptor_key`), or encrypted data becomes unreadable. Take them from
       `derived.sops.yaml`; never generate new ones.
-   5. Afterwards, drop our recipients. **First prove that DurianCloud's key decrypts
-      both files on its own**:
-      `SOPS_AGE_KEY_FILE=<durian key> sops --config secrets/.sops.yaml decrypt <file> >/dev/null`.
-      Then:
+   5. Afterwards, drop our recipients. **First prove that BOTH files decrypt with
+      ONLY DurianCloud's key.** The helper strips every AWS credential and blocks
+      instance metadata, so our KMS recipient cannot quietly make the test pass:
+      `scripts/secrets/prove-decrypt <durian age key file>`. It must print `ok` for
+      both files. Then:
       1. Delete our line from `secrets/age.pub`.
       2. Run `bun scripts/secrets/recipients.ts --no-kms`. The plain re-run would keep
          both the old age line and the KMS key.
@@ -131,13 +132,19 @@ plaintext.
    - Brand: **our external-dns** writes the four `snatcherseal.com` CNAMEs (Cloudflare, TTL 60;
      TXT owner `raichu-emerald`, records `_extdns.cname.<name>`). Hand over the
      records AND their ownership in one step:
-     1. **Stop ours in Git, not in the cluster.** The root Application self-heals, so
-        a live `kubectl` change would be reverted, and ours would write DNS again. In ONE
-        commit, delete the `external-dns` Application from
-        `gitops/clusters/raichu-emerald/platform.yaml` (or set its replicas to 0 there).
-        Push, and wait until Argo CD shows it gone. With `policy: sync`, the
-        controller being removed does not delete the records; only a deleted
-        Ingress would.
+     1. **Stop ours through Git, in two commits, and verify in between.** The root
+        Application self-heals, so a live `kubectl` change would be reverted, and ours
+        would write DNS again.
+        1. Commit 1: set `replicaCount: 0` in the `external-dns` Application
+           (`gitops/clusters/raichu-emerald/platform.yaml`) and push. Then verify it is
+           really stopped:
+           `scripts/ss kubectl -n external-dns get deploy external-dns -o jsonpath='{.spec.replicas} {.status.replicas}'`
+           must print `0` (and no pods: `scripts/ss kubectl -n external-dns get pods -l app.kubernetes.io/name=external-dns`).
+        2. Only then (after step 2 below) do commit 2: delete the Application from
+           `platform.yaml`. It carries `resources-finalizer.argocd.argoproj.io`, so Argo CD
+           deletes the (already stopped) Deployment with it instead of orphaning a running one.
+        With `policy: sync`, a stopped or removed controller never deletes records;
+        only a deleted Ingress seen by a RUNNING controller would.
      2. **Hand over ownership with the records.** A TXT-registry controller only
         touches names whose TXT owner matches its own id. If you only delete our TXTs,
         the CNAMEs are left unowned and the new controller may skip them forever.

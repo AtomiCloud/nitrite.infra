@@ -11,9 +11,9 @@
 #             (tin is manual-sync anyway). Never faked: a fake login would
 #             still be sent to KTMB.
 #   OPTIONAL  airwallex.*, logto.*: always created; unset = the placeholder
-#             "__UNSET__". zinc turns Airwallex OFF and leaves the user audience
-#             empty when it sees it (gitops/nitrite/secrets/zinc). Logto
-#             clients just fail to get tokens until the real values are set.
+#             "__UNSET__". The ExternalSecret templates (gitops/nitrite/secrets/)
+#             never pass it on: zinc turns Airwallex OFF and empties the user
+#             audience; argon/tin/helium get EMPTY Logto creds and fail closed.
 #   OPTIONAL  ktmb.proxy: not wired into any ExternalSecret yet (D9).
 #
 # Values sit in the terraform state (encrypted, private, versioned S3 bucket),

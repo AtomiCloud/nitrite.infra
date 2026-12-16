@@ -199,3 +199,32 @@ test('the real repo passes the check (worktree and index)', () => {
   expect(check()).toEqual([]);
   expect(check(repoRoot, join(repoRoot, 'secrets'), { kind: 'index' })).toEqual([]);
 });
+
+describe('review round 2', () => {
+  t('inline comments and odd sops metadata values are caught', () => {
+    const p = join(dir, 'secrets.sops.yaml');
+    const good = readFileSync(p, 'utf8');
+    writeFileSync(p, good.replace(/^(\s+email: ENC\[[^\]]+\])$/m, '$1 # robot@example.test'));
+    expect(check(root, dir).some((e) => e.includes('inline comment'))).toBe(true);
+    writeFileSync(p, good.replace(/lastmodified: .*$/m, 'lastmodified: "hunter2"'));
+    expect(check(root, dir).some((e) => e.includes('lastmodified'))).toBe(true);
+    writeFileSync(p, good.replace(/^(\s+version: ).*$/m, '$1leaked-value'));
+    expect(check(root, dir).some((e) => e.includes('sops.version'))).toBe(true);
+    writeFileSync(p, good);
+    expect(check(root, dir)).toEqual([]);
+  });
+
+  t('prove-decrypt passes with the real recipient and fails with another key', () => {
+    const script = join(repoRoot, 'scripts/secrets/prove-decrypt');
+    const ok = Bun.spawnSync([script, process.env.SOPS_AGE_KEY_FILE!, dir], { stdout: 'pipe', stderr: 'pipe' });
+    expect(ok.exitCode).toBe(0);
+    expect(ok.stdout.toString()).toContain('ok    secrets.sops.yaml');
+    expect(ok.stdout.toString()).toContain('ok    derived.sops.yaml');
+    const other = join(root, 'other-key.txt');
+    Bun.spawnSync(['age-keygen', '-o', other], { stderr: 'pipe' });
+    const bad = Bun.spawnSync([script, other, dir], { stdout: 'pipe', stderr: 'pipe' });
+    expect(bad.exitCode).toBe(1);
+    expect(bad.stdout.toString() + bad.stderr.toString()).not.toContain('robot@example.test');
+    rmSync(other);
+  });
+});

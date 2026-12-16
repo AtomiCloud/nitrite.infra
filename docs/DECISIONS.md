@@ -239,8 +239,16 @@ Target: clean checkout + sops key + AWS creds → `scripts/up` → the whole pla
 - **Restores never mint keys**: generated keys come from `derived.sops.yaml`; without them
   the cluster apply fails, unless `allow_new_generated_secrets` (first build only,
   confirmed by typing `first-build` in `scripts/up`).
-- **Two secret stores**: `aws-ssm` (namespace nitrite, prefix `/nitrite/raichu/`) and
-  `aws-ssm-external-dns` (namespace external-dns, prefix `/platform/raichu-emerald/external-dns/`).
+- **One ESO controller + one IAM role per secret tree** (the IAM role is the boundary,
+  not the store prefix): the main ESO's role reads only `/nitrite/raichu/*` (ClusterSecretStore
+  `aws-ssm`, namespace nitrite). A second, namespace-scoped ESO (`external-secrets-dns`,
+  controller class `external-dns`) with its own role reads only
+  `/platform/raichu-emerald/external-dns/*`. No `ssm:DescribeParameters` (it cannot be
+  path-scoped; `find` is unused).
+- **Activation without hand restarts**: Reloader rolls zinc/argon when their (labelled)
+  Secrets change; `scripts/refresh-secrets` waits for fresh data and the rollouts. tin is
+  never auto-rolled (fence). argon/tin/helium get EMPTY Logto creds for the placeholder
+  and fail closed (G13).
   Each service's ExternalSecret lives in its consumer app (wave −1 there), never in
   nitrite-data, so a post-Logto key cannot block an earlier wave.
 - **Guards**: `check.ts` runs on the worktree, the staged index (pre-commit) and every
@@ -251,3 +259,13 @@ Target: clean checkout + sops key + AWS creds → `scripts/up` → the whole pla
   D7 ("no account ids in git"). The key exists either way; turning it on is one
   command (RUNBOOK §3). Recommendation: turn it on. An AWS account id is an
   identifier, not a credential, and KMS gives a second way in if the age key is lost.
+
+## D17 Accepted risks — DECIDED (lead, PR 3 review, 2026-12-16)
+
+Known, written down on purpose, no code change for now:
+
+| Risk | Why it is accepted | What would close it |
+|---|---|---|
+| **S3 backup listing**: each database role (`zinc-maindb`, `lithium-maindb`) can list the OTHER database's object NAMES in the shared backup bucket. `s3:ListBucket` uses `StringLikeIfExists` on `s3:prefix` because barman's HeadBucket check sends no prefix, and a strict condition would 403 it and break WAL archiving | Object reads/writes ARE scoped to `cnpg/<db>/*`; names leak no data; this is a starter cluster and both databases are ours | One backup bucket per database |
+| **EKS API endpoint is public by default** (`public_access_cidrs = ["0.0.0.0/0"]`) | Every call still needs IAM auth (API-only access entries); the operator IPs are not fixed yet | Set `public_access_cidrs` in the gitignored `terraform.tfvars` (RUNBOOK 2 notes) |
+| **Logto admin, apps and roles stay manual** (RUNBOOK 6) | The first admin must sign up in the console, and the Management API needs an M2M app only that admin can create | `bootstrap.enable` in the lithium chart with an M2M key in SOPS (SECRETS §5) |

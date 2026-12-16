@@ -39,6 +39,7 @@ const BANNED_RULE_KEYS = [
   'unencrypted_comment_regex',
   'mac_only_encrypted',
 ];
+const ISO_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$/;
 const SOPS_META_KEYS = new Set(['age', 'kms', 'lastmodified', 'mac', 'version', 'unencrypted_suffix']);
 // First apply + boot needs these (terraform/cluster/secrets.tf header).
 export const REQUIRED_KEYS = ['cloudflare.dns_token', 'ktmb.email', 'ktmb.password', 'ktmb.request_signature', 'ktmb.contact_number'];
@@ -83,7 +84,13 @@ export function checkSopsText(text: string, label: string): string[] {
   const errors: string[] = [];
   for (const [i, line] of text.split('\n').entries()) {
     const c = line.match(/^\s*#(.*)$/);
-    if (c && !/^ENC\[/.test(c[1]!.trim())) errors.push(`${label}:${i + 1}: comment is NOT encrypted`);
+    if (c) {
+      if (!/^ENC\[/.test(c[1]!.trim())) errors.push(`${label}:${i + 1}: comment is NOT encrypted`);
+      continue;
+    }
+    // Inline comment (`key: value # note`). SOPS never writes one: ciphertext,
+    // base64 age blocks, ARNs and timestamps contain no whitespace-then-#.
+    if (/\s#/.test(line)) errors.push(`${label}:${i + 1}: inline comment (plaintext) is not allowed`);
   }
   let doc: Record<string, unknown>;
   try {
@@ -98,6 +105,13 @@ export function checkSopsText(text: string, label: string): string[] {
   // sops writes the default `unencrypted_suffix: _unencrypted`; any other value or
   // rule is rejected (and a key that used the suffix would fail the leaf check).
   if ('unencrypted_suffix' in meta && meta.unencrypted_suffix !== '_unencrypted') errors.push(`${label}: sops.unencrypted_suffix changed from the default`);
+  // Every remaining metadata value has a fixed shape, so nothing else can hide there.
+  if (!ISO_TIME.test(String(meta.lastmodified))) errors.push(`${label}: sops.lastmodified is not a timestamp`);
+  if (!/^\d+\.\d+\.\d+$/.test(String(meta.version))) errors.push(`${label}: sops.version is not a version`);
+  const ageList = meta.age ?? [];
+  const kmsList = meta.kms ?? [];
+  if (!Array.isArray(ageList) || !Array.isArray(kmsList)) errors.push(`${label}: sops.age / sops.kms must be lists`);
+  else if (ageList.length + kmsList.length === 0) errors.push(`${label}: no recipients in sops metadata`);
   for (const [i, a] of ((meta.age ?? []) as Record<string, unknown>[]).entries()) {
     const keys = Object.keys(a ?? {}).sort().join(',');
     if (keys !== 'enc,recipient' || !/^age1[0-9a-z]{58}$/.test(String(a.recipient)) || !AGE_BLOCK.test(String(a.enc))) {
@@ -108,6 +122,8 @@ export function checkSopsText(text: string, label: string): string[] {
     const ok =
       /^arn:aws[a-z-]*:kms:[a-z0-9-]+:\d{12}:(key|alias)\/.+$/.test(String(k?.arn)) &&
       /^[A-Za-z0-9+/=]+$/.test(String(k?.enc)) &&
+      (k?.created_at === undefined || ISO_TIME.test(String(k.created_at))) &&
+      (k?.aws_profile === undefined || k.aws_profile === '') &&
       Object.keys(k ?? {}).every((x) => ['arn', 'enc', 'created_at', 'aws_profile'].includes(x));
     if (!ok) errors.push(`${label}: sops.kms[${i}] is not a plain KMS entry`);
   }

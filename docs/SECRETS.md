@@ -12,8 +12,10 @@ secrets/secrets.sops.yaml   USER secrets, <ns>.<key>, encrypted to age (+ KMS), 
    v
 SSM SecureString /nitrite/raichu/<service>/<KEY>          (terraform/cluster/secrets.tf + ssm.tf)
              /platform/raichu-emerald/external-dns/CF_API_TOKEN
-   │  External Secrets: store aws-ssm (ns nitrite only, prefix /nitrite/raichu/)
-   │                    store aws-ssm-external-dns (ns external-dns only, its own prefix)
+   │  External Secrets, ONE controller + ONE IAM role per tree:
+   │    main ESO (role: /nitrite/raichu/* only)  -> ClusterSecretStore aws-ssm (ns nitrite only)
+   │    scoped ESO "external-secrets-dns" (role: /platform/raichu-emerald/external-dns/* only)
+   │                                            -> SecretStore aws-ssm in ns external-dns
    v
 k8s Secret <service> in namespace nitrite (external-dns: cloudflare-dns) -> envFrom
 (each service's ExternalSecret lives in its own Argo CD app: gitops/nitrite/secrets/<svc>)
@@ -103,13 +105,17 @@ The fy secret name is always `SNATCHERSEAL_<NAMESPACE>_<KEY>`. The terraform var
     unless all three demo values are real (zinc then skips its Airwallex checks).
     It also leaves `ATOMI_Auth__Settings__UserAudience` empty (user-token sync is
     rejected with a warning until Logto exists).
-  - argon starts, and sign-in fails until the Logto site app exists.
-  - tin and helium start, and their M2M token requests fail until the Logto M2M apps exist.
+  - argon, tin, helium: the template turns `__UNSET__` into an EMPTY value, so the
+    placeholder never reaches Logto client code. They fail CLOSED with a clear error until
+    the Logto apps exist: argon at startup (env schema), tin's token client at startup,
+    each helium job at run time. App follow-ups: `docs/APP-DEPLOY-PLAN.md` G13.
 - **optional**: `ktmb.proxy` is not wired into any ExternalSecret yet (D9).
 
 Setting an optional key later: run `bun scripts/secrets/import.ts <ns>`, then
-`scripts/tf cluster apply`. The parameter is updated in place; then force-sync the
-ExternalSecret and restart the pods.
+`scripts/tf cluster apply`. The parameter is updated in place. Then `scripts/refresh-secrets`
+waits for fresh data and for the Reloader rollouts of zinc and argon (tin: by hand, RUNBOOK 7).
+argon, tin and helium never see the placeholder: their templates turn `__UNSET__` into
+an EMPTY value, so they fail closed with a clear error (APP-DEPLOY-PLAN G13).
 
 ## 2. MACHINE secrets (`secrets/derived.sops.yaml`)
 
