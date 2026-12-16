@@ -24,6 +24,7 @@ The infra repo is public; Argo CD needs no credentials for it (D7).
 | `SNATCHERSEAL_KTMB_EMAIL` | `tin/KTMB_EMAIL` | tin `ATOMI_ENRICHER__EMAIL` + `ATOMI_POOL__LOGINS[0].email` |
 | `SNATCHERSEAL_KTMB_PASSWORD` | `tin/KTMB_PASSWORD` | tin `ATOMI_ENRICHER__PASSWORD` + `ATOMI_POOL__LOGINS[0].password` |
 | `SNATCHERSEAL_KTMB_REQUEST_SIGNATURE` | `tin/ATOMI_KTMB__REQUESTSIGNATURE` | tin. KTMB web-app constant; helium already ships one in its public config, so the lead can supply it |
+| `SNATCHERSEAL_KTMB_CONTACT_NUMBER` | `tin/ATOMI_BUYER__CONTACTNUMBER` | tin buyer: the contact phone KTMB puts on each booking. tin requires it only when the buyer runs, but it must exist before the first sync (ESO fails the whole `tin` Secret on a missing key). Never committed (tin PR 22) |
 | `SNATCHERSEAL_AIRWALLEX_DEMO_CLIENT_ID` | `zinc/ATOMI_Payment__Airwallex__ClientId` | zinc (demo account only) |
 | `SNATCHERSEAL_AIRWALLEX_DEMO_API_KEY` | `zinc/ATOMI_Payment__Airwallex__ApiKey` | zinc |
 | `SNATCHERSEAL_AIRWALLEX_DEMO_WEBHOOK_KEY` | `zinc/ATOMI_Payment__Airwallex__WebhookKey` | zinc (≥ 16 chars) |
@@ -78,6 +79,7 @@ versioned S3 bucket). That is the accepted trade-off for not handling them by ha
 - **tin** (Secret `tin`): `ATOMI_CACHE__MAIN__PASSWORD`, `ATOMI_CACHE__STREAM__PASSWORD`,
   `ATOMI_CACHE__LIVE__PASSWORD`, `ATOMI_ENCRYPTOR__KEY`, `ATOMI_ENRICHER__EMAIL`,
   `ATOMI_ENRICHER__PASSWORD`, `ATOMI_POOL__LOGINS`, `ATOMI_KTMB__REQUESTSIGNATURE`,
+  `ATOMI_BUYER__CONTACTNUMBER`,
   `NITRITE_AUTH__{TOKEN_ENDPOINT,CLIENT_ID,CLIENT_SECRET,RESOURCE,SCOPES,TIMEOUT_SECONDS}`,
   `ATOMI_BUYER__PAYENABLED=false` (pinned fence).
 - **helium** (Secret `helium`): `ATOMI_KV__LIVE__PASSWORD`, `HELIUM_NITRITE_AUTH__*` (6;
