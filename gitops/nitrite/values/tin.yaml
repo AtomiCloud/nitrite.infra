@@ -184,4 +184,12 @@ ktmbcostbackfill:
   enabled: false
   fullnameOverride: tin-ktmbcostbackfill
 spawner:
+  # Same settings as every other module (<<: *common): the prober Jobs it
+  # creates COPY its container (env, config volume, image). Without this the
+  # chart defaults apply: landscape lapras, STATE at tin-statecache-master,
+  # a localhost Logto endpoint and image 1.16.0, so the probers would run
+  # without our fences (prober.dryRun) and without cache.STATE.
+  <<: *common
   enabled: false
+  fullnameOverride: tin-spawner
+  command: ["/app/nitrite-tin", "spawner"]
