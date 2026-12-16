@@ -6,9 +6,57 @@
 #   zinc-streamcache zinc Cache.STREAM + tin STREAM     durable signals (queues): snapshot to a PVC
 #   tin-livecache    tin cache.LIVE + helium kv.live    live availability + pub/sub: snapshot to a PVC
 #   tin-statecache   tin cache.STATE                    durable state, NON-evicting: snapshot every minute to a PVC
+#   (the three persistent ones keep only their newest 2 snapshot generations: pruner ConfigMap below)
 #
 # Passwords come from the generated Secrets nitrite-cache-passwords and
 # nitrite-statecache-password (secrets.yaml).
+---
+# Snapshot retention for the persistent stores (tin-livecache, zinc-streamcache,
+# tin-statecache). Dragonfly's default dbfilename dump-{timestamp} writes every
+# snapshot as its own generation and never deletes old ones, so the PVC fills.
+# A FIXED name (--dbfilename=dump) is not safe: a save renames the new shard
+# over the old one before the summary, and a kill between the two renames
+# leaves a mismatched pair whose shard the loader skips SILENTLY.
+# Timestamped generations are crash-safe (a half-published generation has no
+# summary yet, so a restart loads the previous complete one), so we keep them
+# and prune: a sidecar keeps the NEWEST 2 complete generations (summary
+# present) and deletes older dump-<ts>-* sets. It never touches *.tmp or
+# anything newer than the cutoff. Disk: 2 generations + 1 in progress.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: dragonfly-snapshot-pruner
+  namespace: nitrite
+data:
+  prune.sh: |
+    cd "$DIR" || exit 1
+    gens() { ls -1 | sed -nE "s/^(dump-[0-9T:-]+)-($1)\.dfs\$/\1/p" | sort -u; }
+    cutoff=$(gens summary | tail -n 2 | head -n 1)
+    [ -n "$cutoff" ] || exit 0
+    gens 'summary|[0-9]{4}' | while read -r gen; do
+      [ "$gen" = "$cutoff" ] && continue
+      [ "$(printf '%s\n%s\n' "$gen" "$cutoff" | sort | head -n 1)" = "$gen" ] || continue
+      rm -f -- "$gen"-summary.dfs "$gen"-[0-9][0-9][0-9][0-9].dfs && echo "pruned $gen"
+    done
+  loop.sh: |
+    trap 'exit 0' TERM INT
+    while :; do
+      sh /pruner/prune.sh || echo "prune failed; retrying in 60s" >&2
+      sleep 60 & wait $!
+    done
+  # tin-statecache only, once: it first ran with --dbfilename=dump. Rename that
+  # fixed-name set to a timestamped generation (from the summary's mtime, so a
+  # re-run after an interruption picks the same name) so the default loader
+  # finds it. Shards first, summary last. No fixed-name summary = no-op.
+  migrate-fixed-name.sh: |
+    cd "$DIR" || exit 1
+    [ -f dump-summary.dfs ] || { echo "no fixed-name snapshot: nothing to migrate"; exit 0; }
+    ts=$(date -u -r dump-summary.dfs +%Y-%m-%dT%H:%M:%S)
+    for f in dump-[0-9][0-9][0-9][0-9].dfs; do
+      [ -e "$f" ] && mv -- "$f" "dump-$ts-${f#dump-}"
+    done
+    mv -- dump-summary.dfs "dump-$ts-summary.dfs"
+    echo "migrated the fixed-name snapshot to dump-$ts-*"
 ---
 apiVersion: dragonflydb.io/v1alpha1
 kind: Dragonfly
@@ -67,6 +115,28 @@ spec:
       resources:
         requests:
           storage: 1Gi
+  # Snapshot retention (ConfigMap dragonfly-snapshot-pruner above).
+  additionalVolumes:
+    - name: snapshot-pruner
+      configMap: { name: dragonfly-snapshot-pruner }
+  additionalContainers:
+    - name: snapshot-pruner
+      image: docker.dragonflydb.io/dragonflydb/dragonfly:v2.2.0 # same image as Dragonfly: sh, GNU sed/sort
+      command: ["sh", "/pruner/loop.sh"]
+      env: [{ name: DIR, value: /dragonfly/snapshots }]
+      volumeMounts:
+        - { name: df, mountPath: /dragonfly/snapshots } # the operator's snapshot PVC
+        - { name: snapshot-pruner, mountPath: /pruner, readOnly: true }
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 999 # dfly: the snapshot dir is group dfly, writable (setgid)
+        runAsGroup: 999
+        allowPrivilegeEscalation: false
+        readOnlyRootFilesystem: true
+        capabilities: { drop: [ALL] }
+      resources:
+        requests: { cpu: 5m, memory: 16Mi }
+        limits: { memory: 32Mi }
   resources:
     requests: { cpu: 50m, memory: 320Mi }
     limits: { memory: 448Mi }
@@ -101,6 +171,28 @@ spec:
       resources:
         requests:
           storage: 1Gi
+  # Snapshot retention (ConfigMap dragonfly-snapshot-pruner above).
+  additionalVolumes:
+    - name: snapshot-pruner
+      configMap: { name: dragonfly-snapshot-pruner }
+  additionalContainers:
+    - name: snapshot-pruner
+      image: docker.dragonflydb.io/dragonflydb/dragonfly:v2.2.0 # same image as Dragonfly: sh, GNU sed/sort
+      command: ["sh", "/pruner/loop.sh"]
+      env: [{ name: DIR, value: /dragonfly/snapshots }]
+      volumeMounts:
+        - { name: df, mountPath: /dragonfly/snapshots } # the operator's snapshot PVC
+        - { name: snapshot-pruner, mountPath: /pruner, readOnly: true }
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 999 # dfly: the snapshot dir is group dfly, writable (setgid)
+        runAsGroup: 999
+        allowPrivilegeEscalation: false
+        readOnlyRootFilesystem: true
+        capabilities: { drop: [ALL] }
+      resources:
+        requests: { cpu: 5m, memory: 16Mi }
+        limits: { memory: 32Mi }
   resources:
     requests: { cpu: 50m, memory: 320Mi }
     limits: { memory: 448Mi }
@@ -108,10 +200,9 @@ spec:
 # tin STATE: durable state (seat claims, pay markers, outbox; tin PR 20 reads
 # cache.STATE). NOT a cache: no --cache_mode, so at maxmemory writes are
 # REFUSED, never evicted. Snapshot every minute to a PVC (at most ~1 min of
-# writes at risk if the pod dies). --dbfilename=dump: ONE fixed name, so each
-# save replaces the last (Dragonfly writes dump-*.dfs.tmp and renames it only
-# when the save completes; restart loads it). The default dump-{timestamp}
-# keeps every snapshot and fills the PVC.
+# writes at risk if the pod dies). Timestamped generations + the pruner
+# sidecar (see the ConfigMap at the top), like the other two. It first ran with
+# --dbfilename=dump: the initContainer renames that set once so it is loaded.
 apiVersion: dragonflydb.io/v1alpha1
 kind: Dragonfly
 metadata:
@@ -133,7 +224,25 @@ spec:
     passwordFromSecret:
       name: nitrite-statecache-password
       key: STATECACHE
-  args: ["--maxmemory=300mb", "--proactor_threads=1", "--dbfilename=dump"]
+  args: ["--maxmemory=300mb", "--proactor_threads=1"]
+  initContainers:
+    - name: migrate-fixed-name-snapshot
+      image: docker.dragonflydb.io/dragonflydb/dragonfly:v2.2.0
+      command: ["sh", "/pruner/migrate-fixed-name.sh"]
+      env: [{ name: DIR, value: /dragonfly/snapshots }]
+      volumeMounts:
+        - { name: df, mountPath: /dragonfly/snapshots }
+        - { name: snapshot-pruner, mountPath: /pruner, readOnly: true }
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 999
+        runAsGroup: 999
+        allowPrivilegeEscalation: false
+        readOnlyRootFilesystem: true
+        capabilities: { drop: [ALL] }
+      resources:
+        requests: { cpu: 5m, memory: 16Mi }
+        limits: { memory: 32Mi }
   snapshot:
     cron: "* * * * *"
     persistentVolumeClaimSpec:
@@ -142,6 +251,28 @@ spec:
       resources:
         requests:
           storage: 1Gi
+  # Snapshot retention (ConfigMap dragonfly-snapshot-pruner above).
+  additionalVolumes:
+    - name: snapshot-pruner
+      configMap: { name: dragonfly-snapshot-pruner }
+  additionalContainers:
+    - name: snapshot-pruner
+      image: docker.dragonflydb.io/dragonflydb/dragonfly:v2.2.0 # same image as Dragonfly: sh, GNU sed/sort
+      command: ["sh", "/pruner/loop.sh"]
+      env: [{ name: DIR, value: /dragonfly/snapshots }]
+      volumeMounts:
+        - { name: df, mountPath: /dragonfly/snapshots } # the operator's snapshot PVC
+        - { name: snapshot-pruner, mountPath: /pruner, readOnly: true }
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 999 # dfly: the snapshot dir is group dfly, writable (setgid)
+        runAsGroup: 999
+        allowPrivilegeEscalation: false
+        readOnlyRootFilesystem: true
+        capabilities: { drop: [ALL] }
+      resources:
+        requests: { cpu: 5m, memory: 16Mi }
+        limits: { memory: 32Mi }
   resources:
     requests: { cpu: 50m, memory: 320Mi }
     limits: { memory: 448Mi }
