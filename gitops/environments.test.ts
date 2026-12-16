@@ -152,8 +152,63 @@ describe('staging tin', () => {
     expect(v.buyer.enabled).toBeUndefined();
     expect(JSON.stringify(v)).not.toContain('payEnabled');
   });
-  test('the reserver has its one-line toggle', () => {
-    expect([0, 1]).toContain(v.reserver.replicaCount);
+});
+
+describe('KTMB: one session per account (owner 2026-12-16: prod is the test bed until launch)', () => {
+  const base = Bun.YAML.parse(read('gitops/nitrite/values/tin.yaml')) as any;
+  const stg = Bun.YAML.parse(read('gitops/nitrite-staging/values/tin.yaml')) as any;
+  const LOGIN_MODULES = ['enricher', 'loginer', 'poller', 'reserver'];
+  // key NAMES are plaintext in a sops file; no key needed
+  const sops = Bun.YAML.parse(read('secrets/secrets.sops.yaml')) as any;
+  const prodSealed = sops.ktmb_prod?.email !== undefined && sops.ktmb_prod?.password !== undefined;
+
+  test('each env has ONE switch that drives every login module', () => {
+    for (const [name, vals] of [['prod', base], ['staging', stg]] as const) {
+      expect([0, 1]).toContain(vals.ktmbLoginReplicas);
+      for (const m of LOGIN_MODULES) expect({ name, m, r: vals[m].replicaCount }).toEqual({ name, m, r: vals.ktmbLoginReplicas });
+    }
+    expect(read('gitops/nitrite/values/tin.yaml')).toMatch(/^ktmbLoginReplicas: &ktmbLogin [01]$/m);
+    expect(read('gitops/nitrite-staging/values/tin.yaml')).toMatch(/^ktmbLoginReplicas: &ktmbLogin [01]$/m);
+  });
+
+  test('never both envs on the current account: staging stays OFF until ktmb_prod.* is sealed', () => {
+    if (!prodSealed) expect(stg.ktmbLoginReplicas).toBe(0);
+  });
+
+  test('the tin Secret turns "__UNSET__" into NO login (exactly [] and an empty enricher)', () => {
+    const es = docs('gitops/nitrite/secrets/tin/externalsecret.yaml').find((d) => d.kind === 'ExternalSecret');
+    const d = es.spec.target.template.data;
+    expect(d.ATOMI_POOL__LOGINS).toContain('{{ else }}[]{{ end }}');
+    expect(d.ATOMI_POOL__LOGINS).toContain('(ne .ktmbEmail "__UNSET__")');
+    expect(d.ATOMI_ENRICHER__EMAIL).toBe('{{ if ne .ktmbEmail "__UNSET__" }}{{ .ktmbEmail }}{{ end }}');
+    expect(d.ATOMI_ENRICHER__PASSWORD).toBe('{{ if ne .ktmbPassword "__UNSET__" }}{{ .ktmbPassword }}{{ end }}');
+  });
+
+  // GATE: from this tin release on, the loginer's reconcile LOGS OUT accounts it
+  // drops (launch swap: prod moves off the current account) and drains an empty
+  // pool; older tin never logs out. Set it when tagged (tin PR 29); from then on
+  // CI refuses a prod or staging tin pin below it.
+  const TIN_DRAIN_RELEASE: string | undefined = undefined;
+  const older = (a: string, b: string) => {
+    const n = (v: string) => v.replace(/^v/, '').split('.').map(Number);
+    const [x, y] = [n(a), n(b)];
+    for (let i = 0; i < 3; i++) if ((x[i] ?? 0) !== (y[i] ?? 0)) return (x[i] ?? 0) < (y[i] ?? 0);
+    return false;
+  };
+  test.skipIf(TIN_DRAIN_RELEASE === undefined)('tin is pinned at or above the drain release in both envs', () => {
+    for (const rel of ['gitops/nitrite/values/tin.yaml', 'gitops/nitrite-staging/values/tin.yaml']) {
+      const tag = read(rel).match(/^\s*tag: (\S+) # image-tag:tin\b/m)![1]!;
+      expect({ rel, tag, older: older(tag, TIN_DRAIN_RELEASE!) }).toEqual({ rel, tag, older: false });
+    }
+  });
+
+  test('the tin Secret turns "__UNSET__" into NO login (empty pool, empty enricher)', () => {
+    const es = docs('gitops/nitrite/secrets/tin/externalsecret.yaml').find((d) => d.kind === 'ExternalSecret');
+    const d = es.spec.target.template.data;
+    expect(d.ATOMI_POOL__LOGINS).toContain('{{ else }}[]{{ end }}');
+    expect(d.ATOMI_POOL__LOGINS).toContain('(ne .ktmbEmail "__UNSET__")');
+    expect(d.ATOMI_ENRICHER__EMAIL).toBe('{{ if ne .ktmbEmail "__UNSET__" }}{{ .ktmbEmail }}{{ end }}');
+    expect(d.ATOMI_ENRICHER__PASSWORD).toBe('{{ if ne .ktmbPassword "__UNSET__" }}{{ .ktmbPassword }}{{ end }}');
   });
 });
 
@@ -212,6 +267,19 @@ describe.skipIf(!R || !existsSync(join(R ?? '', 'staging')))('rendered envs', ()
       'ScheduledBackup/lithium-maindb-daily',
       'ScheduledBackup/zinc-maindb-daily',
     ]);
+  });
+
+  test('tin replicas follow each env\'s switch; cdc always runs', () => {
+    const reps = (env: 'prod' | 'staging') =>
+      Object.fromEntries(
+        rendered(env)
+          .filter(({ app }) => app.endsWith('tin.yaml'))
+          .flatMap(({ text }) => docsOf(text).filter((d) => ['Deployment', 'StatefulSet'].includes(d.kind)).map((d) => [d.metadata.name, d.spec.replicas])),
+      );
+    for (const [env, rel] of [['prod', 'gitops/nitrite/values/tin.yaml'], ['staging', 'gitops/nitrite-staging/values/tin.yaml']] as const) {
+      const sw = (Bun.YAML.parse(read(rel)) as any).ktmbLoginReplicas;
+      expect({ env, reps: reps(env) }).toEqual({ env, reps: { 'tin-cdc': 1, 'tin-enricher': sw, 'tin-loginer': sw, 'tin-poller': sw, 'tin-reserver': sw } });
+    }
   });
 
   test('staging tin: no buyer, the same worker modules as prod', () => {

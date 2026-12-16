@@ -115,6 +115,13 @@ common: &common
     requests: { cpu: 10m, memory: 48Mi }
     limits: { cpu: 250m, memory: 256Mi }
 
+# KTMB-LOGIN SWITCH: replicas of every module that logs in to KTMB or needs a
+# pool token (enricher, loginer, poller, reserver). PROD = 1: until launch prod
+# is the test bed on ktmb.* (the current account). KTMB allows ONE session per
+# account, so STAGING has its own switch at 0 until the launch swap
+# (gitops/nitrite-staging/values/tin.yaml; RUNBOOK "Launch swap").
+ktmbLoginReplicas: &ktmbLogin 1
+
 # ---------------- ON ----------------
 cdc:
   <<: *common
@@ -128,28 +135,28 @@ poller:
   enabled: true
   fullnameOverride: tin-poller
   command: ["/app/nitrite-tin", "poller"]
-  replicaCount: 1
+  replicaCount: *ktmbLogin
 
 enricher:
   <<: *common
   enabled: true
   fullnameOverride: tin-enricher
   command: ["/app/nitrite-tin", "enricher"]
-  replicaCount: 1
+  replicaCount: *ktmbLogin
 
 loginer:
   <<: *common
   enabled: true
   fullnameOverride: tin-loginer
   command: ["/app/nitrite-tin", "loginer"]
-  replicaCount: 1
+  replicaCount: *ktmbLogin
 
 reserver:
   <<: *common
   enabled: true
   fullnameOverride: tin-reserver
   command: ["/app/nitrite-tin", "reserver"]
-  replicaCount: 1
+  replicaCount: *ktmbLogin
   appSettings:
     <<: *appSettings
     ktmb:

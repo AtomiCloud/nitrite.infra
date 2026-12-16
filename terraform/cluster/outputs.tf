@@ -94,5 +94,5 @@ output "derived_secrets" {
 
 output "prod_ktmb_account" {
   description = "Which KTMB login PROD tin uses (no values). Staging always uses ktmb.*."
-  value       = local.ktmb_prod_on ? "ktmb_prod (prod's own account)" : "ktmb (shared with staging until ktmb_prod.email + password are sealed)"
+  value       = local.ktmb_prod_on ? "ktmb_prod (prod's own account)" : "ktmb (the current account: prod is the test bed until launch; staging KTMB modules must stay off)"
 }

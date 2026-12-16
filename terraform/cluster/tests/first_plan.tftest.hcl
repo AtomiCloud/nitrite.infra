@@ -218,7 +218,7 @@ run "missing_cloudflare_token_fails" {
 }
 
 # ---- KTMB per environment (owner, !A98) ----
-# Default: ktmb_prod.* unset -> prod keeps the current (staging) account.
+# Default (until launch): ktmb_prod.* unset -> prod keeps the current account (test bed).
 run "prod_ktmb_falls_back_to_the_current_account" {
   command = plan
   variables {
@@ -233,8 +233,8 @@ run "prod_ktmb_falls_back_to_the_current_account" {
     error_message = "until ktmb_prod.* is sealed, prod must keep the current account (no outage)"
   }
   assert {
-    condition     = startswith(output.prod_ktmb_account, "ktmb (shared")
-    error_message = "the output must say prod still shares the account"
+    condition     = startswith(output.prod_ktmb_account, "ktmb (the current account")
+    error_message = "the output must say prod uses the current account (test bed until launch)"
   }
 }
 

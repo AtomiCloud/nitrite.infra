@@ -285,6 +285,8 @@ The Airwallex demo keys still come from SOPS: `import.ts airwallex` → `scripts
 ```bash
 # In the Argo CD UI: nitrite-tin -> App Diff. Confirm in the diff:
 #   - Deployments: tin-cdc, tin-poller, tin-enricher, tin-loginer; StatefulSet tin-reserver
+#     (STAGING until launch: loginer/enricher/poller/reserver at replicas 0, only tin-cdc:
+#     ktmbLoginReplicas, "Environments")
 #   - NO tin-buyer, tin-terminator, tin-recoverer, tin-withdrawer
 #   - ConfigMap tin-*-config: buyer.payEnabled: false
 # then press Sync.
@@ -359,8 +361,8 @@ there, then prod.**
 | Postgres / Dragonfly | own; daily backups | own; **no backups** (disposable) |
 | Logto | own, provisioner run, sign-up closed | own, own provisioner run, sign-up closed |
 | Ticket bucket | `…-raichu-store` | `…-raichu-staging-store` |
-| Airwallex | DEMO until launch (live: launch PR, `airwallex.live_*`, owner only) | DEMO, permanently |
-| KTMB login | `ktmb_prod.*` once sealed, else `ktmb.*` (see below) | `ktmb.*` (the current account) |
+| Airwallex | sandbox (DEMO) until launch, then live (launch PR, `airwallex.live_*`, owner only). The webhook stays on prod's `api.` host | the same sandbox keys, permanently |
+| KTMB login (ONE session per account: never shared) | until launch: `ktmb.*` (the current account; prod is the test bed). At launch: `ktmb_prod.*` | OFF until launch (`ktmbLoginReplicas: 0`); after the launch swap: `ktmb.*` |
 | tin | manual sync, buyer + pay OFF | manual sync, buyer + pay OFF |
 
 **Promotion.** Files under `gitops/nitrite/**` are the base of BOTH envs, so a change there
@@ -381,24 +383,56 @@ curl -fsSI https://staging.snatcherseal.com | head -1
 ```
 
 **Staging tin.** Manual sync, like prod (`nitrite-staging-tin`; same App Diff check as step 7).
-The reserver has ONE toggle: `reserver.replicaCount` in `gitops/nitrite-staging/values/tin.yaml`
-(1 = on, 0 = off). Commit, push, sync `nitrite-staging-tin` by hand.
+Until launch its KTMB-login modules (loginer, enricher, poller, reserver) are OFF: one switch,
+`ktmbLoginReplicas: 0` in `gitops/nitrite-staging/values/tin.yaml`; `tin-cdc` runs. CI refuses
+1 while `ktmb_prod.*` is not sealed (both envs would be on the current account).
 
-**KTMB accounts (owner, !A98).** Staging logs in with `ktmb.*` (the current robot account).
-Prod gets its own, different account, `ktmb_prod.*`. **The switch:**
+**KTMB accounts. Rule: ONE KTMB account per env, never shared.** KTMB allows ONE session per
+account: a second login is rejected ("Not allow multiple login") while the first session is
+live. Scaling a pod to 0 does NOT log it out; only an explicit logout frees the account.
 
-1. Owner: `fy secret set SNATCHERSEAL_KTMB_PROD_EMAIL` and `fy secret set SNATCHERSEAL_KTMB_PROD_PASSWORD`.
-2. `bun scripts/secrets/import.ts ktmb_prod` → `scripts/tf cluster plan`: exactly
-   `aws_ssm_parameter.user["tin/KTMB_EMAIL"]` and `["tin/KTMB_PASSWORD"]` change, and output
-   `prod_ktmb_account` says `ktmb_prod (prod's own account)` → apply → commit `secrets/`.
-3. `scripts/refresh-secrets tin` (prod), then restart prod tin by hand (tin is never auto-rolled):
-   `scripts/ss kubectl -n nitrite rollout restart deploy/tin-enricher deploy/tin-loginer sts/tin-reserver`.
+**Until launch (owner, 2026-12-16): PROD is the test bed.**
+- Prod: Airwallex sandbox + `ktmb.*` (the CURRENT robot account). `ktmb_prod.*` is not sealed,
+  so terraform falls back to `ktmb.*` (output `prod_ktmb_account` = `ktmb (the current account…)`).
+  Prod's switch `ktmbLoginReplicas: 1` (`gitops/nitrite/values/tin.yaml`).
+- Staging: its KTMB-login modules are OFF (`ktmbLoginReplicas: 0` in
+  `gitops/nitrite-staging/values/tin.yaml`; `tin-cdc` stays). Its SSM login is `ktmb.*`, unused.
+- Airwallex: both envs use the same sandbox keys; the webhook stays on prod's `api.` host.
 
-Until step 1 is done, prod uses `ktmb.*` too (no outage). While both envs share that account,
-turn the staging reserver off outside test windows, so two reserver pools do not double the
-load on one login. Bookings never mix: each env has its own DBs and caches, so a seat hold
-belongs to exactly one env. A half pair (only email or only password) or a `ktmb_prod.email`
-equal to `ktmb.email` fails the plan.
+### Launch swap (owner + lead, in this order)
+
+Prerequisite: tin is pinned at or above the release whose loginer LOGS OUT the accounts it
+drops (tin PR 29; `TIN_DRAIN_RELEASE` in `gitops/environments.test.ts` makes CI refuse older
+pins). Older tin never logs out, and staging would then be locked out.
+
+1. Owner seals the launch secrets:
+   - `fy secret set SNATCHERSEAL_KTMB_PROD_EMAIL` and `SNATCHERSEAL_KTMB_PROD_PASSWORD` (a NEW,
+     DIFFERENT KTMB account), then `bun scripts/secrets/import.ts ktmb_prod`;
+   - Airwallex live keys: the launch PR (`airwallex.live_*`, `AllowLive` + `AIRWALLEX_ENV`,
+     owner only; not built yet).
+2. `scripts/tf cluster plan`: prod `aws_ssm_parameter.user["tin/KTMB_EMAIL"]` and
+   `["tin/KTMB_PASSWORD"]` change in place; output `prod_ktmb_account` =
+   `ktmb_prod (prod's own account)`. The plan FAILS on a half pair, or if `ktmb_prod.email`
+   equals `ktmb.email`. Apply, then commit `secrets/`.
+3. `scripts/refresh-secrets tin` (prod), then restart the prod loginer (tin is never auto-rolled):
+   `scripts/ss kubectl -n nitrite rollout restart deploy/tin-loginer`. Its reconcile logs in
+   with the new account and LOGS OUT the old one.
+4. Confirm: `scripts/ss kubectl -n nitrite logs deploy/tin-loginer | grep 'Logged out of KTMB session'`.
+   A not-Ready loginer meanwhile is expected: after a failed logout it keeps the token and
+   retries until KTMB answers. Do not restart or scale it while it retries.
+   Then restart the prod enricher so it logs in with the new account:
+   `scripts/ss kubectl -n nitrite rollout restart deploy/tin-enricher`.
+5. PR: `ktmbLoginReplicas: 1` in `gitops/nitrite-staging/values/tin.yaml` (CI allows 1 only once
+   `ktmb_prod.*` is in `secrets/secrets.sops.yaml`). Merge.
+6. Sync `nitrite-staging-tin` by hand (step 7 checks). Staging now logs in with `ktmb.*`.
+
+**Freeing an account a pod still holds:** the holder must LOG OUT. Point its loginer at a
+config without that account (or an empty pool: exactly `[]`) and restart it (tin release
+above); scale its enricher to 0 FIRST (it keeps its own cached session). Then restart the other
+env's `tin-loginer` and `tin-enricher`.
+
+Bookings never mix between envs either: each env has its own DBs and caches, so a seat hold
+belongs to exactly one env.
 
 **First rollout of staging** (once, by the lead; prod keeps running throughout):
 

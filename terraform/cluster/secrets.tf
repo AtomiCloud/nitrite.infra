@@ -17,12 +17,13 @@
 #    creates the apps and writes Secret nitrite-logto-apps; RUNBOOK 6.)
 #   OPTIONAL  ktmb.proxy: not wired into any ExternalSecret yet (D9).
 #
-# KTMB accounts per environment (owner, 2026-12-16, !A98):
-#   staging  ktmb.*       the CURRENT robot account
-#   prod     ktmb_prod.*  a NEW, different account. THE SWITCH: seal BOTH
-#            ktmb_prod.email and ktmb_prod.password (fy SNATCHERSEAL_KTMB_PROD_*)
-#            and apply. Until then (absent or "__UNSET__") prod keeps the current
-#            account, so nothing breaks. Output prod_ktmb_account says which.
+# KTMB accounts (owner, 2026-12-16): UNTIL LAUNCH prod is the test bed and uses
+# ktmb.* (the CURRENT robot account); staging's KTMB modules are OFF
+# (gitops/nitrite-staging/values/tin.yaml ktmbLoginReplicas: 0), because KTMB
+# allows ONE session per account. AT LAUNCH (RUNBOOK "Launch swap"): seal BOTH
+# ktmb_prod.email + ktmb_prod.password (a NEW account) and apply: prod moves to
+# it; only then does staging take ktmb.*. Output prod_ktmb_account says which.
+#   staging's SSM login is always ktmb.* (unused while its modules are off).
 #   request_signature, contact_number and proxy are shared by both.
 #
 # Values sit in the terraform state (encrypted, private, versioned S3 bucket),
