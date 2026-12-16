@@ -100,6 +100,16 @@ spec:
     initdb:
       database: logto
       owner: logto
+  # Logto's `db seed` creates its tenant roles, so the app user needs CREATEROLE.
+  # passwordSecret = the CNPG app secret, so the password is unchanged.
+  managed:
+    roles:
+      - name: logto
+        ensure: present
+        login: true
+        createrole: true
+        inherit: true
+        passwordSecret: { name: lithium-maindb-app }
   storage:
     size: 5Gi
     storageClass: gp3
