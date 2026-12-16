@@ -1,13 +1,27 @@
 #!/usr/bin/env bash
-# Pin image tags in the gitops values (RUNBOOK step 5). Tags must already be
-# pushed to ghcr.io/atomicloud/nitrite.<service>/... (no CI publishes them).
-# Every pinned line carries a "# image-tag:<service>" marker.
+# Pin image tags in the gitops values (RUNBOOK step 5), PER ENVIRONMENT (D19).
+# Tags must already be pushed to ghcr.io/atomicloud/nitrite.<service>/...
+# Every pinned line carries a "# image-tag:<service>" marker; helium and tin
+# also have a "# chart-version:<service>" marker on their app.
 #
-#   scripts/set-image-tags zinc=<tag> tin=<tag> helium=<tag> argon=<tag>
+#   scripts/set-image-tags [--env staging|prod] zinc=<tag> tin=<tag> helium=<tag> argon=<tag>
+#
+# --env defaults to STAGING. The flow is: pin staging -> sync + verify staging
+# -> pin prod (same tags) -> sync prod.
+#   staging  gitops/nitrite-staging/values/*.yaml + clusters/raichu-emerald/staging/apps.yaml
+#   prod     gitops/nitrite/values/*.yaml         + clusters/raichu-emerald/nitrite.yaml
 set -euo pipefail
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-V="$REPO_ROOT/gitops/nitrite/values"
-APPS="$REPO_ROOT/gitops/clusters/raichu-emerald/nitrite.yaml"
+
+env_name=staging
+if [[ "${1:-}" == "--env" ]]; then env_name="${2:-}"; shift 2 || { echo "--env needs staging|prod" >&2; exit 1; }
+elif [[ "${1:-}" == --env=* ]]; then env_name="${1#--env=}"; shift; fi
+case "$env_name" in
+  staging) V="$REPO_ROOT/gitops/nitrite-staging/values"; APPS="$REPO_ROOT/gitops/clusters/raichu-emerald/staging/apps.yaml" ;;
+  prod)    V="$REPO_ROOT/gitops/nitrite/values";         APPS="$REPO_ROOT/gitops/clusters/raichu-emerald/nitrite.yaml" ;;
+  *) echo "unknown env $env_name (staging|prod)" >&2; exit 1 ;;
+esac
+[[ $# -gt 0 ]] || { echo "usage: $0 [--env staging|prod] svc=tag ..." >&2; exit 1; }
 
 for kv in "$@"; do
   svc="${kv%%=*}"
@@ -18,7 +32,7 @@ for kv in "$@"; do
   sed -i -E "s~^([[:space:]]*(tag|version): )[^ ]+( # image-tag:$svc\b.*)$~\1$tag\3~" "$V"/*.yaml
   # helium and tin ship a versioned OCI chart: bump it too (= tag without "v").
   sed -i -E "s~^([[:space:]]*targetRevision: )[^ ]+( # chart-version:$svc\b.*)$~\1${tag#v}\2~" "$APPS"
-  echo "pinned $svc -> $tag:"
-  grep -n "# image-tag:$svc" "$V"/*.yaml | sed 's|^.*/values/|  |'
-  grep -n "# chart-version:$svc" "$APPS" | sed 's|^|  nitrite.yaml:|' || true
+  echo "[$env_name] pinned $svc -> $tag:"
+  grep -n "# image-tag:$svc" "$V"/*.yaml | sed "s|^$REPO_ROOT/||; s|^|  |"
+  grep -n "# chart-version:$svc" "$APPS" | sed "s|^|  ${APPS#$REPO_ROOT/}:|" || true
 done

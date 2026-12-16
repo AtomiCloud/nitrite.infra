@@ -111,9 +111,10 @@ scripts/tf bootstrap init && scripts/tf bootstrap apply
 scripts/tf bootstrap migrate              # local state -> s3://nitrite-raichu-tfstate-<acct>/nitrite/raichu/bootstrap.tfstate, verified
 scripts/tf cluster init
 TF_VAR_allow_new_generated_secrets=true scripts/tf cluster apply   # FIRST build only; later runs: scripts/tf cluster apply
-#   review: NO aws_eks_node_group, ONE aws_nat_gateway, 4 cloudflare_dns_record.acm_validation,
-#   0 brand records (external-dns makes those), 10 optional + the set strict aws_ssm_parameter.user,
-#   1 aws_ssm_parameter.external_dns_token
+#   review: NO aws_eks_node_group, ONE aws_nat_gateway, 4 cloudflare_dns_record.acm_validation
+#   (prod cert) + 3 acm_validation_staging (staging cert), 0 brand records (external-dns makes
+#   those), 2 x (3 optional + the set strict) aws_ssm_parameter.user (prod + staging),
+#   8 aws_ssm_parameter.generated (4 prod + 4 staging), 1 aws_ssm_parameter.external_dns_token
 bun scripts/secrets/writeback.ts          # generated keys -> secrets/derived.sops.yaml
 scripts/kubeconfig                        # .kube/config, from the cluster output
 scripts/tf platform init && scripts/tf platform apply   # Argo CD + root Application
@@ -192,11 +193,14 @@ Order:
 
 ## 5. Image tags
 
-Images must already be on GHCR (gap G2):
+Images must already be on GHCR (gap G2). Pins are **per environment**, staging first
+("Environments" below):
 
 ```bash
-scripts/set-image-tags zinc=<tag> tin=<tag> helium=<tag> argon=<tag>
-git commit -am "pin image tags" && git push
+scripts/set-image-tags zinc=<tag> tin=<tag> helium=<tag> argon=<tag>              # staging (default)
+git commit -am "staging: pin image tags" && git push    # verify staging, then:
+scripts/set-image-tags --env prod zinc=<tag> tin=<tag> helium=<tag> argon=<tag>
+git commit -am "prod: pin image tags" && git push
 ```
 
 ## 6. Logto: apps, roles and secrets (automatic, no console step)
@@ -337,18 +341,98 @@ other alias names work on this cluster too.
    `gitops/nitrite/values/{zinc,lithium,argon}.yaml`, commit and push. Add the alias CNAMEs → the ALB
    in the `durian.cloud` zone by hand: external-dns only manages snatcherseal.com.
 
+## Environments: staging + prod (D19)
+
+Two full stacks on `raichu-emerald`. **Every change goes to staging first, is verified
+there, then prod.**
+
+| | prod | staging |
+|---|---|---|
+| Namespace | `nitrite` | `nitrite-staging` |
+| Site / API / Logto | `snatcherseal.com`, `api.`, `auth.` | `staging.snatcherseal.com`, `api.staging.`, `auth.staging.` |
+| TLS | ACM cert `brand` | its OWN ACM cert `staging` (prod's never changes) |
+| Argo apps | `nitrite-*` (`clusters/raichu-emerald/nitrite.yaml`) | parent `nitrite-staging` (root wave 10) → `nitrite-staging-*` (`clusters/raichu-emerald/staging/apps.yaml`), same waves |
+| Manifests | `gitops/nitrite/**` (the base) | `gitops/nitrite-staging/**` overlays + value overrides on top of the base |
+| Image + chart pins | `gitops/nitrite/values`, `nitrite.yaml` | `gitops/nitrite-staging/values`, `staging/apps.yaml` |
+| SSM tree / store | `/nitrite/raichu/`, `aws-ssm` | `/nitrite-staging/raichu/`, `aws-ssm-staging` |
+| Generated keys | own (`derived.sops.yaml` `zinc/tin/argon`) | own (`staging_zinc/tin/argon`) |
+| Postgres / Dragonfly | own; daily backups | own; **no backups** (disposable) |
+| Logto | own, provisioner run, sign-up closed | own, own provisioner run, sign-up closed |
+| Ticket bucket | `…-raichu-store` | `…-raichu-staging-store` |
+| Airwallex | DEMO until launch (live: launch PR, `airwallex.live_*`, owner only) | DEMO, permanently |
+| KTMB login | `ktmb_prod.*` once sealed, else `ktmb.*` (see below) | `ktmb.*` (the current account) |
+| tin | manual sync, buyer + pay OFF | manual sync, buyer + pay OFF |
+
+**Promotion.** Files under `gitops/nitrite/**` are the base of BOTH envs, so a change there
+reaches both on merge. To stage a config change: put it in the staging override first
+(`gitops/nitrite-staging/values/<svc>.yaml` or the overlay), merge, verify staging, then move
+it into the base (and drop the override) in a second PR. Image tags: `scripts/set-image-tags`
+(staging by default, then `--env prod`). `gitops/environments.test.ts` (CI) renders both envs
+and fails if staging points at anything of prod's or the other way round.
+
+**Verify staging** (read-only):
+
+```bash
+scripts/ss kubectl -n argocd get applications -l durian.cloud/environment=staging
+scripts/ss kubectl -n nitrite-staging get pods,externalsecrets,clusters.postgresql.cnpg.io,dragonflies
+curl -fsS https://api.staging.snatcherseal.com/health/ready
+curl -fsS https://auth.staging.snatcherseal.com/oidc/.well-known/openid-configuration | jq -r .issuer   # https://auth.staging.snatcherseal.com/oidc
+curl -fsSI https://staging.snatcherseal.com | head -1
+```
+
+**Staging tin.** Manual sync, like prod (`nitrite-staging-tin`; same App Diff check as step 7).
+The reserver has ONE toggle: `reserver.replicaCount` in `gitops/nitrite-staging/values/tin.yaml`
+(1 = on, 0 = off). Commit, push, sync `nitrite-staging-tin` by hand.
+
+**KTMB accounts (owner, !A98).** Staging logs in with `ktmb.*` (the current robot account).
+Prod gets its own, different account, `ktmb_prod.*`. **The switch:**
+
+1. Owner: `fy secret set SNATCHERSEAL_KTMB_PROD_EMAIL` and `fy secret set SNATCHERSEAL_KTMB_PROD_PASSWORD`.
+2. `bun scripts/secrets/import.ts ktmb_prod` → `scripts/tf cluster plan`: exactly
+   `aws_ssm_parameter.user["tin/KTMB_EMAIL"]` and `["tin/KTMB_PASSWORD"]` change, and output
+   `prod_ktmb_account` says `ktmb_prod (prod's own account)` → apply → commit `secrets/`.
+3. `scripts/refresh-secrets tin` (prod), then restart prod tin by hand (tin is never auto-rolled):
+   `scripts/ss kubectl -n nitrite rollout restart deploy/tin-enricher deploy/tin-loginer sts/tin-reserver`.
+
+Until step 1 is done, prod uses `ktmb.*` too (no outage). While both envs share that account,
+turn the staging reserver off outside test windows, so two reserver pools do not double the
+load on one login. Bookings never mix: each env has its own DBs and caches, so a seat hold
+belongs to exactly one env. A half pair (only email or only password) or a `ktmb_prod.email`
+equal to `ktmb.email` fails the plan.
+
+**First rollout of staging** (once, by the lead; prod keeps running throughout):
+
+```bash
+# 1. 💸 terraform: staging cert + validation records, staging SSM tree (user values +
+#    4 NEW generated keys), staging ticket bucket, zinc Pod Identity in nitrite-staging,
+#    ESO read policy += /nitrite-staging/raichu. Prod resources: no change.
+scripts/tf cluster plan -var allow_new_generated_secrets=true
+#   expect: 30 to add, 1 to change (aws_iam_role_policy.pod["eso"]), 0 to destroy
+scripts/tf cluster apply -var allow_new_generated_secrets=true   # waits for the staging cert: ISSUED
+bun scripts/secrets/writeback.ts          # staging_* keys -> secrets/derived.sops.yaml
+git add secrets/derived.sops.yaml && git commit -m "secrets: staging derived keys" && git push
+# 2. merge the staging PR: the root app (auto-sync) creates namespace nitrite-staging,
+#    store aws-ssm-staging, the VAP/Reloader updates, and the parent app nitrite-staging,
+#    which brings up data -> lithium (+ provisioner) -> zinc -> helium, argon.
+# 3. verify (above), then sync nitrite-staging-tin by hand (step 7 checks).
+```
+
+Without `allow_new_generated_secrets=true` the plan stops: staging's 4 keys are new. The flag
+only lets keys that are NOT yet in SSM be minted; every prod key still must come from
+`derived.sops.yaml` (plan test `adding_staging_with_the_flag_mints_only_staging_keys`).
+
 ## 9. Day-2
 
 | Task | Command |
 |---|---|
-| Upgrade an app | `scripts/set-image-tags zinc=<tag>` → commit → push |
+| Upgrade an app | `scripts/set-image-tags zinc=<tag>` (staging) → commit → push → verify staging → `scripts/set-image-tags --env prod zinc=<tag>` → commit → push |
 | Change / add a secret | owner `fy secret set <NAME>` → `bun scripts/secrets/import.ts` → `scripts/tf cluster apply` → `scripts/refresh-secrets [svc…]` → commit `secrets/` |
 | Rotate the Cloudflare token | owner creates the new token (same scope), `fy secret set SNATCHERSEAL_CLOUDFLARE_DNS_TOKEN` → `bun scripts/secrets/import.ts cloudflare` → `scripts/tf cluster apply` → `scripts/refresh-secrets external-dns` (Reloader restarts external-dns; the script waits for it) → only THEN revoke the old token in Cloudflare → commit `secrets/` |
 | Edit secrets by hand | `sops --config secrets/.sops.yaml secrets/secrets.sops.yaml` (in your own terminal), or decrypt to the gitignored `secrets/secrets.dec.yaml`, edit, `bun scripts/secrets/seal.ts --dec`, delete the .dec file |
 | Add a teammate / CI key | their age public key → `secrets/age.pub` → `bun scripts/secrets/recipients.ts` → commit |
 | Rotate a generated key | `docs/SECRETS.md` §3 |
 | Rotate a Logto app secret / the bootstrap master key, rerun the Logto provisioner | step 6 "Rotations" (in-cluster only; sync `nitrite-lithium`) |
-| Flip another fence (OWNER ONLY) | edit the flag in `gitops/nitrite/values/<svc>.yaml`, reviewed commit, push, manual Sync for tin |
+| Flip another fence (OWNER ONLY) | edit the flag in `gitops/nitrite/values/<svc>.yaml` (BOTH envs: staging inherits it unless `gitops/nitrite-staging/values/<svc>.yaml` overrides it), reviewed commit, push, manual Sync for tin |
 | On-demand DB backup | `scripts/ss kubectl cnpg backup zinc-maindb -n nitrite --method plugin --plugin-name barman-cloud.cloudnative-pg.io` |
 | Logical dump (for moves) | `scripts/ss kubectl -n nitrite exec zinc-maindb-1 -c postgres -- pg_dump -Fc -d nitrite-zinc > zinc.dump` (keep it private, never commit) |
 | EKS upgrade | bump `kubernetes_version` one minor at a time, `scripts/tf cluster apply` |

@@ -33,6 +33,17 @@ Everything here is code with state in one place, so "where are we" is always rea
   env `raichu`, folder `/<service>`.
 - **Service charts and values**: same charts. Our values files become the
   platform's raichu rows (Kargo pins replace `scripts/set-image-tags`).
+- **Staging (D19)**: our `nitrite-staging` namespace is DurianCloud's **pikachu** (staging)
+  landscape (concepts/environments.md: pikachu = staging, raichu = production). So:
+  - `gitops/nitrite-staging/values/*.yaml` (the overrides on top of prod's) become the
+    platform's pikachu rows; the staging image pins become Kargo's first stage (staging →
+    verify → production is already the order we use).
+  - SSM `/nitrite-staging/raichu/<service>/<KEY>` maps to Infisical project `nitrite`, env
+    `pikachu`, folder `/<service>`; `derived.sops.yaml` `staging_<svc>.*` are its machine keys.
+  - Staging hostnames `staging.`, `api.staging.`, `auth.staging.snatcherseal.com` move the
+    same way as the prod ones (CNAME handoff). Staging data is disposable: no Neon import is
+    needed, a fresh pikachu stack is fine.
+  - KTMB: staging keeps `ktmb.*`, prod `ktmb_prod.*` (owner !A98), the same split in Infisical.
 
 ## What state exists, and how to read or move it
 
@@ -226,6 +237,7 @@ plaintext.
 |---|---|
 | Service charts (`nitrite.*` repos) | unchanged |
 | `gitops/nitrite/values/*.yaml` | platform raichu rows (minus AWS-specific bits) |
+| `gitops/nitrite-staging/values/*.yaml` | platform pikachu (staging) rows, layered the same way |
 | `gitops/charts/argon` | `nitrite.argon` repo (G3) |
 | `secrets/secrets.sops.yaml`, `secrets/derived.sops.yaml` | DurianCloud secrets dir, re-keyed; runtime values → Infisical `nitrite`/`raichu` |
 | Postgres data (zinc, Logto) | Neon via `pg_dump`/`pg_restore` |

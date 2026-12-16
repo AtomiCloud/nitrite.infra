@@ -1,0 +1,15 @@
+# STAGING lithium / Logto (namespace nitrite-staging, D19): overrides on
+# gitops/nitrite/values/lithium.yaml. Own CNPG DB, own bootstrap M2M, own
+# provisioner run (gitops/nitrite-staging/lithium).
+# Layered AFTER the prod file (Argo valueFiles: base, then this). YAML anchors
+# in the base are already expanded there, so every setting is repeated for each
+# module that copied it. gitops/environments.test.ts renders BOTH envs and fails
+# if a prod host, prod namespace or prod bucket leaks into staging.
+app:
+  endpoint: https://auth.staging.snatcherseal.com
+ingress:
+  hosts:
+    - host: auth.staging.snatcherseal.com
+      paths:
+        - path: /
+          pathType: Prefix

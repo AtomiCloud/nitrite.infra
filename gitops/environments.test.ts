@@ -1,0 +1,226 @@
+// Staging + prod on raichu-emerald (D19): the two environments must stay the
+// same stack, in two namespaces, with nothing shared by accident.
+//
+//   bun test gitops/environments.test.ts                       # static checks
+//   bun scripts/render-envs.ts .render && RENDER_DIR=.render bun test gitops/environments.test.ts
+//                                                              # + rendered output (CI does both)
+import { describe, expect, test } from 'bun:test';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { appsOf, docsOf } from '../scripts/render-envs';
+
+const root = join(import.meta.dir, '..');
+const read = (rel: string) => readFileSync(join(root, rel), 'utf8');
+const docs = (rel: string) => docsOf(read(rel));
+const find = (rel: string, kind: string, name: string, ns?: string) => {
+  const d = docs(rel).find((x) => x.kind === kind && x.metadata?.name === name && (ns === undefined || x.metadata?.namespace === ns));
+  if (!d) throw new Error(`${kind}/${name} not in ${rel}`);
+  return d;
+};
+
+const PROD_NS = 'nitrite';
+const STAGING_NS = 'nitrite-staging';
+const SVCS = ['zinc', 'tin', 'helium', 'argon'] as const;
+const prod = appsOf('prod');
+const staging = appsOf('staging');
+const suffix = (n: string) => n.replace(/^nitrite-(staging-)?/, '');
+const wave = (a: any) => Number(a.metadata.annotations?.['argocd.argoproj.io/sync-wave'] ?? 0);
+
+describe('Argo apps: staging mirrors prod', () => {
+  test('same apps, same waves, same sync mode (tin manual in both)', () => {
+    expect(staging.map((a) => suffix(a.metadata.name))).toEqual(prod.map((a) => suffix(a.metadata.name)));
+    for (const p of prod) {
+      const s = staging.find((a) => suffix(a.metadata.name) === suffix(p.metadata.name))!;
+      expect(s.metadata.name).toBe(`nitrite-staging-${suffix(p.metadata.name)}`);
+      expect(wave(s)).toBe(wave(p));
+      expect(Boolean(s.spec.syncPolicy?.automated)).toBe(Boolean(p.spec.syncPolicy?.automated));
+      expect(s.spec.ignoreDifferences).toEqual(p.spec.ignoreDifferences);
+      expect(s.spec.syncPolicy?.retry).toEqual(p.spec.syncPolicy?.retry);
+    }
+    expect(staging.find((a) => a.metadata.name === 'nitrite-staging-tin')!.spec.syncPolicy?.automated).toBeUndefined();
+  });
+
+  test('every app lands in its own namespace and reads its own overlay', () => {
+    for (const a of prod) {
+      expect(a.spec.destination.namespace).toBe(PROD_NS);
+      expect(JSON.stringify(a.spec)).not.toContain('nitrite-staging');
+    }
+    for (const a of staging) {
+      expect(a.spec.destination.namespace).toBe(STAGING_NS);
+      for (const s of a.spec.sources ?? [a.spec.source]) {
+        if (s.path?.startsWith('gitops/nitrite')) expect(s.path).toStartWith('gitops/nitrite-staging/');
+        const vf: string[] = s.helm?.valueFiles ?? [];
+        if (vf.length) {
+          // prod values first, then the staging override for the SAME service
+          expect(vf).toHaveLength(2);
+          expect(vf[0]).toStartWith('$values/gitops/nitrite/values/');
+          expect(vf[1]).toBe(vf[0].replace('/gitops/nitrite/values/', '/gitops/nitrite-staging/values/'));
+        }
+      }
+    }
+  });
+
+  test('chart versions match between envs except the per-env pinned ones', () => {
+    for (const p of prod) {
+      const s = staging.find((a) => suffix(a.metadata.name) === suffix(p.metadata.name))!;
+      const charts = (a: any) => (a.spec.sources ?? [a.spec.source]).filter((x: any) => x.chart).map((x: any) => `${x.repoURL}/${x.chart}`);
+      expect(charts(s)).toEqual(charts(p));
+    }
+  });
+
+  test('the parent app syncs AFTER every prod wave, from the staging dir only', () => {
+    const parent = find('gitops/clusters/raichu-emerald/nitrite-staging.yaml', 'Application', 'nitrite-staging');
+    expect(wave(parent)).toBeGreaterThan(Math.max(...prod.map(wave)));
+    expect(parent.spec.source.path).toBe('gitops/clusters/raichu-emerald/staging');
+    // root does not recurse, so the staging apps are only reached through the parent
+    const root = Bun.YAML.parse(read('gitops/bootstrap/root.yaml')) as any;
+    expect(root.spec.source.directory?.recurse ?? false).toBe(false);
+  });
+});
+
+describe('image pins are per env', () => {
+  const tagIn = (rel: string, svc: string) =>
+    [...read(rel).matchAll(new RegExp(`^\\s*(?:tag|version): (\\S+) # image-tag:${svc}\\b`, 'gm'))].map((m) => m[1]);
+  for (const [env, dir, apps] of [
+    ['prod', 'gitops/nitrite/values', 'gitops/clusters/raichu-emerald/nitrite.yaml'],
+    ['staging', 'gitops/nitrite-staging/values', 'gitops/clusters/raichu-emerald/staging/apps.yaml'],
+  ] as const) {
+    test(`${env}: each service has its own marker(s), one tag per service, charts follow tags`, () => {
+      for (const svc of SVCS) {
+        const tags = readdirSync(join(root, dir)).flatMap((f) => tagIn(`${dir}/${f}`, svc));
+        expect(tags.length).toBeGreaterThan(0);
+        expect(new Set(tags).size).toBe(1); // e.g. helium image == tin's pollee version
+        const chart = read(apps).match(new RegExp(`targetRevision: (\\S+) # chart-version:${svc}\\b`))?.[1];
+        if (chart) expect(chart).toBe(tags[0]!.replace(/^v/, ''));
+      }
+    });
+  }
+});
+
+describe('secret plumbing: one tree per env', () => {
+  const S = 'gitops/platform/config/secrets.yaml';
+  const T = 'gitops/platform/config/staging.yaml';
+  test('stores: prefix + namespace per env', () => {
+    const p = find(S, 'ClusterSecretStore', 'aws-ssm');
+    const s = find(T, 'ClusterSecretStore', 'aws-ssm-staging');
+    expect(p.spec.conditions).toEqual([{ namespaces: [PROD_NS] }]);
+    expect(s.spec.conditions).toEqual([{ namespaces: [STAGING_NS] }]);
+    expect(p.spec.provider.aws.prefix).toBe('/nitrite/raichu/');
+    expect(s.spec.provider.aws.prefix).toBe('/nitrite-staging/raichu/');
+  });
+
+  test('the staging local store is a copy of prod\'s, in its own namespace', () => {
+    for (const kind of ['ServiceAccount', 'Role', 'RoleBinding', 'SecretStore']) {
+      const name = kind === 'SecretStore' ? 'local' : 'eso-local-reader';
+      const p = find(S, kind, name, PROD_NS);
+      const s = find(T, kind, name, STAGING_NS);
+      expect(JSON.stringify(s.rules ?? s.spec ?? s.subjects ?? {}).replaceAll(STAGING_NS, PROD_NS)).toBe(
+        JSON.stringify(p.rules ?? p.spec ?? p.subjects ?? {}),
+      );
+    }
+  });
+
+  test('every staging service secret reads the staging store', () => {
+    for (const svc of SVCS) {
+      const k = Bun.YAML.parse(read(`gitops/nitrite-staging/secrets/${svc}/kustomization.yaml`)) as any;
+      expect(k.namespace).toBe(STAGING_NS);
+      expect(JSON.stringify(k.patches)).toContain('aws-ssm-staging');
+    }
+  });
+
+  test('Reloader watches both namespaces', () => {
+    const r = find('gitops/clusters/raichu-emerald/platform.yaml', 'Application', 'reloader');
+    expect(r.spec.source.helm.valuesObject.reloader.namespaces).toEqual(expect.arrayContaining([PROD_NS, STAGING_NS]));
+  });
+
+  test('terraform: staging SSM prefix + names match the gitops side', () => {
+    const tf = read('terraform/cluster/pod_identity.tf');
+    expect(tf).toContain('ssm_prefix_staging = "/${local.staging_namespace}/${var.landscape}"');
+    expect(read('terraform/cluster/locals.tf')).toContain('staging_namespace = "${var.platform}-staging"');
+    const vars = read('terraform/cluster/variables.tf');
+    for (const h of ['"staging"', '"auth.staging"', '"api.staging"']) expect(vars).toContain(h);
+    expect(read('gitops/nitrite-staging/values/zinc.yaml')).toContain('snatcherseal-nitrite-raichu-staging-store');
+  });
+});
+
+describe('staging tin', () => {
+  const v = Bun.YAML.parse(read('gitops/nitrite-staging/values/tin.yaml')) as any;
+  const base = Bun.YAML.parse(read('gitops/nitrite/values/tin.yaml')) as any;
+  test('money fences come from the base and are not overridden', () => {
+    expect(base.buyer.enabled).toBe(false);
+    expect(base.appSettings.buyer.payEnabled).toBe(false);
+    expect(v.buyer.enabled).toBeUndefined();
+    expect(JSON.stringify(v)).not.toContain('payEnabled');
+  });
+  test('the reserver has its one-line toggle', () => {
+    expect([0, 1]).toContain(v.reserver.replicaCount);
+  });
+});
+
+// ---------------- rendered output (RENDER_DIR) ----------------
+const R = process.env.RENDER_DIR;
+const rendered = (env: 'prod' | 'staging') =>
+  readdirSync(join(R!, env)).map((f) => ({ app: f, text: readFileSync(join(R!, env, f), 'utf8') }));
+// a prod host: snatcherseal.com, www./api./auth.snatcherseal.com (not *.staging.snatcherseal.com)
+const PROD_HOST = /(?<![\w.-])(?:(?:www|api|auth)\.)?snatcherseal\.com/;
+const PROD_REFS = [/\bnitrite\.svc\b/, /\/nitrite\/raichu\//, /snatcherseal-nitrite-raichu-(store|backup)\b/, /name: aws-ssm$/m, /namespace: nitrite$/m];
+
+describe.skipIf(!R || !existsSync(join(R ?? '', 'staging')))('rendered envs', () => {
+  test('staging never points at prod (hosts, namespace, store, bucket, in-cluster URLs)', () => {
+    for (const { app, text } of rendered('staging')) {
+      expect({ app, hit: text.match(PROD_HOST)?.[0] }).toEqual({ app, hit: undefined });
+      for (const re of PROD_REFS) expect({ app, hit: text.match(re)?.[0] }).toEqual({ app, hit: undefined });
+    }
+  });
+
+  test('prod never points at staging', () => {
+    for (const { app, text } of rendered('prod')) expect({ app, staging: /staging/i.test(text) }).toEqual({ app, staging: false });
+  });
+
+  test('every namespaced object sits in its env namespace', () => {
+    for (const [env, ns] of [['prod', PROD_NS], ['staging', STAGING_NS]] as const) {
+      for (const { app, text } of rendered(env)) {
+        for (const d of docsOf(text)) {
+          if (d.metadata?.namespace) expect({ app, obj: `${d.kind}/${d.metadata.name}`, ns: d.metadata.namespace }).toEqual({ app, obj: `${d.kind}/${d.metadata.name}`, ns });
+        }
+      }
+    }
+  });
+
+  test('Ingress hosts: staging only *.staging names, prod none of them', () => {
+    const hosts = (env: 'prod' | 'staging') =>
+      rendered(env).flatMap(({ text }) => docsOf(text).filter((d) => d.kind === 'Ingress').flatMap((d) => d.spec.rules.map((r: any) => r.host)));
+    expect(hosts('staging').sort()).toEqual(['api.staging.snatcherseal.com', 'auth.staging.snatcherseal.com', 'staging.snatcherseal.com']);
+    expect(hosts('prod').some((h) => h.includes('staging'))).toBe(false);
+  });
+
+  test('same objects in both envs, except: no backups and no www redirect in staging', () => {
+    const ids = (env: 'prod' | 'staging') =>
+      new Set(
+        rendered(env).flatMap(({ text }) =>
+          // generated ConfigMaps carry a content hash suffix
+          docsOf(text).map((d) => `${d.kind}/${String(d.metadata?.name).replace(/-[a-z0-9]{10}$/, '')}`),
+        ),
+      );
+    const p = ids('prod');
+    const s = ids('staging');
+    expect([...s].filter((x) => !p.has(x))).toEqual([]);
+    expect([...p].filter((x) => !s.has(x)).sort()).toEqual([
+      'Ingress/nitrite-argon-redirect',
+      'ObjectStore/lithium-maindb',
+      'ObjectStore/zinc-maindb',
+      'ScheduledBackup/lithium-maindb-daily',
+      'ScheduledBackup/zinc-maindb-daily',
+    ]);
+  });
+
+  test('staging tin: no buyer, the same worker modules as prod', () => {
+    const names = (env: 'prod' | 'staging') =>
+      rendered(env)
+        .filter(({ app }) => app.endsWith('tin.yaml'))
+        .flatMap(({ text }) => docsOf(text).filter((d) => ['Deployment', 'StatefulSet'].includes(d.kind)).map((d) => d.metadata.name))
+        .sort();
+    expect(names('staging')).toEqual(names('prod'));
+    expect(names('staging').some((n) => n.includes('buyer'))).toBe(false);
+  });
+});

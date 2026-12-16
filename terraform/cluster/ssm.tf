@@ -11,7 +11,7 @@
 #      rebuild or a move reuses the SAME keys (losing the zinc key loses data).
 
 variable "derived_secrets" {
-  description = "MACHINE secrets from SOPS secrets/derived.sops.yaml (TF_VAR_derived_secrets, set by scripts/secrets/tfenv.ts). Empty = use the random values. Shape: {zinc = {encryption_secret, email_token_key}, tin = {encryptor_key}, argon = {logto_cookie_secret}}."
+  description = "MACHINE secrets from SOPS secrets/derived.sops.yaml (TF_VAR_derived_secrets, set by scripts/secrets/tfenv.ts). Empty = use the random values. Shape: {zinc = {encryption_secret, email_token_key}, tin = {encryptor_key}, argon = {logto_cookie_secret}} and the same under staging_zinc / staging_tin / staging_argon."
   type        = map(map(string))
   default     = {}
   sensitive   = true
@@ -45,6 +45,18 @@ locals {
     "tin/ATOMI_ENCRYPTOR__KEY" = { length = 32, derived = ["tin", "encryptor_key"] }
     # argon: Logto session cookie (>= 32 chars).
     "argon/LOGTO_COOKIE_SECRET" = { length = 48, derived = ["argon", "logto_cookie_secret"] }
+
+    # STAGING (D19): its OWN keys, never prod's. Keys "staging:<svc>/<KEY>" live
+    # under /nitrite-staging/raichu; SOPS keeps them as staging_<svc>.<key>.
+    "staging:zinc/ATOMI_Encryption__Secret"           = { length = 32, derived = ["staging_zinc", "encryption_secret"] }
+    "staging:zinc/ATOMI_Payment__Card__EmailTokenKey" = { length = 32, derived = ["staging_zinc", "email_token_key"] }
+    "staging:tin/ATOMI_ENCRYPTOR__KEY"                = { length = 32, derived = ["staging_tin", "encryptor_key"] }
+    "staging:argon/LOGTO_COOKIE_SECRET"               = { length = 48, derived = ["staging_argon", "logto_cookie_secret"] }
+  }
+
+  # SSM name per key ("staging:" -> the staging prefix).
+  generated_names = {
+    for k, g in local.generated : k => startswith(k, "staging:") ? "${local.ssm_prefix_staging}/${trimprefix(k, "staging:")}" : "${local.ssm_prefix}/${k}"
   }
 
   # SOPS (derived) value if present, else the random one (first build only:
@@ -57,17 +69,27 @@ locals {
   }
 
   # Generated keys that ALREADY exist in SSM (names only, never values).
-  generated_in_ssm = [for k, g in local.generated : k if contains(data.aws_ssm_parameters_by_path.existing.names, "${local.ssm_prefix}/${k}")]
+  generated_in_ssm = [for k, g in local.generated : k if contains(concat(data.aws_ssm_parameters_by_path.existing.names, data.aws_ssm_parameters_by_path.existing_staging.names), local.generated_names[k])]
 
   # Which generated keys are NOT in derived.sops.yaml (names only).
   derived_missing = [for k, g in local.generated : k if !can(var.derived_secrets[g.derived[0]][g.derived[1]])]
   # Missing keys that are NOT being rotated on purpose.
   derived_gaps = [for k in local.derived_missing : k if !contains(var.rotate_generated_secrets, k)]
+  # Gaps for keys that are ALREADY live in SSM: their value would come from
+  # state, never allowed. (A gap for a key that is NOT live yet is a new key,
+  # e.g. staging added to a running prod: allowed with allow_new_generated_secrets.)
+  derived_gaps_live = [for k in local.derived_gaps : k if contains(local.generated_in_ssm, k)]
 }
 
 # Names of the parameters already in SSM (no values: with_decryption = false).
 data "aws_ssm_parameters_by_path" "existing" {
   path            = local.ssm_prefix
+  recursive       = true
+  with_decryption = false
+}
+
+data "aws_ssm_parameters_by_path" "existing_staging" {
+  path            = local.ssm_prefix_staging
   recursive       = true
   with_decryption = false
 }
@@ -88,11 +110,11 @@ resource "random_password" "generated" {
 resource "aws_ssm_parameter" "generated" {
   for_each = local.generated
 
-  name  = "${local.ssm_prefix}/${each.key}"
+  name  = local.generated_names[each.key]
   type  = "SecureString"
   value = local.generated_values[each.key]
   tags = {
-    "durian.cloud/service" = split("/", each.key)[0]
+    "durian.cloud/service" = split("/", trimprefix(each.key, "staging:"))[0]
     "durian.cloud/secret"  = "generated"
   }
 
@@ -106,11 +128,13 @@ resource "aws_ssm_parameter" "generated" {
       error_message = "Generated keys missing from secrets/derived.sops.yaml: ${join(", ", local.derived_gaps)}. Restoring? Get the original derived.sops.yaml (git history) and a key that decrypts it. Very first build? Run scripts/up, which asks before setting allow_new_generated_secrets=true."
     }
 
-    # derived.sops.yaml is empty (first build) or COMPLETE. A partial file would
-    # silently fill the gap with the value in state. Rotation names its keys.
+    # derived.sops.yaml is empty (first build) or has EVERY key that is live in
+    # SSM. A gap for a live key would silently be filled with the value in
+    # state. (New keys not live yet, e.g. staging added later, go through
+    # allow_new_generated_secrets above.) Rotation names its keys.
     precondition {
-      condition     = length(var.derived_secrets) == 0 || length(local.derived_gaps) == 0
-      error_message = "secrets/derived.sops.yaml is incomplete, missing: ${join(", ", local.derived_gaps)}. Fix the file (git history); terraform never fills a gap with a new value. Rotating on purpose? Use rotate_generated_secrets (docs/SECRETS.md §3)."
+      condition     = length(var.derived_secrets) == 0 || length(local.derived_gaps_live) == 0
+      error_message = "secrets/derived.sops.yaml is incomplete, missing keys that are live in SSM: ${join(", ", local.derived_gaps_live)}. Fix the file (git history); terraform never fills a gap with a new value. Rotating on purpose? Use rotate_generated_secrets (docs/SECRETS.md §3)."
     }
 
     # SSM already holds a generated key but derived.sops.yaml gave nothing: the
@@ -118,7 +142,7 @@ resource "aws_ssm_parameter" "generated" {
     # whatever allow_new_generated_secrets says.
     precondition {
       condition     = length(var.derived_secrets) > 0 || !contains(local.generated_in_ssm, each.key)
-      error_message = "SSM already holds ${local.ssm_prefix}/${each.key} but secrets/derived.sops.yaml is missing or empty. Terraform will not replace a live generated key. Same first build, interrupted? Run `bun scripts/secrets/writeback.ts` (it reads the keys terraform already made), commit derived.sops.yaml, then apply again. Restore? Get the original derived.sops.yaml from git history."
+      error_message = "SSM already holds ${local.generated_names[each.key]} but secrets/derived.sops.yaml is missing or empty. Terraform will not replace a live generated key. Same first build, interrupted? Run `bun scripts/secrets/writeback.ts` (it reads the keys terraform already made), commit derived.sops.yaml, then apply again. Restore? Get the original derived.sops.yaml from git history."
     }
   }
 }

@@ -307,3 +307,31 @@ terraform variables and their 7 SSM parameters are removed.
 - Sign-in experience as code too: `signInMode: SignIn` (no self-registration) until the owner
   opens sign-up by flipping ONE env value (`SIGN_IN_MODE` in the provisioner Job); brand colour
   from argon's palette; "SnatcherSeal" as `nitrite-site`'s display name. No users are created.
+
+## D19 Staging + prod on raichu-emerald — DECIDED (owner ruling + lead, 2026-12-16)
+
+Two environments on one cluster: namespace `nitrite` = **prod** (unchanged, live) and
+`nitrite-staging` = **staging**, a full independent stack. Every change goes to staging,
+is verified there, then prod. Table and procedures: RUNBOOK "Environments".
+
+- **Layout: base + overlay.** `gitops/nitrite/**` stays as it is and IS prod; staging is
+  kustomize overlays and Helm value files layered on top (`gitops/nitrite-staging/**`).
+  Rejected: copying the tree (drift) and moving prod into an overlay too (renames live
+  objects, big diff for no gain). Shared files reach both envs on merge, so a config change
+  is staged in the staging override first and moved into the base after it is verified.
+- **Argo: per-env Application files, not an ApplicationSet.** An ApplicationSet cannot keep
+  the data → lithium → zinc → rest waves between its generated apps. Staging hangs under one
+  parent app at root wave 10, after every prod wave, so it can never block prod. Staging
+  auto-syncs except tin.
+- **TLS: a second ACM certificate**, not more SANs on prod's. Changing SANs replaces the cert
+  the ALB is serving; a separate cert means the prod cert gets no diff at all. Same ALB
+  (ingress group `nitrite`), picked by SNI.
+- **Secrets:** own SSM tree `/nitrite-staging/raichu` + store `aws-ssm-staging`, own generated
+  keys; the same ESO controller (both stores are namespace- and prefix-bound). The two
+  lithium-provisioner admission policies cover both SAs, each held to its own namespace.
+- **KTMB (owner, !A98):** the current robot account (`ktmb.*`) becomes staging's; prod gets a
+  new one (`ktmb_prod.*`) and keeps the current one until that is sealed.
+- **Airwallex:** staging DEMO permanently; prod DEMO until launch (live keys: launch PR).
+- **No backups for staging Postgres** (disposable). Cost: +~1 node at most (COST.md).
+- Same landscape (`raichu`) for both: the env is the namespace. DurianCloud maps staging to
+  its own landscape at the move (MIGRATION).

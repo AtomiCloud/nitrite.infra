@@ -1,0 +1,19 @@
+# STAGING argon (namespace nitrite-staging, D19): overrides on gitops/nitrite/values/argon.yaml.
+# Layered AFTER the prod file (Argo valueFiles: base, then this). YAML anchors
+# in the base are already expanded there, so every setting is repeated for each
+# module that copied it. gitops/environments.test.ts renders BOTH envs and fails
+# if a prod host, prod namespace or prod bucket leaks into staging.
+# Same money fence as prod: AIRWALLEX_ENV demo (from the base).
+image:
+  tag: v1.0.1 # image-tag:argon (scripts/set-image-tags --env staging)
+env:
+  APP_BASE_URL: https://staging.snatcherseal.com
+  ZINC_API_URL: http://zinc-api.nitrite-staging.svc.cluster.local
+  LOGTO_ENDPOINT: https://auth.staging.snatcherseal.com
+  LOGTO_API_RESOURCE: https://api.staging.snatcherseal.com
+ingress:
+  hosts:
+    - staging.snatcherseal.com
+  redirect: # no www for staging
+    to: ""
+    hosts: []

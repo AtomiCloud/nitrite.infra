@@ -17,6 +17,14 @@
 #    creates the apps and writes Secret nitrite-logto-apps; RUNBOOK 6.)
 #   OPTIONAL  ktmb.proxy: not wired into any ExternalSecret yet (D9).
 #
+# KTMB accounts per environment (owner, 2026-12-16, !A98):
+#   staging  ktmb.*       the CURRENT robot account
+#   prod     ktmb_prod.*  a NEW, different account. THE SWITCH: seal BOTH
+#            ktmb_prod.email and ktmb_prod.password (fy SNATCHERSEAL_KTMB_PROD_*)
+#            and apply. Until then (absent or "__UNSET__") prod keeps the current
+#            account, so nothing breaks. Output prod_ktmb_account says which.
+#   request_signature, contact_number and proxy are shared by both.
+#
 # Values sit in the terraform state (encrypted, private, versioned S3 bucket),
 # like the generated keys in ssm.tf.
 
@@ -43,6 +51,21 @@ variable "ktmb_email" {
 
 variable "ktmb_password" {
   description = "KTMB robot account password."
+  type        = string
+  default     = null
+  sensitive   = true
+}
+
+# PROD's own KTMB login (see the header). Absent / "__UNSET__" = not yet.
+variable "ktmb_prod_email" {
+  description = "PROD KTMB robot account email. Unset = prod uses ktmb_email (the staging account) until the owner seals it."
+  type        = string
+  default     = null
+  sensitive   = true
+}
+
+variable "ktmb_prod_password" {
+  description = "PROD KTMB robot account password (set together with ktmb_prod_email)."
   type        = string
   default     = null
   sensitive   = true
@@ -94,12 +117,19 @@ variable "airwallex_demo_webhook_key" {
 locals {
   unset = "__UNSET__"
 
+  # THE prod KTMB switch: both ktmb_prod.* real -> prod uses them. Only the
+  # yes/no is non-sensitive (never the values).
+  ktmb_prod_given = [for v in [var.ktmb_prod_email, var.ktmb_prod_password] : nonsensitive(v != null && v != "" && v != "__UNSET__")]
+  ktmb_prod_on    = alltrue(local.ktmb_prod_given)
+  ktmb_prod_half  = anytrue(local.ktmb_prod_given) && !local.ktmb_prod_on
+  ktmb_prod_same  = local.ktmb_prod_on && nonsensitive(var.ktmb_prod_email == var.ktmb_email)
+
   # SSM path (under /<platform>/<landscape>/) -> value.
   # Keys match gitops/nitrite/secrets/<service>/ (store "aws-ssm", prefix
   # /nitrite/raichu/).
   strict_params = {
-    "tin/KTMB_EMAIL"                   = var.ktmb_email
-    "tin/KTMB_PASSWORD"                = var.ktmb_password
+    "tin/KTMB_EMAIL"                   = local.ktmb_prod_on ? var.ktmb_prod_email : var.ktmb_email
+    "tin/KTMB_PASSWORD"                = local.ktmb_prod_on ? var.ktmb_prod_password : var.ktmb_password
     "tin/ATOMI_KTMB__REQUESTSIGNATURE" = var.ktmb_request_signature
     "tin/ATOMI_BUYER__CONTACTNUMBER"   = var.ktmb_contact_number
     "tin/ATOMI_KTMB__PROXY"            = var.ktmb_proxy
@@ -110,28 +140,48 @@ locals {
     "zinc/ATOMI_Payment__Airwallex__WebhookKey" = var.airwallex_demo_webhook_key
   }
 
+  # STAGING (D19) gets the same user values under its own prefix, EXCEPT the
+  # KTMB login: staging always uses ktmb.* (the current account). Airwallex:
+  # DEMO keys for both; prod keeps them until launch (live keys: a launch PR).
+  strict_params_all = merge(local.strict_params, { for k, v in local.strict_params : "staging:${k}" => v }, {
+    "staging:tin/KTMB_EMAIL"    = var.ktmb_email
+    "staging:tin/KTMB_PASSWORD" = var.ktmb_password
+  })
+  optional_params_all = merge(local.optional_params, { for k, v in local.optional_params : "staging:${k}" => v })
+
   user_params = merge(
-    local.strict_params,
-    { for k, v in local.optional_params : k => (v == null || v == "" ? local.unset : v) },
+    local.strict_params_all,
+    { for k, v in local.optional_params_all : k => (v == null || v == "" ? local.unset : v) },
   )
 
   # Only WHICH strict paths are set is non-sensitive (it decides for_each
   # keys); the values stay sensitive. Optional paths always exist.
   user_params_set = setunion(
-    nonsensitive(toset([for k, v in local.strict_params : k if v != null && v != ""])),
-    toset(keys(local.optional_params)),
+    nonsensitive(toset([for k, v in local.strict_params_all : k if v != null && v != ""])),
+    toset(keys(local.optional_params_all)),
   )
 }
 
 resource "aws_ssm_parameter" "user" {
   for_each = local.user_params_set
 
-  name  = "${local.ssm_prefix}/${each.key}"
+  name  = startswith(each.key, "staging:") ? "${local.ssm_prefix_staging}/${trimprefix(each.key, "staging:")}" : "${local.ssm_prefix}/${each.key}"
   type  = "SecureString"
   value = local.user_params[each.key]
   tags = {
-    "durian.cloud/service" = split("/", each.key)[0]
+    "durian.cloud/service" = split("/", trimprefix(each.key, "staging:"))[0]
     "durian.cloud/secret"  = "sops"
+  }
+
+  lifecycle {
+    precondition {
+      condition     = !local.ktmb_prod_half
+      error_message = "Only one of ktmb_prod.email / ktmb_prod.password is sealed. Seal BOTH (fy SNATCHERSEAL_KTMB_PROD_EMAIL + _PASSWORD), or neither: prod would log in with a mixed pair."
+    }
+    precondition {
+      condition     = !local.ktmb_prod_same
+      error_message = "ktmb_prod.email is the same account as ktmb.email (staging's). Prod must get a DIFFERENT KTMB account (owner, !A98); leave ktmb_prod.* unset to keep sharing."
+    }
   }
 }
 

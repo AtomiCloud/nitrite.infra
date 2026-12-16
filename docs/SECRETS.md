@@ -20,6 +20,12 @@ SSM SecureString /nitrite/raichu/<service>/<KEY>          (terraform/cluster/sec
 k8s Secret <service> in namespace nitrite (external-dns: cloudflare-dns) -> envFrom
 (each service's ExternalSecret lives in its own Argo CD app: gitops/nitrite/secrets/<svc>)
 
+STAGING (D19) is the same chain with its own tree, same ESO controller:
+SSM /nitrite-staging/raichu/<service>/<KEY> -> ClusterSecretStore aws-ssm-staging (ns
+nitrite-staging only) -> k8s Secret <service> in nitrite-staging (gitops/nitrite-staging/secrets/<svc>).
+Each store is limited to its own namespace AND prefix, so neither env can read the other's
+tree. The main ESO role may read both prefixes (terraform/cluster/pod_identity.tf).
+
 terraform/cluster random keys --writeback.ts--> secrets/derived.sops.yaml   MACHINE secrets, committed
                               <--tfenv.ts------ (TF_VAR_derived_secrets: a rebuild reuses the SAME keys)
 ```
@@ -71,8 +77,10 @@ The fy secret name is always `SNATCHERSEAL_<NAMESPACE>_<KEY>`. The terraform var
 | `aws.access_key_id` | `SNATCHERSEAL_AWS_ACCESS_KEY_ID` | — (not a TF var; `AWS_*` only if no creds are set) | — | optional (fy path is normal) |
 | `aws.secret_access_key` | `SNATCHERSEAL_AWS_SECRET_ACCESS_KEY` | — | — | optional |
 | `cloudflare.dns_token` | `SNATCHERSEAL_CLOUDFLARE_DNS_TOKEN` | `/platform/raichu-emerald/external-dns/CF_API_TOKEN` (outside the app tree) | external-dns `CF_API_TOKEN`; also the terraform Cloudflare provider | **REQUIRED**: terraform fails at once without it |
-| `ktmb.email` | `SNATCHERSEAL_KTMB_EMAIL` | `tin/KTMB_EMAIL` | tin `ATOMI_ENRICHER__EMAIL` + `ATOMI_POOL__LOGINS[0].email` | **REQUIRED** (strict) |
-| `ktmb.password` | `SNATCHERSEAL_KTMB_PASSWORD` | `tin/KTMB_PASSWORD` | tin `ATOMI_ENRICHER__PASSWORD` + `ATOMI_POOL__LOGINS[0].password` | **REQUIRED** (strict) |
+| `ktmb.email` | `SNATCHERSEAL_KTMB_EMAIL` | `tin/KTMB_EMAIL` (STAGING always; prod until `ktmb_prod.*` is sealed) | tin `ATOMI_ENRICHER__EMAIL` + `ATOMI_POOL__LOGINS[0].email` | **REQUIRED** (strict) |
+| `ktmb.password` | `SNATCHERSEAL_KTMB_PASSWORD` | `tin/KTMB_PASSWORD` (same) | tin `ATOMI_ENRICHER__PASSWORD` + `ATOMI_POOL__LOGINS[0].password` | **REQUIRED** (strict) |
+| `ktmb_prod.email` | `SNATCHERSEAL_KTMB_PROD_EMAIL` | PROD `tin/KTMB_EMAIL` once BOTH `ktmb_prod.*` are sealed | prod tin (a DIFFERENT account from `ktmb.*`, owner !A98) | optional: unset = prod uses `ktmb.*` |
+| `ktmb_prod.password` | `SNATCHERSEAL_KTMB_PROD_PASSWORD` | PROD `tin/KTMB_PASSWORD` (same rule) | prod tin | optional (with the email) |
 | `ktmb.request_signature` | `SNATCHERSEAL_KTMB_REQUEST_SIGNATURE` | `tin/ATOMI_KTMB__REQUESTSIGNATURE` | tin. KTMB web-app constant; helium already ships one in its public config | **REQUIRED** (strict) |
 | `ktmb.contact_number` | `SNATCHERSEAL_KTMB_CONTACT_NUMBER` | `tin/ATOMI_BUYER__CONTACTNUMBER` | tin `ATOMI_BUYER__CONTACTNUMBER`. Only the buyer (OFF) uses it, but ESO needs the key or tin's Secret is not built | **REQUIRED** (strict) |
 | `ktmb.proxy` | `SNATCHERSEAL_KTMB_PROXY` | `tin/ATOMI_KTMB__PROXY` | not wired into the ExternalSecret until needed (RUNBOOK 9, D9) | optional |
@@ -85,7 +93,13 @@ The fy secret name is always `SNATCHERSEAL_<NAMESPACE>_<KEY>`. The terraform var
   external-dns for the brand CNAMEs.
 - Rotating it: RUNBOOK "Rotate the Cloudflare token". Reloader restarts external-dns when its
   Secret changes (`scripts/refresh-secrets external-dns` waits for that); revoke the old token last.
-- The KTMB account is the **new SnatcherSeal robot account**, never BunnyBooker's.
+- The KTMB accounts are **SnatcherSeal robot accounts**, never BunnyBooker's. `ktmb.*` is
+  staging's login; `ktmb_prod.*` is prod's (RUNBOOK "Environments" has the switch; output
+  `prod_ktmb_account` says which one prod uses). `request_signature`, `contact_number` and
+  `proxy` are shared.
+- **Every user value also goes to the STAGING tree** (`/nitrite-staging/raichu/…`, same keys),
+  except the KTMB login above. Airwallex: the DEMO keys for both envs; prod moves to live keys
+  only at launch (separate `airwallex.live_*` keys, a launch PR, owner only). Staging stays DEMO.
 - `SNATCHERSEAL_GHCR_PUSH_TOKEN` (laptop image pushes only, D8 option a) stays in fy. It is not an infra secret.
 
 **What the first apply + boot needs: AWS + Cloudflare + KTMB only.**
@@ -133,6 +147,11 @@ silently mint a new zinc data key. Two more hard stops (`ssm.tf` preconditions):
 | `zinc.email_token_key` | `zinc/ATOMI_Payment__Card__EmailTokenKey` | card email-link HMAC |
 | `tin.encryptor_key` | `tin/ATOMI_ENCRYPTOR__KEY` | encrypts FindStore/ReserveDto in KV |
 | `argon.logto_cookie_secret` | `argon/LOGTO_COOKIE_SECRET` | site session cookie |
+| `staging_zinc.encryption_secret`, `staging_zinc.email_token_key`, `staging_tin.encryptor_key`, `staging_argon.logto_cookie_secret` | the same 4 under `/nitrite-staging/raichu/` | STAGING's OWN keys (D19), never prod's. Terraform keys `staging:<svc>/<KEY>` |
+
+Adding staging to a running prod: its 4 keys are not in `derived.sops.yaml` and not in SSM
+yet, so the apply needs `-var allow_new_generated_secrets=true` once (RUNBOOK "Environments").
+That flag only mints keys that are NOT live in SSM; a gap for a live key still fails.
 
 ## 3. Rotate a generated key
 

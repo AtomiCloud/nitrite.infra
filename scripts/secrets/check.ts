@@ -19,7 +19,7 @@
 //      placeholder, or a REQUIRED key (cloudflare.dns_token, ktmb.*) is absent
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { NON_TF_KEYS, TF_NAMESPACES, declaredVarsIn, files, repoRoot, schemaKeysOf, tfVar } from './lib';
+import { NON_TF_KEYS, TF_NAMESPACES, declaredVarsIn, files, keyOfTfVar, repoRoot, schemaKeysOf, tfVar } from './lib';
 
 export type Source = { kind: 'worktree' } | { kind: 'index' } | { kind: 'rev'; rev: string };
 
@@ -200,8 +200,8 @@ export function check(
       }
     }
     for (const v of vars) {
-      const ns = TF_NAMESPACES.find((n) => v.startsWith(`${n}_`));
-      if (ns && !keys.includes(v.replace('_', '.'))) errors.push(`terraform variable "${v}" has no schema key ${v.replace('_', '.')} in secrets.dec.yaml.example`);
+      const k = keyOfTfVar(v);
+      if (k && !keys.includes(k)) errors.push(`terraform variable "${v}" has no schema key ${k} in secrets.dec.yaml.example`);
     }
   }
 

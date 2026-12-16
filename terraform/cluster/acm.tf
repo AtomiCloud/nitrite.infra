@@ -2,6 +2,9 @@
 #
 #   brand  snatcherseal.com, www., auth., api.  -> validated automatically
 #          through Cloudflare (dns.tf), apply waits until ISSUED.
+#   staging  staging., auth.staging., api.staging. (D19) -> its OWN certificate,
+#          validated the same way. Kept apart so adding/removing staging never
+#          replaces the prod certificate the ALB is using.
 #   alias  <module>.<service>.nitrite.raichu.cluster.durian.cloud (optional,
 #          var.alias_domain) -> validation CNAMEs added BY HAND in the
 #          durian.cloud zone (output alias_acm_validation_records).
@@ -16,6 +19,9 @@ locals {
   # needs its own validation record (dns.tf).
   cert_fqdns  = distinct(concat([var.brand_domain], local.brand_fqdns))
   alias_fqdns = var.alias_domain == "" ? [] : [for h in var.alias_hostnames : "${h}.${var.alias_domain}"]
+  # Staging names; the site name is the certificate's primary domain.
+  staging_fqdns   = [for k, h in var.staging_hostnames : "${h}.${var.brand_domain}"]
+  staging_primary = "${var.staging_hostnames["site"]}.${var.brand_domain}"
 }
 
 resource "aws_acm_certificate" "brand" {
@@ -33,6 +39,27 @@ resource "aws_acm_certificate" "brand" {
 resource "aws_acm_certificate_validation" "brand" {
   certificate_arn         = aws_acm_certificate.brand.arn
   validation_record_fqdns = [for r in cloudflare_dns_record.acm_validation : r.name]
+
+  timeouts {
+    create = "30m"
+  }
+}
+
+resource "aws_acm_certificate" "staging" {
+  domain_name               = local.staging_primary
+  subject_alternative_names = [for f in local.staging_fqdns : f if f != local.staging_primary]
+  validation_method         = "DNS"
+
+  tags = { Name = "${local.cluster_name}-staging" }
+
+  lifecycle {
+    create_before_destroy = true
+  }
+}
+
+resource "aws_acm_certificate_validation" "staging" {
+  certificate_arn         = aws_acm_certificate.staging.arn
+  validation_record_fqdns = [for r in cloudflare_dns_record.acm_validation_staging : r.name]
 
   timeouts {
     create = "30m"

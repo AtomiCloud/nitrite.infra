@@ -119,7 +119,14 @@ describe('provisioner Job + RBAC', () => {
     const vap = find('gitops/platform/config/secrets.yaml', 'ValidatingAdmissionPolicy', 'lithium-provisioner-force-sync-only');
     const bind = find('gitops/platform/config/secrets.yaml', 'ValidatingAdmissionPolicyBinding', 'lithium-provisioner-force-sync-only');
     expect(vap.spec.failurePolicy).toBe('Fail');
-    expect(vap.spec.matchConditions[0].expression).toBe(`request.userInfo.username == "system:serviceaccount:${job.metadata.namespace}:${job.spec.template.spec.serviceAccountName}"`);
+    // prod (this Job) and staging (gitops/nitrite-staging/lithium, same SA name)
+    const sa = job.spec.template.spec.serviceAccountName;
+    expect(vap.spec.matchConditions[0].expression).toBe(
+      `request.userInfo.username in ["system:serviceaccount:${job.metadata.namespace}:${sa}", "system:serviceaccount:nitrite-staging:${sa}"]`,
+    );
+    // ...and each may only touch its OWN namespace
+    expect(vap.spec.validations[0].expression).toBe(`request.userInfo.username == "system:serviceaccount:" + request.namespace + ":${sa}"`);
+    expect(bind.spec.matchResources.namespaceSelector.matchExpressions[0].values).toEqual([job.metadata.namespace, "nitrite-staging"]);
     expect(vap.spec.matchConstraints.resourceRules[0].resources).toEqual(['externalsecrets']);
     expect(vap.spec.validations.map((v: any) => v.expression)).toContain('object.spec == oldObject.spec');
     expect(bind.spec.policyName).toBe(vap.metadata.name);

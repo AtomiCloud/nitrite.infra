@@ -27,18 +27,22 @@ terraform/cluster/     VPC (2 AZ, 1 NAT), EKS Auto Mode, IAM, pod identity, S3 s
                        buckets, ALL SSM secrets (from SOPS + generated), ACM + Cloudflare validation
 terraform/platform/    Argo CD + the root Application (helm releases)
 gitops/bootstrap/      Argo CD values + root Application (read by terraform/platform)
-gitops/clusters/raichu-emerald/   app-of-apps: platform.yaml, nitrite.yaml
+gitops/clusters/raichu-emerald/   app-of-apps: platform.yaml, nitrite.yaml (prod), nitrite-staging.yaml
+                                  (parent of staging/apps.yaml, the staging apps)
 gitops/platform/nodes/            the workload NodePool (wave -30)
 gitops/platform/config/           StorageClass, ALB IngressClass, ESO stores, external-dns token
 gitops/nitrite/data/              CNPG, Dragonfly, ExternalSecrets
-gitops/nitrite/values/            per-service values for raichu
+gitops/nitrite/values/            per-service values for raichu (PROD = the base)
+gitops/nitrite-staging/           STAGING (namespace nitrite-staging, D19): overlays + value
+                                  overrides on top of gitops/nitrite
 gitops/charts/argon/              stop-gap argon chart
 scripts/up             whole platform, in order (bootstrap -> cluster -> writeback -> platform)
 scripts/tf             terraform per stack: AWS creds + SOPS TF_VARs + generated backend.hcl
 scripts/ss             run as the SnatcherSeal AWS user (fy secrets; or --ambient / SS_AMBIENT=1: shell creds, else SOPS aws.*, account-checked)
 scripts/kubeconfig     .kube/config from the cluster output
 scripts/secrets/       bun: keygen, recipients, import (fy -> sops), seal, tfenv, writeback, check
-scripts/set-image-tags pin image tags in the values
+scripts/set-image-tags pin image tags per env (--env staging, the default | prod)
+scripts/render-envs.ts render every app of both envs like Argo CD (CI checks it)
 ```
 
 ## Rules baked in
@@ -55,6 +59,7 @@ scripts/set-image-tags pin image tags in the values
 - KTMB: reads + seat holds ON with the SnatcherSeal robot account. **The final
   buy is OFF** and only the owner flips it. Airwallex is **demo only**.
 - tin is never auto-synced by Argo CD.
+- Two environments (D19): staging first, verify, then prod (RUNBOOK "Environments").
 
 ## Validate locally (no cloud calls)
 
@@ -67,5 +72,5 @@ done
 bun scripts/secrets/check.ts && bun test scripts/secrets
 terraform -chdir=terraform/cluster test      # mocked first plan, restore guard, required token
 git config core.hooksPath .githooks         # once per clone: leak guard on commit + push
-helm template argon gitops/charts/argon -f gitops/nitrite/values/argon.yaml
+bun scripts/render-envs.ts .render && RENDER_DIR=.render bun test gitops   # both envs, rendered
 ```

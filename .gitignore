@@ -40,3 +40,4 @@ keys.txt
 
 # Partial backend config generated from bootstrap outputs (holds the account id)
 terraform/*/backend.hcl
+.render/

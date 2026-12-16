@@ -16,7 +16,8 @@ locals {
   # so they cannot be for_each keys (the first plan would fail). Key by the
   # CONFIGURED domain names instead and look the record up per domain. Each
   # brand name is a distinct non-wildcard name, so each has its own record.
-  brand_dvo = { for o in aws_acm_certificate.brand.domain_validation_options : o.domain_name => o }
+  brand_dvo   = { for o in aws_acm_certificate.brand.domain_validation_options : o.domain_name => o }
+  staging_dvo = { for o in aws_acm_certificate.staging.domain_validation_options : o.domain_name => o }
 }
 
 resource "cloudflare_dns_record" "acm_validation" {
@@ -29,6 +30,19 @@ resource "cloudflare_dns_record" "acm_validation" {
   ttl     = 60
   proxied = false
   comment = "ACM validation for ${local.cluster_name} (terraform, nitrite.infra)"
+}
+
+# Staging certificate (D19): its own records, so prod's never change.
+resource "cloudflare_dns_record" "acm_validation_staging" {
+  for_each = toset(local.staging_fqdns)
+
+  zone_id = local.cf_zone_id
+  name    = trimsuffix(local.staging_dvo[each.key].resource_record_name, ".")
+  type    = local.staging_dvo[each.key].resource_record_type
+  content = trimsuffix(local.staging_dvo[each.key].resource_record_value, ".")
+  ttl     = 60
+  proxied = false
+  comment = "ACM validation for ${local.cluster_name} staging (terraform, nitrite.infra)"
 }
 
 # Traffic records (snatcherseal.com, www, auth, api -> the shared ALB) are NOT

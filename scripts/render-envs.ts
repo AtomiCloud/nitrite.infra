@@ -1,0 +1,98 @@
+// Render every SnatcherSeal app the way Argo CD does, for BOTH environments
+// (D19), into one file per app. No cluster, no credentials: public charts only.
+//
+//   bun scripts/render-envs.ts [outDir]          # default: .render/
+//
+// Reads the Application manifests (prod: gitops/clusters/raichu-emerald/nitrite.yaml,
+// staging: .../staging/apps.yaml) and, per source:
+//   - helm chart (OCI repo + chart, or a git repo + path) with its valueFiles,
+//     "$values/..." resolved to THIS checkout, release name and namespace
+//   - a path in THIS repo: kustomize if it has a kustomization.yaml, else the
+//     plain YAML files
+// External git charts (nitrite.zinc) are cloned shallow at their targetRevision
+// into <outDir>/.charts. Output: <outDir>/<env>/<app>.yaml.
+// gitops/environments.test.ts checks the result (RENDER_DIR=<outDir>), CI runs
+// kubeconform on it.
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+
+const root = resolve(import.meta.dir, '..');
+const THIS_REPO = 'https://github.com/AtomiCloud/nitrite.infra.git';
+
+export const ENVS = {
+  prod: 'gitops/clusters/raichu-emerald/nitrite.yaml',
+  staging: 'gitops/clusters/raichu-emerald/staging/apps.yaml',
+} as const;
+
+export const docsOf = (text: string): any[] =>
+  text
+    .split(/^---\s*$/m)
+    .map((d) => Bun.YAML.parse(d))
+    .filter((d) => d && typeof d === 'object');
+
+export const appsOf = (env: keyof typeof ENVS): any[] =>
+  docsOf(readFileSync(join(root, ENVS[env]), 'utf8')).filter((d) => d.kind === 'Application');
+
+function run(cmd: string[], cwd = root): string {
+  const p = Bun.spawnSync(cmd, { cwd, stdout: 'pipe', stderr: 'pipe' });
+  if (p.exitCode !== 0) throw new Error(`${cmd.join(' ')} failed:\n${p.stderr.toString()}`);
+  return p.stdout.toString();
+}
+
+function gitChart(cache: string, repoURL: string, rev: string, path: string): string {
+  const dir = join(cache, `${repoURL.replace(/[^A-Za-z0-9]+/g, '_')}@${rev}`);
+  if (!existsSync(dir)) run(['git', 'clone', '-q', '--depth', '1', '--branch', rev, repoURL, dir]);
+  const chart = join(dir, path);
+  if (!existsSync(join(chart, 'charts')) || readdirSync(join(chart, 'charts')).length === 0) {
+    run(['helm', 'dependency', 'build', '--skip-refresh', chart]);
+  }
+  return chart;
+}
+
+function renderSource(src: any, ns: string, cache: string): string {
+  if (src.ref && !src.path && !src.chart) return ''; // the $values ref
+  const valueArgs = (src.helm?.valueFiles ?? []).flatMap((f: string) => ['-f', join(root, f.replace(/^\$values\//, ''))]);
+  const helm = (chart: string, extra: string[] = []) =>
+    run(['helm', 'template', src.helm?.releaseName ?? 'release', chart, '--namespace', ns, ...extra, ...valueArgs]);
+  if (src.chart) {
+    // OCI: repoURL ghcr.io/<org>/<repo>, chart <name>
+    return helm(`oci://${src.repoURL}/${src.chart}`, ['--version', String(src.targetRevision)]);
+  }
+  if (src.repoURL === THIS_REPO) {
+    const dir = join(root, src.path);
+    if (src.helm || existsSync(join(dir, 'Chart.yaml'))) return helm(dir);
+    if (existsSync(join(dir, 'kustomization.yaml'))) return run(['kubectl', 'kustomize', dir]);
+    return readdirSync(dir)
+      .filter((f) => /\.ya?ml$/.test(f))
+      .sort()
+      .map((f) => readFileSync(join(dir, f), 'utf8'))
+      .join('\n---\n');
+  }
+  return helm(gitChart(cache, src.repoURL, src.targetRevision, src.path));
+}
+
+export function renderAll(out: string): Record<string, string[]> {
+  const cache = join(out, '.charts');
+  mkdirSync(cache, { recursive: true });
+  const done: Record<string, string[]> = {};
+  for (const env of Object.keys(ENVS) as (keyof typeof ENVS)[]) {
+    const dir = join(out, env);
+    rmSync(dir, { recursive: true, force: true });
+    mkdirSync(dir, { recursive: true });
+    done[env] = [];
+    for (const app of appsOf(env)) {
+      const ns = app.spec.destination.namespace;
+      const sources = app.spec.sources ?? [app.spec.source];
+      const text = sources.map((s: any) => renderSource(s, ns, cache)).filter(Boolean).join('\n---\n');
+      writeFileSync(join(dir, `${app.metadata.name}.yaml`), text);
+      done[env].push(app.metadata.name);
+    }
+  }
+  return done;
+}
+
+if (import.meta.main) {
+  const out = resolve(process.argv[2] ?? join(root, '.render'));
+  const done = renderAll(out);
+  for (const [env, apps] of Object.entries(done)) console.log(`${env}: ${apps.join(', ')} -> ${join(out, env)}`);
+}

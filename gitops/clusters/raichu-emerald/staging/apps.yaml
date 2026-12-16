@@ -1,0 +1,237 @@
+# STAGING apps (namespace nitrite-staging, D19), children of the parent app
+# nitrite-staging (../nitrite-staging.yaml). Same apps, waves and charts as prod
+# (../nitrite.yaml), plus:
+#   - the staging overlays: gitops/nitrite-staging/{data,lithium,secrets/<svc>}
+#   - a second values file after prod's: gitops/nitrite-staging/values/<svc>.yaml
+#     (hosts, namespace, bucket, image tags). Image/chart pins are PER ENV:
+#     scripts/set-image-tags --env staging (default) | --env prod.
+#   - tin stays MANUAL sync, as in prod.
+# environments.test.ts keeps this file in step with prod.
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: nitrite-staging-data
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "0"
+  labels: &labels
+    durian.cloud/landscape: raichu
+    durian.cloud/platform: nitrite
+    durian.cloud/environment: staging
+spec:
+  project: default
+  source:
+    repoURL: https://github.com/AtomiCloud/nitrite.infra.git
+    targetRevision: main
+    path: gitops/nitrite-staging/data
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: nitrite-staging
+  syncPolicy:
+    automated: { prune: false, selfHeal: true } # never auto-prune databases
+    syncOptions: [ServerSideApply=true]
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: nitrite-staging-lithium
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
+  labels:
+    durian.cloud/landscape: raichu
+    durian.cloud/platform: nitrite
+    durian.cloud/environment: staging
+    durian.cloud/service: lithium
+spec:
+  project: default
+  sources:
+    - repoURL: ghcr.io/atomicloud/aldehyde.lithium
+      chart: aldehyde-lithium
+      targetRevision: v1.4.0
+      helm:
+        releaseName: lithium
+        valueFiles: [$values/gitops/nitrite/values/lithium.yaml, $values/gitops/nitrite-staging/values/lithium.yaml]
+    - repoURL: https://github.com/AtomiCloud/nitrite.infra.git
+      targetRevision: main
+      ref: values
+    # kustomize dir: the Logto DB CONNECT grant (Sync hook, wave 5), the
+    # nitrite-logto-apps seed (Sync hook, wave -1: create-if-missing) and the
+    # lithium-provisioner (PostSync: API resource, roles, apps, JWT claims,
+    # sign-in experience; then the creds into that Secret).
+    # From-scratch builds need no hand step (RUNBOOK 6).
+    - repoURL: https://github.com/AtomiCloud/nitrite.infra.git
+      targetRevision: main
+      path: gitops/nitrite-staging/lithium
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: nitrite-staging
+  # Secret nitrite-logto-apps is NOT rendered by this app (hooks create and fill
+  # it), so no sync can reset it. ignoreDifferences + RespectIgnoreDifferences
+  # did NOT stop Argo from re-applying its placeholders (PR 22, 2nd sync).
+  syncPolicy:
+    automated: { prune: true, selfHeal: true }
+    # Auto-sync never retries the same commit on its own: without this, one
+    # failed lithium-provisioner run (e.g. an image pull hiccup) would leave the
+    # consumers on "__UNSET__" until a human syncs.
+    retry: { limit: 5, backoff: { duration: 1m, factor: 2, maxDuration: 15m } }
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: nitrite-staging-zinc
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "2"
+  labels:
+    durian.cloud/landscape: raichu
+    durian.cloud/platform: nitrite
+    durian.cloud/environment: staging
+    durian.cloud/service: zinc
+spec:
+  project: default
+  sources:
+    - repoURL: https://github.com/AtomiCloud/nitrite.zinc.git
+      targetRevision: main
+      path: infra/root_chart
+      helm:
+        releaseName: zinc
+        valueFiles: [$values/gitops/nitrite/values/zinc.yaml, $values/gitops/nitrite-staging/values/zinc.yaml]
+    - repoURL: https://github.com/AtomiCloud/nitrite.infra.git
+      targetRevision: main
+      ref: values
+    # Its env Secret (ExternalSecret, wave -1), kept with its consumer.
+    - repoURL: https://github.com/AtomiCloud/nitrite.infra.git
+      targetRevision: main
+      path: gitops/nitrite-staging/secrets/zinc
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: nitrite-staging
+  # Reloader (platform.yaml) stamps this annotation to roll the pods when the
+  # env Secret changes; Argo CD must not revert it (that would roll them again).
+  ignoreDifferences:
+    - group: apps
+      kind: Deployment
+      jqPathExpressions:
+        - .spec.template.metadata.annotations."reloader.stakater.com/last-reloaded-from"
+  syncPolicy:
+    automated: { prune: true, selfHeal: true }
+    syncOptions: [RespectIgnoreDifferences=true]
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: nitrite-staging-helium
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "3"
+  labels:
+    durian.cloud/landscape: raichu
+    durian.cloud/platform: nitrite
+    durian.cloud/environment: staging
+    durian.cloud/service: helium
+spec:
+  project: default
+  sources:
+    # Published chart (public OCI, anonymous pull). Bump with the image tag.
+    - repoURL: ghcr.io/atomicloud/nitrite.helium
+      chart: root-chart
+      targetRevision: 1.22.1 # chart-version:helium (staging pin) (= image tag without a leading "v")
+      helm:
+        releaseName: helium
+        valueFiles: [$values/gitops/nitrite/values/helium.yaml, $values/gitops/nitrite-staging/values/helium.yaml]
+    - repoURL: https://github.com/AtomiCloud/nitrite.infra.git
+      targetRevision: main
+      ref: values
+    # Its env Secret (ExternalSecret, wave -1), kept with its consumer.
+    - repoURL: https://github.com/AtomiCloud/nitrite.infra.git
+      targetRevision: main
+      path: gitops/nitrite-staging/secrets/helium
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: nitrite-staging
+  syncPolicy:
+    automated: { prune: true, selfHeal: true }
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: nitrite-staging-tin
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "3"
+  labels:
+    durian.cloud/landscape: raichu
+    durian.cloud/platform: nitrite
+    durian.cloud/environment: staging
+    durian.cloud/service: tin
+spec:
+  project: default
+  sources:
+    # Published chart (public OCI, anonymous pull). Bump with the image tag
+    # (tin.yaml image.tag; tin tags have NO "v": chart 1.60.0, image 1.60.0).
+    # 1.60.0 predates G13 (tin PR 24): with empty Logto creds it refuses to
+    # start, which is fine while tin is synced by hand after RUNBOOK 6.
+    - repoURL: ghcr.io/atomicloud/nitrite.tin
+      chart: root-chart
+      targetRevision: 1.63.1 # chart-version:tin (staging pin) (= image tag without a leading "v")
+      helm:
+        releaseName: tin
+        valueFiles: [$values/gitops/nitrite/values/tin.yaml, $values/gitops/nitrite-staging/values/tin.yaml]
+    - repoURL: https://github.com/AtomiCloud/nitrite.infra.git
+      targetRevision: main
+      ref: values
+    # Its env Secret (ExternalSecret, wave -1), kept with its consumer.
+    - repoURL: https://github.com/AtomiCloud/nitrite.infra.git
+      targetRevision: main
+      path: gitops/nitrite-staging/secrets/tin
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: nitrite-staging
+  # tin drives real KTMB holds: NO automated sync. A human presses Sync after
+  # reading the diff (RUNBOOK step 7).
+  syncPolicy:
+    syncOptions: [CreateNamespace=false]
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: nitrite-staging-argon
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "3"
+  labels:
+    durian.cloud/landscape: raichu
+    durian.cloud/platform: nitrite
+    durian.cloud/environment: staging
+    durian.cloud/service: argon
+spec:
+  project: default
+  sources:
+    - repoURL: https://github.com/AtomiCloud/nitrite.infra.git
+      targetRevision: main
+      path: gitops/charts/argon
+      helm:
+        releaseName: argon
+        valueFiles: [$values/gitops/nitrite/values/argon.yaml, $values/gitops/nitrite-staging/values/argon.yaml]
+    - repoURL: https://github.com/AtomiCloud/nitrite.infra.git
+      targetRevision: main
+      ref: values
+    # Its env Secret (ExternalSecret, wave -1), kept with its consumer.
+    - repoURL: https://github.com/AtomiCloud/nitrite.infra.git
+      targetRevision: main
+      path: gitops/nitrite-staging/secrets/argon
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: nitrite-staging
+  # Reloader (platform.yaml) stamps this annotation to roll the pods when the
+  # env Secret changes; Argo CD must not revert it (that would roll them again).
+  ignoreDifferences:
+    - group: apps
+      kind: Deployment
+      jqPathExpressions:
+        - .spec.template.metadata.annotations."reloader.stakater.com/last-reloaded-from"
+  syncPolicy:
+    automated: { prune: true, selfHeal: true }
+    syncOptions: [RespectIgnoreDifferences=true]

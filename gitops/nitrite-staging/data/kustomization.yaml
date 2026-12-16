@@ -1,0 +1,31 @@
+# STAGING data (namespace nitrite-staging, D19): the prod base gitops/nitrite/data
+# with its own CNPG clusters, Dragonfly caches and generated passwords (every
+# generated Secret is minted fresh in this namespace; nothing is shared).
+# Differences from prod:
+#   - NO backups: staging data is disposable (no ObjectStore, ScheduledBackup or
+#     WAL archiving, and no backup IAM role in terraform).
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: nitrite-staging
+resources:
+  - ../../nitrite/data
+labels:
+  - pairs: { durian.cloud/environment: staging }
+    includeSelectors: false
+patches:
+  - target: { group: barmancloud.cnpg.io, kind: ObjectStore }
+    patch: |-
+      $patch: delete
+      apiVersion: barmancloud.cnpg.io/v1
+      kind: ObjectStore
+      metadata: { name: any }
+  - target: { group: postgresql.cnpg.io, kind: ScheduledBackup }
+    patch: |-
+      $patch: delete
+      apiVersion: postgresql.cnpg.io/v1
+      kind: ScheduledBackup
+      metadata: { name: any }
+  - target: { group: postgresql.cnpg.io, kind: Cluster }
+    patch: |-
+      - op: remove
+        path: /spec/plugins
