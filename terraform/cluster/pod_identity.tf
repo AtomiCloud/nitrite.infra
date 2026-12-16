@@ -51,7 +51,21 @@ locals {
       statements      = local.backup_statements["lithium-maindb"]
     }
 
-    # zinc ticket PDFs: zinc still needs a static key (ssm.tf), so no pod role yet.
+    # zinc API + migration: ticket PDFs in the store bucket (default AWS chain).
+    zinc_api = {
+      namespace       = local.app_namespace
+      service_account = "zinc-api"
+      statements = [
+        {
+          actions   = ["s3:ListBucket", "s3:GetBucketLocation"]
+          resources = [aws_s3_bucket.this["store"].arn]
+        },
+        {
+          actions   = ["s3:GetObject", "s3:PutObject", "s3:DeleteObject"]
+          resources = ["${aws_s3_bucket.this["store"].arn}/*"]
+        },
+      ]
+    }
   }
 
   backup_statements = {

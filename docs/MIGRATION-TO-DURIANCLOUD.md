@@ -77,7 +77,7 @@ mostly a re-point, not a rewrite.
 ## What gets thrown away
 
 - `terraform/` entirely (VPC, EKS Auto Mode, IAM roles, pod-identity bindings,
-  NAT, ACM, IAM user for zinc S3). DurianCloud's cluster controller provisions via provider APIs.
+  NAT, ACM). DurianCloud's cluster controller provisions via provider APIs.
 - The bootstrap state bucket + lock table (after phase B).
 - Argo CD on this cluster (DurianCloud's Argo CD + Kargo live on Primordial).
 - `gitops/platform/*`: the NodePool, StorageClass, ALB IngressClass and ACM

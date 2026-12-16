@@ -22,13 +22,12 @@ approved DurianCloud design (`ProtoDurian/diene-corpus` origin/main:
   landscape, hostnames, Logto issuer URL and LPSM labels do not change.
 - No clash with BunnyBooker: it is raichu × **nitroso**; this is raichu × **nitrite**.
 
-## D2 Cluster mark = `emerald` → cluster `raichu-emerald` — OWNER
+## D2 Cluster mark = `emerald` → cluster `raichu-emerald` — DECIDED (owner 2026-12-16)
 
 - A physical cluster is landscape × mark; the mark names the provider family.
   `opal` is the DOKS mark (`design/lens-t3-crs.md`); `ruby` is BunnyBooker's
   production. Terraform refuses both.
-- `emerald` is a proposal. The corpus has no AWS mark registry. Owner: confirm or
-  give the AWS mark (`mark` variable).
+- `emerald` confirmed by the owner (the corpus has no AWS mark registry).
 
 ## D3 EKS Auto Mode, 1.37, standard support only — DECIDED (owner chose Auto Mode)
 
@@ -115,23 +114,23 @@ approved DurianCloud design (`ProtoDurian/diene-corpus` origin/main:
 - What IS public (accepted): the infrastructure shape, hostnames, SSM parameter
   *paths* (names, never values) and the effect-fence settings.
 
-## D8 Images: GHCR, not ECR — DECIDED; how to publish — OWNER
+## D8 Images: GHCR via standard AtomiCloud GitHub Actions — DECIDED (owner 2026-12-16)
 
 - **GHCR**: the charts already point at `ghcr.io/atomicloud/nitrite.<svc>/…`,
   public packages pull for free, there is no push pipeline to build and no ECR
   storage bill. ECR would also need VPC interface endpoints (~$29/mo for 2
   endpoints × 2 AZs) to avoid NAT charges.
 - Pulls go through the NAT ($0.059/GB; a few GB/month).
-- **Nothing is published today** (GitHub Actions are disabled). Owner picks one:
-  (a) the lead builds and pushes locally with a `write:packages` token
-  (`fy secret SNATCHERSEAL_GHCR_PUSH_TOKEN`), or (b) enable a publish-only
-  workflow per repo. If the packages are private, add an image pull secret.
+- Publishing: the standard AtomiCloud GitHub Actions on each nitrite repo push to
+  `ghcr.io/atomicloud/nitrite.<svc>/*` (CI migration PRs in progress, gap G2).
+  Then `scripts/set-image-tags` pins the tags here. If a package ends up private,
+  add an image pull secret.
 
-## D9 KTMB egress from AWS — OWNER
+## D9 KTMB egress: no proxy — DECIDED (owner 2026-12-16)
 
-The robot account calls KTMB from the NAT EIP (an AWS Singapore IP). If KTMB
-blocks or rate-limits cloud IPs, tin needs `ATOMI_KTMB__PROXY` (left unwired;
-see `docs/SECRETS.md` §5). Owner: was BunnyBooker using a proxy?
+The robot account calls KTMB directly from the NAT EIP (an AWS Singapore IP).
+No proxy for now. Contingency only if KTMB blocks or rate-limits AWS IPs:
+RUNBOOK §11 "KTMB blocks AWS IPs".
 
 ## D10 Postgres: in-cluster CNPG (recommended) vs RDS — DECIDED, owner may override
 

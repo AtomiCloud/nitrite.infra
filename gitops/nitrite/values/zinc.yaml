@@ -109,6 +109,11 @@ appSettings: &appSettings
 api:
   enabled: true
   fullnameOverride: zinc-api
+  # Named SA so EKS Pod Identity (terraform role zinc_api) gives it S3 access
+  # to the ticket bucket through the default AWS credential chain.
+  serviceAccount:
+    create: true
+    name: zinc-api
   aspNetEnv: Production
   envFromSecret: zinc
   serviceTree:

@@ -22,8 +22,7 @@ Time budget, first build: ~60–90 min (EKS ~15 min, the rest is waiting on sync
 |---|---|---|
 | IAM user key for the credits account | owner | `fy secret set SNATCHERSEAL_AWS_ACCESS_KEY_ID`, `fy secret set SNATCHERSEAL_AWS_SECRET_ACCESS_KEY` |
 | Cloudflare DNS token (Zone:DNS:Edit, snatcherseal.com only) | owner | `fy secret set SNATCHERSEAL_CLOUDFLARE_DNS_TOKEN` |
-| Owner decisions D2, D8, D9 (D5, D7 are decided) | owner | `docs/DECISIONS.md` |
-| App blockers G1 (chart deps) + G2 (images) fixed | repo workers | `docs/APP-DEPLOY-PLAN.md` §4 |
+| Images published to GHCR (gap G2, D8 CI) | repo workers | `docs/APP-DEPLOY-PLAN.md` §4 |
 | Tools | — | terraform ≥ 1.11 (have 1.15.3), aws CLI v2, kubectl, helm 3, jq, yq |
 
 Check the key works and is the right account:
@@ -179,6 +178,7 @@ scripts/ss kubectl -n argocd get applications
 # In the Argo CD UI: nitrite-tin -> App Diff. Confirm in the diff:
 #   - Deployments: tin-cdc, tin-poller, tin-enricher, tin-loginer; StatefulSet tin-reserver
 #   - NO tin-buyer, tin-terminator, tin-recoverer, tin-withdrawer
+#   - ConfigMap tin-*-config: buyer.payEnabled: false
 #   - Secret tin has ATOMI_ENRICHER__EMAIL = the SnatcherSeal robot account (check in Logto/KTMB, not chat)
 # then press Sync.
 ```
@@ -246,11 +246,26 @@ the other alias names work on this cluster too.
 | Task | Command |
 |---|---|
 | Upgrade an app | `scripts/set-image-tags zinc=<tag>` → commit → push |
-| Flip a fence (OWNER ONLY) | edit `gitops/nitrite/values/tin.yaml` `buyer.enabled`, reviewed commit, push, manual Sync |
+| Flip another fence (OWNER ONLY) | edit the flag in `gitops/nitrite/values/<svc>.yaml`, reviewed commit, push, manual Sync for tin |
 | On-demand DB backup | `scripts/ss kubectl cnpg backup zinc-maindb -n nitrite --method plugin --plugin-name barman-cloud.cloudnative-pg.io` |
 | Logical dump (for moves) | `scripts/ss kubectl -n nitrite exec zinc-maindb-1 -c postgres -- pg_dump -Fc -d nitrite-zinc > zinc.dump` (keep it private, never commit) |
 | Rotate a generated key | update the SSM parameter, force-sync the ExternalSecret, restart the pods |
 | EKS upgrade | bump `kubernetes_version` one minor at a time, plan, apply |
+| Flip the buy (OWNER ONLY) | in ONE reviewed commit set BOTH `buyer.enabled: true` and `appSettings.buyer.payEnabled: true` in `values/tin.yaml`, AND remove `ATOMI_BUYER__PAYENABLED` from the `tin` ExternalSecret; push; manual Sync |
+
+### KTMB blocks AWS IPs (contingency, D9)
+
+There is no proxy by default. Signs: tin loginer/enricher or helium scheduler logs
+show KTMB 403/429s or timeouts, while the same calls from a home IP work.
+
+1. Owner gets a proxy (HTTP CONNECT, Malaysian or Singapore residential/ISP IP)
+   and stores it: `fy secret set SNATCHERSEAL_KTMB_PROXY`. tin splits several
+   entries on `;`.
+2. Add the line `SNATCHERSEAL_KTMB_PROXY  pre  tin/ATOMI_KTMB__PROXY` to `scripts/secrets.map`.
+   Add `- { secretKey: ATOMI_KTMB__PROXY, remoteRef: { key: /nitrite/raichu/tin/ATOMI_KTMB__PROXY } }`
+   to the `tin` ExternalSecret.
+   For helium, set `ATOMI_APP__SEARCHER__PROXY` the same way in the `helium` ExternalSecret.
+3. Run `scripts/sync-secrets pre`, commit, push, force-sync the ExternalSecrets, and restart tin + helium.
 
 ## 12. 💸 Teardown (safe order)
 
@@ -292,7 +307,7 @@ scripts/ss aws ec2 describe-volumes --filters Name=tag:eks:cluster-name,Values=r
 scripts/ss kubectl delete nodepool nitrite
 scripts/ss helm uninstall argocd -n argocd
 
-# 6. destroy cluster, then network (keeps buckets, SSM params, IAM user)
+# 6. destroy cluster, then network (keeps buckets and SSM params)
 scripts/ss terraform -chdir=terraform/cluster destroy -target=aws_eks_cluster.this
 scripts/ss terraform -chdir=terraform/cluster destroy -target=aws_nat_gateway.this -target=aws_eip.nat
 scripts/ss terraform -chdir=terraform/cluster destroy -target=aws_vpc.this

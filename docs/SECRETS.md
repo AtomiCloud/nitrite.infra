@@ -16,7 +16,6 @@ The infra repo is public; Argo CD needs no credentials for it (D7).
 | `SNATCHERSEAL_AWS_ACCESS_KEY_ID` | IAM user in the owner's credits account (via `scripts/ss`) |
 | `SNATCHERSEAL_AWS_SECRET_ACCESS_KEY` | same |
 | `SNATCHERSEAL_CLOUDFLARE_DNS_TOKEN` | Cloudflare API token, **Zone → DNS → Edit on snatcherseal.com only**; Terraform manages the brand records + ACM validation (D5). Mapped to `CLOUDFLARE_API_TOKEN` by `scripts/aws-env` |
-| `SNATCHERSEAL_GHCR_PUSH_TOKEN` | only if images are pushed from a laptop (D8 option a); `write:packages` |
 
 ## 2. Owner, before the first app sync (`scripts/sync-secrets pre`)
 
@@ -52,8 +51,7 @@ Created in the Logto admin console by whoever sets Logto up, then stored with `f
 | SSM `zinc/ATOMI_Payment__Card__EmailTokenKey` | card email-link HMAC | Terraform |
 | SSM `tin/ATOMI_ENCRYPTOR__KEY` | encrypts FindStore/ReserveDto in KV | Terraform |
 | SSM `argon/LOGTO_COOKIE_SECRET` | site session cookie | Terraform |
-| SSM `zinc/ATOMI_BlockStorage__MAIN__AccessKey` / `…SecretKey` | IAM user limited to the ticket bucket | Terraform (`aws_iam_access_key`) |
-| ExternalSecret `zinc` template (no SSM) | non-secret env pins: `ATOMI_Cache__MAIN__SSL=false`, OTLP off, Swagger off, money/email fences `false` (gap G12) | git (`gitops/nitrite/data/secrets.yaml`) |
+| ExternalSecret `zinc` template (no SSM) | non-secret env pins: `ATOMI_Cache__MAIN__SSL=false`, OTLP off, Swagger off, money/email fences `false`, empty `ATOMI_BlockStorage__MAIN__{AccessKey,SecretKey}` (= Pod Identity) (gap G12) | git (`gitops/nitrite/data/secrets.yaml`) |
 | k8s `zinc-maindb-app`, `lithium-maindb-app` | Postgres users `zinc`, `logto` (+ `uri`) | CNPG |
 | k8s `nitrite-cache-passwords` (`MAINCACHE`, `STREAMCACHE`, `LIVECACHE`) | Dragonfly passwords | ESO Password generator, created once |
 | k8s `lithium-redis` | Logto's own cache URL | lithium chart |
@@ -67,22 +65,22 @@ versioned S3 bucket). That is the accepted trade-off for not handling them by ha
 | Need | Add |
 |---|---|
 | Email (zinc `Notification.Enabled: true`) | `SNATCHERSEAL_SMTP_USERNAME`, `SNATCHERSEAL_SMTP_PASSWORD` → `zinc/ATOMI_Smtp__TRANSACTIONAL__Username/Password`, plus a verified sender domain (D-SMTP) |
-| KTMB proxy (D9) | `SNATCHERSEAL_KTMB_PROXY` → `tin/ATOMI_KTMB__PROXY` |
+| KTMB proxy (D9: none for now) | `SNATCHERSEAL_KTMB_PROXY` → `tin/ATOMI_KTMB__PROXY` (+ helium `ATOMI_APP__SEARCHER__PROXY`); steps in RUNBOOK §11 contingency |
 | Logto bootstrap M2M (automation) | `LOGTO_M2M_APP_ID`/`LOGTO_M2M_APP_SECRET` + `bootstrap.enable: true` |
 
 ## 6. Env names per service (complete)
 
 - **zinc** (Secret `zinc`): `ATOMI_Database__MAIN__Password`, `ATOMI_Cache__MAIN__Password`,
   `ATOMI_CACHE__STREAM__PASSWORD`, `ATOMI_Encryption__Secret`,
-  `ATOMI_Payment__Card__EmailTokenKey`, `ATOMI_BlockStorage__MAIN__AccessKey`,
-  `ATOMI_BlockStorage__MAIN__SecretKey`, `ATOMI_Payment__Airwallex__ClientId`,
+  `ATOMI_Payment__Card__EmailTokenKey`, `ATOMI_Payment__Airwallex__ClientId`,
   `ATOMI_Payment__Airwallex__ApiKey`, `ATOMI_Payment__Airwallex__WebhookKey`,
   `ATOMI_Auth__Settings__UserAudience`.
 - **tin** (Secret `tin`): `ATOMI_CACHE__MAIN__PASSWORD`, `ATOMI_CACHE__STREAM__PASSWORD`,
   `ATOMI_CACHE__LIVE__PASSWORD`, `ATOMI_ENCRYPTOR__KEY`, `ATOMI_ENRICHER__EMAIL`,
   `ATOMI_ENRICHER__PASSWORD`, `ATOMI_POOL__LOGINS`, `ATOMI_KTMB__REQUESTSIGNATURE`,
-  `NITRITE_AUTH__{TOKEN_ENDPOINT,CLIENT_ID,CLIENT_SECRET,RESOURCE,SCOPES,TIMEOUT_SECONDS}`.
-- **helium** (Secret `helium`): `ATOMI_KV__LIVE__PASSWORD`, `NITRITE_AUTH__*` (6) and
-  `HELIUM_NITRITE_AUTH__*` (6, same values).
+  `NITRITE_AUTH__{TOKEN_ENDPOINT,CLIENT_ID,CLIENT_SECRET,RESOURCE,SCOPES,TIMEOUT_SECONDS}`,
+  `ATOMI_BUYER__PAYENABLED=false` (pinned fence).
+- **helium** (Secret `helium`): `ATOMI_KV__LIVE__PASSWORD`, `HELIUM_NITRITE_AUTH__*` (6;
+  read by the CronJobs and by tin-launched pollee Jobs).
 - **argon** (Secret `argon`): `LOGTO_APP_ID`, `LOGTO_APP_SECRET`, `LOGTO_COOKIE_SECRET`.
 - **lithium** (Secret `lithium`): `DB_URL`.
