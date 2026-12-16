@@ -40,6 +40,28 @@ runaway can cost at most ≈ $830/month in nodes.
 t3a nodes run in "unlimited" burst mode. If they run above 30% CPU for a long
 time, AWS adds surplus CPU-credit charges. Our load is far below that.
 
+## Staging environment (D19): what it adds
+
+Staging (namespace `nitrite-staging`) is a full copy of the app stack. Its pod requests,
+summed from the rendered manifests (`bun scripts/render-envs.ts`), are the same as prod's
+app stack: **≈ 0.92 vCPU / 3.3 GiB** (2 Postgres, 4 Dragonfly, Logto + its cache, zinc,
+argon, 5 tin workers; plus helium cron and pollee jobs while they run). Shared, so NOT
+doubled: EKS control plane, NAT, ALB (one ALB, staging hosts are more rules on it), Argo CD,
+operators.
+
+| Line | Size | $/month |
+|---|---|---|
+| Nodes | best case: fits on the 2 × t3a.large (≈2.6 of ≈3.8 allocatable vCPU, ≈8 of ≈14 GiB); worst case: Karpenter adds 1 × t3a.large ($68.91 + ≈12% Auto Mode fee + 80 GiB root volume $7.68) | **0 – ≈85** |
+| EBS PVCs | 10 + 5 GiB Postgres, 2 × 1 GiB Dragonfly | ≈1.63 |
+| S3 | staging ticket bucket (no Postgres backups for staging) | pennies |
+| ACM cert, SSM standard params, IAM, extra ALB rules / LCU | | ≈0 |
+| **Delta** | | **≈ +$2 (packs) to ≈ +$87 (one more node)** |
+
+So the cluster goes from ≈ $325 to ≈ $327–412 / month. The NodePool cap (12 vCPU / 48 GiB)
+is unchanged. To keep staging cheap, lower replicas in `gitops/nitrite-staging/values/*.yaml`
+(in git: Argo self-heals a hand scale-down) between test windows; Karpenter then removes an
+emptied node within ~10 min.
+
 ## Ways to cut (owner's call)
 
 | Change | Saves / month | Trade-off |

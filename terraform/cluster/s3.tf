@@ -115,9 +115,11 @@ data "aws_iam_policy_document" "tls_only" {
     sid     = "DenyInsecureTransport"
     effect  = "Deny"
     actions = ["s3:*"]
+    # ARNs from the bucket NAMES (same strings): known at plan time, so adding a
+    # bucket never shows the other buckets' policies as "updated".
     resources = [
-      aws_s3_bucket.this[each.key].arn,
-      "${aws_s3_bucket.this[each.key].arn}/*",
+      local.bucket_arn[each.key],
+      "${local.bucket_arn[each.key]}/*",
     ]
     principals {
       type        = "*"
