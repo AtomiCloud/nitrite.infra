@@ -7,7 +7,7 @@ serviceTree:
 
 image:
   repository: ghcr.io/atomicloud/nitrite.argon/nitrite-argon
-  tag: __ARGON_TAG__ # image-tag:argon
+  tag: v1.0.0 # image-tag:argon
 
 envFromSecret: argon
 
