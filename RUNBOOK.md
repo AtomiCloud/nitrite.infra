@@ -209,7 +209,8 @@ git add secrets/ && git commit -m "secrets: logto" && git push
    and fails loudly if Reloader did not act.
 3. helium's CronJobs read the Secret on their next run.
 4. **tin is never rolled automatically.** The script prints the restart command; run
-   it yourself in step 7.
+   it yourself in step 7. On the FIRST activation tin is not synced yet, so the script
+   skips it (any other missing service is an error).
 
 Before this step, argon (site) fails closed at startup and tin/helium fail to get
 M2M tokens. They see an EMPTY Logto client id, never the placeholder. That is
@@ -381,7 +382,7 @@ order matters: the state of every stack lives in the bucket that is deleted last
    The KMS key waits 30 days before it is deleted. Before you retire it, prove
    that BOTH files decrypt with ONLY the surviving age key. The helper strips every AWS
    credential and blocks instance metadata, so KMS cannot quietly help:
-   `scripts/secrets/prove-decrypt <surviving age key file>`. It must print `ok` for both files.
+   `scripts/secrets/prove-decrypt <surviving age key file>`. It must print `ok` for both files (a missing file is a FAIL).
 
 ---
 

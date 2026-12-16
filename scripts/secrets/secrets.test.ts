@@ -228,3 +228,100 @@ describe('review round 2', () => {
     rmSync(other);
   });
 });
+
+describe('review round 3', () => {
+  t('prove-decrypt FAILS when a file is missing (empty dir, or only one file)', () => {
+    const script = join(repoRoot, 'scripts/secrets/prove-decrypt');
+    const empty = mkdtempSync(join(root, 'empty-'));
+    const none = Bun.spawnSync([script, process.env.SOPS_AGE_KEY_FILE!, empty], { stdout: 'pipe', stderr: 'pipe' });
+    expect(none.exitCode).toBe(1);
+    expect(none.stderr.toString()).toContain('FAIL  secrets.sops.yaml is missing');
+    expect(none.stderr.toString()).toContain('FAIL  derived.sops.yaml is missing');
+    const half = mkdtempSync(join(root, 'half-'));
+    copyFileSync(join(dir, '.sops.yaml'), join(half, '.sops.yaml'));
+    copyFileSync(join(dir, 'secrets.sops.yaml'), join(half, 'secrets.sops.yaml'));
+    const one = Bun.spawnSync([script, process.env.SOPS_AGE_KEY_FILE!, half], { stdout: 'pipe', stderr: 'pipe' });
+    expect(one.exitCode).toBe(1);
+    expect(one.stdout.toString()).toContain('ok    secrets.sops.yaml');
+    expect(one.stderr.toString()).toContain('FAIL  derived.sops.yaml is missing');
+  });
+});
+
+// scripts/refresh-secrets against a fake kubectl (no cluster). State lives in
+// files: exists/<svc> = ExternalSecret + Secret present; refresh = the
+// refreshTime every ExternalSecret reports; annotated/<svc> = force-synced.
+describe('refresh-secrets', () => {
+  const START = '2026-12-16T00:00:00Z';
+  let fake = '';
+  const run = (args: string[], present: string[], refresh: string) => {
+    rmSync(join(fake, 'exists'), { recursive: true, force: true });
+    rmSync(join(fake, 'annotated'), { recursive: true, force: true });
+    mkdirSync(join(fake, 'exists'));
+    mkdirSync(join(fake, 'annotated'));
+    for (const s of present) writeFileSync(join(fake, 'exists', s), '');
+    writeFileSync(join(fake, 'refresh'), refresh);
+    return Bun.spawnSync([join(repoRoot, 'scripts/refresh-secrets'), ...args], {
+      stdout: 'pipe',
+      stderr: 'pipe',
+      env: {
+        ...process.env,
+        PATH: `${join(fake, 'bin')}:${process.env.PATH}`,
+        FAKE: fake,
+        SS_INNER: '1',
+        REFRESH_SECRETS_START: START,
+        REFRESH_SECRETS_TRIES: '1',
+      },
+    });
+  };
+
+  beforeAll(() => {
+    fake = mkdtempSync(join(tmpdir(), 'fake-kubectl-'));
+    mkdirSync(join(fake, 'bin'));
+    writeFileSync(
+      join(fake, 'bin', 'kubectl'),
+      `#!/usr/bin/env bash
+# fake kubectl: kubectl -n NS <verb> <kind> <name> ...
+verb="$3"; kind="$4"; name="$5"; all="$*"
+case "$verb" in
+  annotate) touch "$FAKE/annotated/$name"; exit 0 ;;
+  rollout) exit 0 ;;
+esac
+case "$kind" in deploy/*) echo 1; exit 0 ;; esac
+[[ -f "$FAKE/exists/$name" ]] || { echo "Error from server (NotFound)" >&2; exit 1; }
+case "$all" in
+  *" -o name"*) echo "$kind/$name" ;;
+  *refreshTime*) cat "$FAKE/refresh" ;;
+  *Ready*) echo True ;;
+  *"{.data}"*) echo "data-$name" ;;
+esac
+`,
+      { mode: 0o755 },
+    );
+  });
+  afterAll(() => rmSync(fake, { recursive: true, force: true }));
+
+  test('first Logto activation: tin not synced yet is SKIPPED, the rest refresh', () => {
+    const r = run([], ['zinc', 'argon', 'helium'], '2026-12-16T00:00:05Z');
+    expect(r.exitCode).toBe(0);
+    expect(r.stdout.toString()).toContain('skip  tin');
+    expect(r.stdout.toString()).toContain('ok    externalsecret/zinc Ready');
+    expect(r.stdout.toString()).toContain('ok    zinc: Secret unchanged');
+    expect(Bun.spawnSync(['ls', join(fake, 'annotated')]).stdout.toString().split('\n').filter(Boolean).sort()).toEqual([
+      'argon',
+      'helium',
+      'zinc',
+    ]);
+  });
+
+  test('a refreshTime EQUAL to the start is not fresh', () => {
+    const r = run(['zinc'], ['zinc'], START);
+    expect(r.exitCode).toBe(1);
+    expect(r.stderr.toString()).toContain('FAIL  externalsecret/zinc not Ready with fresh data');
+  });
+
+  test('a missing non-tin service is an error', () => {
+    const r = run(['zinc', 'argon'], ['argon'], '2026-12-16T00:00:05Z');
+    expect(r.exitCode).toBe(1);
+    expect(r.stderr.toString()).toContain('FAIL  zinc: ExternalSecret or Secret missing');
+  });
+});
