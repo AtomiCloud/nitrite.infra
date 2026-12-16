@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+# Leak guard on EVERY commit being pushed (a secret added then removed in a
+# later commit still leaks once pushed: this repo is public).
+# Enable once per clone: git config core.hooksPath .githooks
+set -euo pipefail
+ROOT="$(git rev-parse --show-toplevel)"
+ZERO=0000000000000000000000000000000000000000
+while read -r _lref lsha _rref rsha; do
+  [[ "$lsha" == "$ZERO" ]] && continue # branch delete
+  if [[ "$rsha" == "$ZERO" ]]; then
+    revs="$(git rev-list "$lsha" --not --remotes)"
+  else
+    revs="$(git rev-list "$rsha..$lsha")"
+  fi
+  for c in $revs; do
+    bun "$ROOT/scripts/secrets/check.ts" --rev "$c" >/dev/null || { echo "pre-push: secrets check failed on commit $c" >&2; bun "$ROOT/scripts/secrets/check.ts" --rev "$c" || true; exit 1; }
+  done
+done

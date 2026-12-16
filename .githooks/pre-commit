@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+# Leak guard on EXACTLY what is being committed (the index, not the worktree).
+# Enable once per clone: git config core.hooksPath .githooks
+set -euo pipefail
+exec bun "$(git rev-parse --show-toplevel)/scripts/secrets/check.ts" --staged

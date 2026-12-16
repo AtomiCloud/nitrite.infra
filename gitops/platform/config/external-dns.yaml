@@ -1,0 +1,46 @@
+# Cloudflare token for external-dns (Zone:Read + DNS:Edit on snatcherseal.com
+# only). Value: SOPS cloudflare.dns_token -> terraform (terraform/cluster/secrets.tf)
+# -> SSM /platform/raichu-emerald/external-dns/CF_API_TOKEN -> this namespace's
+# SecretStore, served ONLY by the scoped ESO controller "external-secrets-dns"
+# (platform.yaml) with its own IAM role (pod_identity.tf eso_external_dns).
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: external-dns
+  labels:
+    durian.cloud/landscape: raichu
+    durian.cloud/platform: external-dns
+---
+apiVersion: external-secrets.io/v1
+kind: SecretStore
+metadata:
+  name: aws-ssm
+  namespace: external-dns
+spec:
+  # Only the scoped controller (controller class external-dns) serves this
+  # store; the main controller skips stores of another class.
+  controller: external-dns
+  provider:
+    aws:
+      service: ParameterStore
+      region: ap-southeast-1
+      prefix: /platform/raichu-emerald/external-dns/
+      # No auth block: the scoped controller's EKS Pod Identity role.
+---
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: cloudflare-dns
+  namespace: external-dns
+spec:
+  refreshInterval: 1h
+  secretStoreRef:
+    kind: SecretStore
+    name: aws-ssm
+  target:
+    name: cloudflare-dns
+    creationPolicy: Owner
+  data:
+    - secretKey: CF_API_TOKEN
+      remoteRef:
+        key: CF_API_TOKEN

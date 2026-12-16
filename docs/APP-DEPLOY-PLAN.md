@@ -82,6 +82,14 @@ queue grows slowly. This is expected and harmless while the buy is off.
 | G10 | pollee Jobs vs helium Secret key spelling | **FIXED**: helium PR 16 (canonical `HELIUM_NITRITE_AUTH__*`), tin PR 21 (`pollee.authKeyPrefix: HELIUM_`) | Dual-spelling workaround removed; Secret `helium` has only `HELIUM_` keys |
 | G11 | zinc `Encryption:Secret` required, in no settings file | **FIXED**: zinc PR 21 (clear startup error; must be **16/24/32 chars**) | Terraform generates 32 chars (was 48, would have failed startup) |
 | **G12** | zinc chart ConfigMap merge: an `appSettings` `false` loses to a chart-file `true` (`Cache.MAIN.SSL`, OTLP, Swagger) | **OPEN**: routed to the zinc fixer | Env pins in the `zinc` ExternalSecret template; keep until the fix merges |
+| **G13** | No Logto apps yet (first boot), or the owner has not set `logto.*`: the ExternalSecrets turn the `__UNSET__` placeholder into EMPTY Logto creds (infra side, done) | argon **fails closed at startup** (env schema `LOGTO_APP_ID` min 1), so the public site is down until RUNBOOK 6. tin's token client refuses to start, and each helium job fails, all with a clear error | App changes below ("G13 app changes"), routed by the lead |
+
+### G13 app changes (infra side is done; these are for the service repos)
+
+- **argon**: when `LOGTO_APP_ID` or `LOGTO_APP_SECRET` is empty, start with sign-in DISABLED (public pages served, /sign-in shows "not available yet", one clear startup log line) instead of failing the env schema.
+- **tin**: when `NITRITE_AUTH__CLIENT_ID/SECRET` is empty, start with M2M auth disabled: log it once, skip or hold the zinc calls, and never call Logto. Today it refuses to start, which is acceptable because tin is synced only after RUNBOOK 6.
+- **helium**: when `HELIUM_NITRITE_AUTH__CLIENT_ID/SECRET` is empty, exit 0 with one clear "auth not configured, skipping" log instead of failing the job.
+- **zinc**: none (it already gates Airwallex; an empty user audience logs a warning).
 
 ## 5. Validation done (local, no cloud calls), 2026-12-16
 

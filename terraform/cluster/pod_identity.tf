@@ -14,28 +14,28 @@ data "aws_iam_policy_document" "pod_assume" {
 
 locals {
   ssm_prefix = "/${var.platform}/${var.landscape}"
+  # Cluster-level platform secrets (external-dns token), outside the app tree.
+  platform_ssm_prefix = "/platform/${local.cluster_name}"
 
   pod_roles = {
-    # External Secrets Operator: read-only on this platform+landscape's SSM tree.
+    # External Secrets: ONE controller + ONE role per secret tree, so a
+    # namespace that can write ExternalSecrets can never reach the other tree.
+    # (A store prefix alone is not a boundary: ESO's calls use the controller's
+    # role.) Each role: Get* on its own prefix only. No ssm:DescribeParameters:
+    # it cannot be scoped to a path, and only ESO `find` needs it (never used).
+    #   eso               main controller (ns external-secrets): app tree
+    #                     /nitrite/raichu, ClusterSecretStore aws-ssm (ns nitrite)
+    #   eso_external_dns  scoped controller (ns external-dns, controller class
+    #                     external-dns): /platform/<cluster>/external-dns only
     eso = {
       namespace       = "external-secrets"
       service_account = "external-secrets"
-      statements = [
-        {
-          actions   = ["ssm:GetParameter", "ssm:GetParameters", "ssm:GetParametersByPath"]
-          resources = ["arn:${local.partition}:ssm:${var.region}:${local.account_id}:parameter${local.ssm_prefix}/*"]
-        },
-        {
-          actions   = ["ssm:DescribeParameters"]
-          resources = ["*"]
-        },
-        {
-          # SecureString with the AWS-managed aws/ssm key, only via SSM.
-          actions   = ["kms:Decrypt"]
-          resources = ["*"]
-          via_ssm   = true
-        },
-      ]
+      statements      = local.ssm_read_statements[local.ssm_prefix]
+    }
+    eso_external_dns = {
+      namespace       = "external-dns"
+      service_account = "external-secrets-dns"
+      statements      = local.ssm_read_statements["${local.platform_ssm_prefix}/external-dns"]
     }
 
     # CNPG instance pods (barman-cloud plugin sidecar): read/write their own
@@ -68,11 +68,37 @@ locals {
     }
   }
 
+  ssm_read_statements = {
+    for p in [local.ssm_prefix, "${local.platform_ssm_prefix}/external-dns"] : p => [
+      {
+        actions = ["ssm:GetParameter", "ssm:GetParameters", "ssm:GetParametersByPath"]
+        resources = [
+          "arn:${local.partition}:ssm:${var.region}:${local.account_id}:parameter${p}",
+          "arn:${local.partition}:ssm:${var.region}:${local.account_id}:parameter${p}/*",
+        ]
+      },
+      {
+        # SecureString with the AWS-managed aws/ssm key, only via SSM.
+        actions   = ["kms:Decrypt"]
+        resources = ["*"]
+        via_ssm   = true
+      },
+    ]
+  }
+
   backup_statements = {
     for c in ["zinc-maindb", "lithium-maindb"] : c => [
       {
-        actions   = ["s3:ListBucket", "s3:GetBucketLocation"]
+        actions   = ["s3:GetBucketLocation"]
         resources = [aws_s3_bucket.this["backup"].arn]
+      },
+      {
+        # Each database may list only its own prefix. IfExists: barman's
+        # HeadBucket check needs s3:ListBucket with NO prefix; a strict StringLike
+        # would 403 it and break WAL archiving. Object reads/writes are scoped below.
+        actions       = ["s3:ListBucket"]
+        resources     = [aws_s3_bucket.this["backup"].arn]
+        list_prefixes = ["cnpg/${c}", "cnpg/${c}/*"]
       },
       {
         actions   = ["s3:GetObject", "s3:PutObject", "s3:DeleteObject"]
@@ -97,6 +123,15 @@ data "aws_iam_policy_document" "pod" {
           test     = "StringEquals"
           variable = "kms:ViaService"
           values   = ["ssm.${var.region}.amazonaws.com"]
+        }
+      }
+
+      dynamic "condition" {
+        for_each = try(statement.value.list_prefixes, null) == null ? [] : [1]
+        content {
+          test     = "StringLikeIfExists"
+          variable = "s3:prefix"
+          values   = statement.value.list_prefixes
         }
       }
     }

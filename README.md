@@ -10,45 +10,61 @@ DurianCloud landscape `raichu`, cluster `raichu-emerald`.
 
 | Read | For |
 |---|---|
-| [RUNBOOK.md](RUNBOOK.md) | exact ordered commands: bootstrap → apply → Argo CD → apps → teardown |
+| [RUNBOOK.md](RUNBOOK.md) | `scripts/up` and the few manual steps: secrets → stacks → GitOps → Logto → teardown |
 | [docs/DECISIONS.md](docs/DECISIONS.md) | every choice, and the ones the **owner** must make |
 | [docs/SECRETS.md](docs/SECRETS.md) | every secret by NAME, who supplies it |
 | [docs/APP-DEPLOY-PLAN.md](docs/APP-DEPLOY-PLAN.md) | what runs, effect fences, repo gaps (blocker G2: images) |
-| [docs/COST.md](docs/COST.md) | ≈ $325/month at minimum size |
+| [docs/COST.md](docs/COST.md) | ≈ $326/month at minimum size |
 | [docs/MIGRATION-TO-DURIANCLOUD.md](docs/MIGRATION-TO-DURIANCLOUD.md) | what moves, what is thrown away |
 
 ## Layout
 
 ```
-terraform/bootstrap/   S3 state bucket + DynamoDB lock (local state)
-terraform/cluster/     VPC (2 AZ, 1 NAT), EKS Auto Mode, IAM, pod identity,
-                       S3 store + backup buckets, SSM generated secrets, ACM certs,
-                       Cloudflare DNS for snatcherseal.com
-gitops/bootstrap/      Argo CD helm values + the one root Application
+secrets/               SOPS (age + optional KMS): secrets.sops.yaml (user), derived.sops.yaml
+                       (machine), schemas *.dec.yaml.example, recipients .sops.yaml + age.pub
+terraform/bootstrap/   S3 state bucket + DynamoDB lock + SOPS KMS key (state moves into the bucket)
+terraform/cluster/     VPC (2 AZ, 1 NAT), EKS Auto Mode, IAM, pod identity, S3 store + backup
+                       buckets, ALL SSM secrets (from SOPS + generated), ACM + Cloudflare validation
+terraform/platform/    Argo CD + the root Application (helm releases)
+gitops/bootstrap/      Argo CD values + root Application (read by terraform/platform)
 gitops/clusters/raichu-emerald/   app-of-apps: platform.yaml, nitrite.yaml
-gitops/platform/config/           NodePool, StorageClass, ALB IngressClass, ESO stores
+gitops/platform/nodes/            the workload NodePool (wave -30)
+gitops/platform/config/           StorageClass, ALB IngressClass, ESO stores, external-dns token
 gitops/nitrite/data/              CNPG, Dragonfly, ExternalSecrets
 gitops/nitrite/values/            per-service values for raichu
 gitops/charts/argon/              stop-gap argon chart
-scripts/               ss (run as the SnatcherSeal AWS user), sync-secrets,
-                       set-image-tags
+scripts/up             whole platform, in order (bootstrap -> cluster -> writeback -> platform)
+scripts/tf             terraform per stack: AWS creds + SOPS TF_VARs + generated backend.hcl
+scripts/ss             run as the SnatcherSeal AWS user (fy secrets, else ambient creds)
+scripts/kubeconfig     .kube/config from the cluster output
+scripts/secrets/       bun: keygen, recipients, import (fy -> sops), seal, tfenv, writeback, check
+scripts/set-image-tags pin image tags in the values
 ```
 
 ## Rules baked in
 
-- PUBLIC repo: no secret values and no AWS account id in git. AWS + Cloudflare
-  tokens only via `fy secret use` (`scripts/ss`).
+- PUBLIC repo: no secret values and no AWS account id in git. Secrets live in SOPS,
+  encrypted. `bun scripts/secrets/check.ts` (also CI) fails on any plaintext value,
+  tracked `*.dec.yaml` file or private key. The KMS recipient would add the account
+  id, so it is a lead decision (D-SOPS-KMS).
+- Everything is code: clean checkout + sops key + AWS creds → `scripts/up`. The few
+  manual steps are listed, with reasons, at the end of `RUNBOOK.md`.
 - Every AWS resource is tagged `durian.cloud/{landscape,platform,mark,cluster,...}`.
   Every pod is labelled `durian.cloud/{landscape,platform,service,module}`.
 - KTMB: reads + seat holds ON with the SnatcherSeal robot account. **The final
   buy is OFF** and only the owner flips it. Airwallex is **demo only**.
 - tin is never auto-synced by Argo CD.
 
-## Validate locally
+## Validate locally (no cloud calls)
 
 ```bash
-terraform -chdir=terraform/bootstrap init -backend=false && terraform -chdir=terraform/bootstrap validate
-terraform -chdir=terraform/cluster   init -backend=false && terraform -chdir=terraform/cluster   validate
-tflint --init && tflint --chdir=terraform/cluster --config=$PWD/.tflint.hcl
+tflint --init --config=$PWD/.tflint.hcl   # once per machine: installs the AWS ruleset
+for s in bootstrap cluster platform; do
+  terraform -chdir=terraform/$s init -backend=false && terraform -chdir=terraform/$s validate
+  tflint --chdir=terraform/$s --config=$PWD/.tflint.hcl
+done
+bun scripts/secrets/check.ts && bun test scripts/secrets
+terraform -chdir=terraform/cluster test      # mocked first plan, restore guard, required token
+git config core.hooksPath .githooks         # once per clone: leak guard on commit + push
 helm template argon gitops/charts/argon -f gitops/nitrite/values/argon.yaml
 ```

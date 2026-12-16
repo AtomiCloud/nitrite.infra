@@ -1,0 +1,132 @@
+#!/usr/bin/env bash
+# terraform for one stack, with AWS creds (scripts/ss), the SOPS secrets as
+# TF_VAR_* (scripts/secrets/tfenv.ts) and a generated backend config.
+#
+#   scripts/tf bootstrap|cluster|platform <terraform args...>
+#   scripts/tf bootstrap migrate      # local bootstrap state -> its own bucket (verified)
+#   scripts/tf bootstrap unmigrate    # remote -> local again (final teardown only)
+#
+# backend.hcl (gitignored, holds the account id) is written on every run from
+# `aws sts get-caller-identity`:
+#   bucket nitrite-raichu-tfstate-<account>, key nitrite/raichu/<stack>.tfstate,
+#   DynamoDB lock nitrite-raichu-tflock + S3 lockfile.
+#
+# Where the BOOTSTRAP state lives is decided from the state itself, never
+# guessed from the bucket:
+#   remote object exists, no local state  -> remote (S3)
+#   remote object exists AND local state  -> STOP (resolve by hand)
+#   no remote object, local state         -> local (first build before `migrate`,
+#                                            or after `unmigrate`)
+#   no remote object, no local state:
+#       bucket absent                     -> local: the very first create
+#       bucket present                    -> STOP: state lost / elsewhere
+# Nothing here adopts pre-existing resources: nothing was ever applied before
+# this flow existed (RUNBOOK "Fresh start only").
+set -euo pipefail
+REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+STACK="${1:?usage: scripts/tf <bootstrap|cluster|platform> <terraform args...>}"
+shift
+case "$STACK" in bootstrap|cluster|platform) ;; *) echo "unknown stack: $STACK" >&2; exit 2 ;; esac
+DIR="$REPO_ROOT/terraform/$STACK"
+PLATFORM=nitrite LANDSCAPE=raichu
+
+if [[ "${TF_INNER:-}" != "1" ]]; then
+  REQ=()
+  # The cluster stack writes every SSM secret: never run it without the user secrets.
+  [[ "$STACK" == "cluster" ]] && REQ=(--require-user)
+  exec "$REPO_ROOT/scripts/ss" env TF_INNER=1 bun "$REPO_ROOT/scripts/secrets/tfenv.ts" "${REQ[@]}" -- "$REPO_ROOT/scripts/tf" "$STACK" "$@"
+fi
+
+die() { echo "scripts/tf: $*" >&2; exit 1; }
+ACCOUNT="$(aws sts get-caller-identity --query Account --output text)"
+BUCKET="$PLATFORM-$LANDSCAPE-tfstate-$ACCOUNT"
+KEY="$PLATFORM/$LANDSCAPE/$STACK.tfstate"
+
+write_backend() {
+  cat >"$DIR/backend.hcl" <<HCL
+bucket         = "$BUCKET"
+key            = "$KEY"
+region         = "${AWS_REGION:-ap-southeast-1}"
+dynamodb_table = "$PLATFORM-$LANDSCAPE-tflock"
+use_lockfile   = true
+encrypt        = true
+HCL
+}
+
+# 0 = exists, 1 = definitely absent (404), anything else = abort.
+s3_probe() {
+  local out
+  if out="$("$@" 2>&1)"; then return 0; fi
+  if grep -qE '\(404\)|Not Found|NoSuchKey|NoSuchBucket' <<<"$out"; then return 1; fi
+  die "cannot tell whether it exists (not a 404): $(head -c 300 <<<"$out")"
+}
+remote_state_exists() { s3_probe aws s3api head-object --bucket "$BUCKET" --key "$KEY"; }
+bucket_exists() { s3_probe aws s3api head-bucket --bucket "$BUCKET"; }
+local_state_count() {
+  [[ -s "$DIR/terraform.tfstate" ]] || { echo 0; return; }
+  jq '[.resources[]?] | length' "$DIR/terraform.tfstate"
+}
+use_remote() {
+  printf 'terraform {\n  backend "s3" {}\n}\n' >"$DIR/backend_override.tf"
+  write_backend
+}
+use_local() { rm -f "$DIR/backend_override.tf" "$DIR/backend.hcl"; }
+
+cd "$DIR"
+
+if [[ "$STACK" == "bootstrap" ]]; then
+  VERB="${1:-}"
+  if [[ "$VERB" == "migrate" ]]; then
+    remote_state_exists && { [[ "$(local_state_count)" == 0 ]] && { echo "bootstrap state is already in s3://$BUCKET/$KEY" >&2; exit 0; }; die "both s3://$BUCKET/$KEY and a local state exist; resolve by hand"; }
+    n="$(local_state_count)"
+    [[ "$n" -gt 0 ]] || die "no local bootstrap state to migrate"
+    bucket_exists || die "bucket $BUCKET does not exist yet (apply bootstrap first)"
+    jq -e --arg b "$BUCKET" '[.resources[] | select(.type=="aws_s3_bucket" and .name=="state") | .instances[].attributes.bucket] == [$b]' terraform.tfstate >/dev/null \
+      || die "local state does not manage bucket $BUCKET (wrong account or wrong state file)"
+    use_remote
+    terraform init -input=false -backend-config=backend.hcl -migrate-state -force-copy
+    remote_state_exists || die "migration reported success but s3://$BUCKET/$KEY is missing"
+    m="$(terraform state list | wc -l | tr -d ' ')"
+    [[ "$m" == "$n" ]] || die "remote state has $m resources, local had $n: NOT removing the local copy"
+    rm -f terraform.tfstate
+    [[ -f terraform.tfstate.backup ]] && mv terraform.tfstate.backup "terraform.tfstate.migrated.$(date +%s)"
+    echo "bootstrap state is now in s3://$BUCKET/$KEY ($m resources)" >&2
+    exit 0
+  fi
+  if [[ "$VERB" == "unmigrate" ]]; then
+    remote_state_exists || die "no remote bootstrap state to move back"
+    [[ "$(local_state_count)" == 0 ]] || die "a local bootstrap state already exists"
+    use_remote
+    terraform init -input=false -backend-config=backend.hcl -reconfigure >/dev/null
+    terraform state pull >terraform.tfstate.pulled
+    n="$(jq '[.resources[]?] | length' terraform.tfstate.pulled)"
+    [[ "$n" -gt 0 ]] || die "pulled state is empty; stopping"
+    use_local
+    rm -rf .terraform
+    mv terraform.tfstate.pulled terraform.tfstate
+    terraform init -input=false >/dev/null
+    [[ "$(terraform state list | wc -l | tr -d ' ')" == "$n" ]] || die "local copy does not match; remote object left in place"
+    aws s3api delete-object --bucket "$BUCKET" --key "$KEY" >/dev/null
+    echo "bootstrap state is LOCAL again ($n resources); the S3 object is deleted (old versions stay until the bucket is emptied)" >&2
+    exit 0
+  fi
+
+  if remote_state_exists; then
+    [[ "$(local_state_count)" == 0 ]] || die "both s3://$BUCKET/$KEY and terraform/bootstrap/terraform.tfstate exist; resolve by hand"
+    use_remote
+    [[ "$VERB" == "init" ]] && set -- "$@" -backend-config=backend.hcl -reconfigure
+  elif [[ "$(local_state_count)" != 0 ]]; then
+    use_local
+    echo "scripts/tf: bootstrap state is LOCAL (run: scripts/tf bootstrap migrate)" >&2
+  elif bucket_exists; then
+    die "bucket $BUCKET exists but there is no bootstrap state (not at s3://$BUCKET/$KEY, not local). Never guessing: find the state, or import by hand."
+  else
+    use_local
+    echo "scripts/tf: first bootstrap create (local state until 'scripts/tf bootstrap migrate')" >&2
+  fi
+else
+  write_backend
+  [[ "${1:-}" == "init" ]] && set -- "$@" -backend-config=backend.hcl -reconfigure
+fi
+
+exec terraform "$@"

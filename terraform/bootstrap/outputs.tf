@@ -1,5 +1,5 @@
 output "state_bucket" {
-  description = "S3 bucket that holds terraform/cluster state."
+  description = "S3 bucket that holds the state of every stack (bootstrap, cluster, platform)."
   value       = aws_s3_bucket.state.bucket
 }
 
@@ -12,14 +12,12 @@ output "region" {
   value = var.region
 }
 
-# Paste-ready partial backend config for terraform/cluster (RUNBOOK step 3).
-output "cluster_backend_hcl" {
-  value = <<-EOT
-    bucket         = "${aws_s3_bucket.state.bucket}"
-    key            = "${var.platform}/${var.landscape}/cluster.tfstate"
-    region         = "${var.region}"
-    dynamodb_table = "${aws_dynamodb_table.lock.name}"
-    use_lockfile   = true
-    encrypt        = true
-  EOT
+output "state_keys" {
+  description = "State object key per stack. scripts/tf writes the matching gitignored backend.hcl."
+  value       = { for s in ["bootstrap", "cluster", "platform"] : s => "${var.platform}/${var.landscape}/${s}.tfstate" }
+}
+
+output "sops_kms_key_arn" {
+  description = "KMS key for secrets/.sops.yaml (bun scripts/secrets/recipients.ts --kms-from-bootstrap). Holds the account id."
+  value       = aws_kms_key.sops.arn
 }

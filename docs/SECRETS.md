@@ -1,73 +1,175 @@
 # Secrets — names only, never values
 
-Flow: `fy secret` (owner) → `scripts/sync-secrets` → **SSM Parameter Store**
-`/nitrite/raichu/<service>/<KEY>` → External Secrets → k8s Secret `<service>`
-in namespace `nitrite` → `envFrom` in the pods.
+SOPS, DurianCloud convention: the same layout as primordial `secrets/`
+(`docs/developer/standard/secrets.md` there). Moving to DurianCloud means copying the files, not rewriting them.
 
-ExternalSecrets: `gitops/nitrite/data/secrets.yaml`.
-Mapping: `scripts/secrets.map`.
+```
+owner: fy secret set SNATCHERSEAL_<NS>_<KEY>
+   │  bun scripts/secrets/import.ts   (fy -> env -> sops stdin; no value on argv/screen/disk)
+   v
+secrets/secrets.sops.yaml   USER secrets, <ns>.<key>, encrypted to age (+ KMS), committed
+   │  scripts/tf cluster apply        (tfenv.ts: <ns>.<key> -> TF_VAR_<ns>_<key>)
+   v
+SSM SecureString /nitrite/raichu/<service>/<KEY>          (terraform/cluster/secrets.tf + ssm.tf)
+             /platform/raichu-emerald/external-dns/CF_API_TOKEN
+   │  External Secrets, ONE controller + ONE IAM role per tree:
+   │    main ESO (role: /nitrite/raichu/* only)  -> ClusterSecretStore aws-ssm (ns nitrite only)
+   │    scoped ESO "external-secrets-dns" (role: /platform/raichu-emerald/external-dns/* only)
+   │                                            -> SecretStore aws-ssm in ns external-dns
+   v
+k8s Secret <service> in namespace nitrite (external-dns: cloudflare-dns) -> envFrom
+(each service's ExternalSecret lives in its own Argo CD app: gitops/nitrite/secrets/<svc>)
 
-## 1. Owner, before anything (Terraform + kubectl)
+terraform/cluster random keys --writeback.ts--> secrets/derived.sops.yaml   MACHINE secrets, committed
+                              <--tfenv.ts------ (TF_VAR_derived_secrets: a rebuild reuses the SAME keys)
+```
 
-The infra repo is public; Argo CD needs no credentials for it (D7).
-
-| fy secret NAME | Used for |
-|---|---|
-| `SNATCHERSEAL_AWS_ACCESS_KEY_ID` | IAM user in the owner's credits account (via `scripts/ss`) |
-| `SNATCHERSEAL_AWS_SECRET_ACCESS_KEY` | same |
-| `SNATCHERSEAL_CLOUDFLARE_DNS_TOKEN` | Cloudflare API token, **Zone → DNS → Edit on snatcherseal.com only**; Terraform manages the brand records + ACM validation (D5). Mapped to `CLOUDFLARE_API_TOKEN` by `scripts/aws-env` |
-
-## 2. Owner, before the first app sync (`scripts/sync-secrets pre`)
-
-| fy secret NAME | → SSM path (`/nitrite/raichu/…`) | Env var in the pod |
+| File | What | Who writes it |
 |---|---|---|
-| `SNATCHERSEAL_KTMB_EMAIL` | `tin/KTMB_EMAIL` | tin `ATOMI_ENRICHER__EMAIL` + `ATOMI_POOL__LOGINS[0].email` |
-| `SNATCHERSEAL_KTMB_PASSWORD` | `tin/KTMB_PASSWORD` | tin `ATOMI_ENRICHER__PASSWORD` + `ATOMI_POOL__LOGINS[0].password` |
-| `SNATCHERSEAL_KTMB_REQUEST_SIGNATURE` | `tin/ATOMI_KTMB__REQUESTSIGNATURE` | tin. KTMB web-app constant; helium already ships one in its public config, so the lead can supply it |
-| `SNATCHERSEAL_KTMB_CONTACT_NUMBER` | `tin/ATOMI_BUYER__CONTACTNUMBER` | tin buyer: the contact phone KTMB puts on each booking. tin requires it only when the buyer runs, but it must exist before the first sync (ESO fails the whole `tin` Secret on a missing key). Never committed (tin PR 22) |
-| `SNATCHERSEAL_AIRWALLEX_DEMO_CLIENT_ID` | `zinc/ATOMI_Payment__Airwallex__ClientId` | zinc (demo account only) |
-| `SNATCHERSEAL_AIRWALLEX_DEMO_API_KEY` | `zinc/ATOMI_Payment__Airwallex__ApiKey` | zinc |
-| `SNATCHERSEAL_AIRWALLEX_DEMO_WEBHOOK_KEY` | `zinc/ATOMI_Payment__Airwallex__WebhookKey` | zinc (≥ 16 chars) |
+| `secrets/.sops.yaml` | recipients: age key(s) + optional KMS key | `scripts/secrets/recipients.ts` |
+| `secrets/age.pub` | age PUBLIC keys, one per line | humans |
+| `secrets/secrets.sops.yaml` | USER secrets, encrypted | `import.ts` / `seal.ts` |
+| `secrets/derived.sops.yaml` | MACHINE secrets, encrypted | `writeback.ts` after each cluster apply |
+| `secrets/*.dec.yaml.example` | the schemas (key names + notes, no values) | humans |
+| `secrets/*.dec.yaml` | decrypted working copies: **gitignored, never committed** | you, briefly |
 
-The KTMB account is the **new SnatcherSeal robot account**, never BunnyBooker's.
+Guards: `bun scripts/secrets/check.ts`. It runs on the working tree by default,
+`--staged` (git pre-commit), `--rev <sha>` (git pre-push and CI, on EVERY pushed
+commit) and `--preflight` (`scripts/up`). Enable the hooks once per clone with
+`git config core.hooksPath .githooks`. Each guard fails the run:
+- Any `*.sops.yaml` value or comment is not SOPS ciphertext, the file has no MAC,
+  or its `sops:` metadata is not the plain age/KMS shape.
+- A `*.dec.yaml`/`*.dec.yml`/`*.dec.json` file is tracked, staged or not ignored.
+- A file holds an age or PEM private key, a terraform state, or a saved plan
+  (also gitignored: `*.tfplan`, `tfplan*`, `*.plan`, `*plan*.json`).
+- git cannot list the files (it never passes silently).
+- `.sops.yaml` sets `encrypted_regex`/`unencrypted_*`. SOPS uses RE2, which has no
+  lookahead, so `^(?!sops).*` silently leaves values in plaintext. We encrypt every value.
+- The user schema and the `terraform/cluster` variables drift apart.
 
-## 3. After Logto is up (`scripts/sync-secrets logto`) — RUNBOOK step 8
+`bun test scripts/secrets` runs the encrypt round trip with a throwaway age key in a temp dir.
 
-Created in the Logto admin console by whoever sets Logto up, then stored with `fy secret set`.
+## Keys: which can decrypt
 
-| fy secret NAME | → SSM path | Env var |
+| Recipient | Who holds it | Notes |
 |---|---|---|
-| `SNATCHERSEAL_LOGTO_SITE_APP_ID` | `argon/LOGTO_APP_ID` **and** `zinc/ATOMI_Auth__Settings__UserAudience` | argon `LOGTO_APP_ID`; zinc user-token audience |
-| `SNATCHERSEAL_LOGTO_SITE_APP_SECRET` | `argon/LOGTO_APP_SECRET` | argon |
-| `SNATCHERSEAL_LOGTO_TIN_CLIENT_ID` | `tin/NITRITE_AUTH__CLIENT_ID` | tin |
-| `SNATCHERSEAL_LOGTO_TIN_CLIENT_SECRET` | `tin/NITRITE_AUTH__CLIENT_SECRET` | tin |
-| `SNATCHERSEAL_LOGTO_HELIUM_CLIENT_ID` | `helium/NITRITE_AUTH__CLIENT_ID` | helium CronJobs (`HELIUM_NITRITE_AUTH__*`) and pollee Jobs (`NITRITE_AUTH__*`) |
-| `SNATCHERSEAL_LOGTO_HELIUM_CLIENT_SECRET` | `helium/NITRITE_AUTH__CLIENT_SECRET` | same |
+| age key(s) in `secrets/age.pub` | the lead's machine: `~/.config/sops/age/keys.txt` (0600). The **owner keeps an offline backup** | made by `bun scripts/secrets/keygen.ts`, which prints only the public key |
+| KMS `alias/nitrite-raichu-sops` (`terraform/bootstrap`) | any IAM identity in the account with `kms:Decrypt` | optional, see below |
 
-## 4. Generated — nobody types or sees these
+**KMS recipient (decision D-SOPS-KMS).** A KMS ARN contains the AWS account id.
+SOPS writes it into `.sops.yaml` and into the `sops:` metadata of every encrypted
+file, so adding it puts the account id into this public repo. D7 said "no account ids
+in git", so the owner decides (agenda !A86). The key is created either way; `recipients.ts --kms-from-bootstrap` turns it on.
+
+## 1. USER secrets (`secrets/secrets.sops.yaml`)
+
+The fy secret name is always `SNATCHERSEAL_<NAMESPACE>_<KEY>`. The terraform variable is
+`<namespace>_<key>`.
+
+| SOPS key | fy secret NAME | → SSM (`/nitrite/raichu/…`) | Env var in the pod | Needed |
+|---|---|---|---|---|
+| `aws.access_key_id` | `SNATCHERSEAL_AWS_ACCESS_KEY_ID` | — (not a TF var; `AWS_*` only if no creds are set) | — | optional (fy path is normal) |
+| `aws.secret_access_key` | `SNATCHERSEAL_AWS_SECRET_ACCESS_KEY` | — | — | optional |
+| `cloudflare.dns_token` | `SNATCHERSEAL_CLOUDFLARE_DNS_TOKEN` | `/platform/raichu-emerald/external-dns/CF_API_TOKEN` (outside the app tree) | external-dns `CF_API_TOKEN`; also the terraform Cloudflare provider | **REQUIRED**: terraform fails at once without it |
+| `ktmb.email` | `SNATCHERSEAL_KTMB_EMAIL` | `tin/KTMB_EMAIL` | tin `ATOMI_ENRICHER__EMAIL` + `ATOMI_POOL__LOGINS[0].email` | **REQUIRED** (strict) |
+| `ktmb.password` | `SNATCHERSEAL_KTMB_PASSWORD` | `tin/KTMB_PASSWORD` | tin `ATOMI_ENRICHER__PASSWORD` + `ATOMI_POOL__LOGINS[0].password` | **REQUIRED** (strict) |
+| `ktmb.request_signature` | `SNATCHERSEAL_KTMB_REQUEST_SIGNATURE` | `tin/ATOMI_KTMB__REQUESTSIGNATURE` | tin. KTMB web-app constant; helium already ships one in its public config | **REQUIRED** (strict) |
+| `ktmb.contact_number` | `SNATCHERSEAL_KTMB_CONTACT_NUMBER` | `tin/ATOMI_BUYER__CONTACTNUMBER` | tin `ATOMI_BUYER__CONTACTNUMBER`. Only the buyer (OFF) uses it, but ESO needs the key or tin's Secret is not built | **REQUIRED** (strict) |
+| `ktmb.proxy` | `SNATCHERSEAL_KTMB_PROXY` | `tin/ATOMI_KTMB__PROXY` | not wired into the ExternalSecret until needed (RUNBOOK 9, D9) | optional |
+| `airwallex.demo_client_id` | `SNATCHERSEAL_AIRWALLEX_DEMO_CLIENT_ID` | `zinc/ATOMI_Payment__Airwallex__ClientId` | zinc (demo account only) | optional (placeholder) |
+| `airwallex.demo_api_key` | `SNATCHERSEAL_AIRWALLEX_DEMO_API_KEY` | `zinc/ATOMI_Payment__Airwallex__ApiKey` | zinc | optional (placeholder) |
+| `airwallex.demo_webhook_key` | `SNATCHERSEAL_AIRWALLEX_DEMO_WEBHOOK_KEY` | `zinc/ATOMI_Payment__Airwallex__WebhookKey` | zinc (≥ 16 chars) | optional (placeholder) |
+| `logto.site_app_id` | `SNATCHERSEAL_LOGTO_SITE_APP_ID` | `argon/LOGTO_APP_ID` **and** `zinc/ATOMI_Auth__Settings__UserAudience` | argon `LOGTO_APP_ID`; zinc user-token audience | optional (placeholder) until Logto (RUNBOOK 6) |
+| `logto.site_app_secret` | `SNATCHERSEAL_LOGTO_SITE_APP_SECRET` | `argon/LOGTO_APP_SECRET` | argon | optional (placeholder) |
+| `logto.tin_client_id` | `SNATCHERSEAL_LOGTO_TIN_CLIENT_ID` | `tin/NITRITE_AUTH__CLIENT_ID` | tin | optional (placeholder) |
+| `logto.tin_client_secret` | `SNATCHERSEAL_LOGTO_TIN_CLIENT_SECRET` | `tin/NITRITE_AUTH__CLIENT_SECRET` | tin | optional (placeholder) |
+| `logto.helium_client_id` | `SNATCHERSEAL_LOGTO_HELIUM_CLIENT_ID` | `helium/NITRITE_AUTH__CLIENT_ID` | helium CronJobs + pollee Jobs (`HELIUM_NITRITE_AUTH__*`) | optional (placeholder) |
+| `logto.helium_client_secret` | `SNATCHERSEAL_LOGTO_HELIUM_CLIENT_SECRET` | `helium/NITRITE_AUTH__CLIENT_SECRET` | same | optional (placeholder) |
+
+- The Cloudflare token needs **Zone → Zone → Read** and **Zone → DNS → Edit**, on the
+  snatcherseal.com zone only. Terraform uses it for the ACM validation records and
+  external-dns for the brand CNAMEs.
+- The KTMB account is the **new SnatcherSeal robot account**, never BunnyBooker's.
+- `SNATCHERSEAL_GHCR_PUSH_TOKEN` (laptop image pushes only, D8 option a) stays in fy. It is not an infra secret.
+
+**What the first apply + boot needs: AWS + Cloudflare + KTMB only.**
+
+- **REQUIRED**: `cloudflare.dns_token`. The terraform variable has no default and is
+  validated, and `scripts/up` (`check.ts --preflight`) stops before any apply if it is not sealed.
+- **REQUIRED (strict)**: `ktmb.*`. An unset key gets **no** SSM parameter, so only
+  the `tin` Secret waits. tin is manual-sync anyway. These are never faked, because a
+  fake login would still be sent to KTMB. `--preflight` asks for them too.
+- **optional (placeholder)**: `airwallex.*` and `logto.*` are always created. An unset
+  key holds the literal `__UNSET__`, so no ExternalSecret ever fails on it:
+  - zinc: its ExternalSecret template sets `ATOMI_Payment__Airwallex__Enabled=false`
+    unless all three demo values are real (zinc then skips its Airwallex checks).
+    It also leaves `ATOMI_Auth__Settings__UserAudience` empty (user-token sync is
+    rejected with a warning until Logto exists).
+  - argon, tin, helium: the template turns `__UNSET__` into an EMPTY value, so the
+    placeholder never reaches Logto client code. They fail CLOSED with a clear error until
+    the Logto apps exist: argon at startup (env schema), tin's token client at startup,
+    each helium job at run time. App follow-ups: `docs/APP-DEPLOY-PLAN.md` G13.
+- **optional**: `ktmb.proxy` is not wired into any ExternalSecret yet (D9).
+
+Setting an optional key later: run `bun scripts/secrets/import.ts <ns>`, then
+`scripts/tf cluster apply`. The parameter is updated in place. Then `scripts/refresh-secrets`
+waits for fresh data and for the Reloader rollouts of zinc and argon (tin: by hand, RUNBOOK 7).
+argon, tin and helium never see the placeholder: their templates turn `__UNSET__` into
+an EMPTY value, so they fail closed with a clear error (APP-DEPLOY-PLAN G13).
+
+## 2. MACHINE secrets (`secrets/derived.sops.yaml`)
+
+Generated by terraform (`random_password`, `ssm.tf`), copied into SOPS by
+`writeback.ts`, and fed back on every later run, so the value never changes by accident.
+**A run without them FAILS** (precondition on `aws_ssm_parameter.generated`), unless
+`allow_new_generated_secrets=true`. `scripts/up` sets that only when
+`derived.sops.yaml` does not exist AND you type `first-build`. So a restore can never
+silently mint a new zinc data key.
+
+| SOPS key | → SSM | Notes |
+|---|---|---|
+| `zinc.encryption_secret` | `zinc/ATOMI_Encryption__Secret` | zinc data-at-rest key (exactly 32 chars). **Losing it loses data.** `prevent_destroy` |
+| `zinc.email_token_key` | `zinc/ATOMI_Payment__Card__EmailTokenKey` | card email-link HMAC |
+| `tin.encryptor_key` | `tin/ATOMI_ENCRYPTOR__KEY` | encrypts FindStore/ReserveDto in KV |
+| `argon.logto_cookie_secret` | `argon/LOGTO_COOKIE_SECRET` | site session cookie |
+
+## 3. Rotate a generated key
+
+The cookie secret, the email token key and the tin encryptor key are safe to rotate.
+**Never rotate the zinc encryption secret**: that would need a data re-encryption.
+
+1. Make a reviewed commit that sets `prevent_destroy = false` on `random_password.generated` in `ssm.tf`.
+2. Remove the key from `secrets/derived.sops.yaml`:
+   `sops --config secrets/.sops.yaml unset secrets/derived.sops.yaml '["argon"]["logto_cookie_secret"]'`.
+3. Run `TF_VAR_allow_new_generated_secrets=true scripts/tf cluster apply -replace='random_password.generated["argon/LOGTO_COOKIE_SECRET"]'`.
+   The flag is needed because that key is now missing from derived.sops.yaml. Then run `bun scripts/secrets/writeback.ts`.
+4. Restore `prevent_destroy`, commit `secrets/`, force-sync the ExternalSecret and restart the pods.
+
+## 4. Not in SOPS (made in-cluster, never need to leave it)
 
 | Where | Name | Made by |
 |---|---|---|
-| SSM `zinc/ATOMI_Encryption__Secret` | zinc data-at-rest key (required at startup). **Losing it loses data**: `prevent_destroy` | Terraform `random_password` (`ssm.tf`) |
-| SSM `zinc/ATOMI_Payment__Card__EmailTokenKey` | card email-link HMAC | Terraform |
-| SSM `tin/ATOMI_ENCRYPTOR__KEY` | encrypts FindStore/ReserveDto in KV | Terraform |
-| SSM `argon/LOGTO_COOKIE_SECRET` | site session cookie | Terraform |
-| ExternalSecret `zinc` template (no SSM) | non-secret env pins: `ATOMI_Cache__MAIN__SSL=false`, OTLP off, Swagger off, money/email fences `false`, empty `ATOMI_BlockStorage__MAIN__{AccessKey,SecretKey}` (= Pod Identity) (gap G12) | git (`gitops/nitrite/data/secrets.yaml`) |
+| ExternalSecret `zinc` template (no SSM) | non-secret env pins: `ATOMI_Cache__MAIN__SSL=false`, OTLP off, Swagger off, money/email fences `false` (gap G12) | git (`gitops/nitrite/data/secrets.yaml`) |
 | k8s `zinc-maindb-app`, `lithium-maindb-app` | Postgres users `zinc`, `logto` (+ `uri`) | CNPG |
 | k8s `nitrite-cache-passwords` (`MAINCACHE`, `STREAMCACHE`, `LIVECACHE`) | Dragonfly passwords | ESO Password generator, created once |
 | k8s `lithium-redis` | Logto's own cache URL | lithium chart |
 | k8s `argocd-initial-admin-secret` | Argo CD admin | Argo CD |
 
-Terraform-generated values sit in the Terraform state (an encrypted, private,
-versioned S3 bucket). That is the accepted trade-off for not handling them by hand.
+Terraform state also holds every SSM value: an encrypted, private, versioned S3 bucket.
 
 ## 5. Not wired yet (add when needed)
 
+To add a secret, make a data change in three places:
+1. Add the key to `secrets/secrets.dec.yaml.example`.
+2. Add `variable "<ns>_<key>"` and an SSM path in `terraform/cluster/secrets.tf`.
+3. Add the ExternalSecret line.
+
+`check.ts` fails if 1 and 2 disagree.
+
 | Need | Add |
 |---|---|
-| Email (zinc `Notification.Enabled: true`) | `SNATCHERSEAL_SMTP_USERNAME`, `SNATCHERSEAL_SMTP_PASSWORD` → `zinc/ATOMI_Smtp__TRANSACTIONAL__Username/Password`, plus a verified sender domain (D-SMTP) |
-| KTMB proxy (D9: none for now) | `SNATCHERSEAL_KTMB_PROXY` → `tin/ATOMI_KTMB__PROXY` (+ helium `ATOMI_APP__SEARCHER__PROXY`); steps in RUNBOOK §11 contingency |
-| Logto bootstrap M2M (automation) | `LOGTO_M2M_APP_ID`/`LOGTO_M2M_APP_SECRET` + `bootstrap.enable: true` |
+| Email (zinc `Notification.Enabled: true`) | `smtp.username`, `smtp.password` → `zinc/ATOMI_Smtp__TRANSACTIONAL__Username/Password` (+ add `smtp` to `TF_NAMESPACES` in `scripts/secrets/lib.ts`), plus a verified sender domain (D-SMTP) |
+| Logto bootstrap M2M (automation) | `logto.m2m_app_id`/`logto.m2m_app_secret` + `bootstrap.enable: true` |
 
 ## 6. Env names per service (complete)
 
@@ -80,9 +182,8 @@ versioned S3 bucket). That is the accepted trade-off for not handling them by ha
   `ATOMI_CACHE__LIVE__PASSWORD`, `ATOMI_ENCRYPTOR__KEY`, `ATOMI_ENRICHER__EMAIL`,
   `ATOMI_ENRICHER__PASSWORD`, `ATOMI_POOL__LOGINS`, `ATOMI_KTMB__REQUESTSIGNATURE`,
   `ATOMI_BUYER__CONTACTNUMBER`,
-  `NITRITE_AUTH__{TOKEN_ENDPOINT,CLIENT_ID,CLIENT_SECRET,RESOURCE,SCOPES,TIMEOUT_SECONDS}`,
-  `ATOMI_BUYER__PAYENABLED=false` (pinned fence).
-- **helium** (Secret `helium`): `ATOMI_KV__LIVE__PASSWORD`, `HELIUM_NITRITE_AUTH__*` (6;
-  read by the CronJobs and by tin-launched pollee Jobs).
+  `NITRITE_AUTH__{TOKEN_ENDPOINT,CLIENT_ID,CLIENT_SECRET,RESOURCE,SCOPES,TIMEOUT_SECONDS}`.
+- **helium** (Secret `helium`): `ATOMI_KV__LIVE__PASSWORD`, `HELIUM_NITRITE_AUTH__*` (6).
 - **argon** (Secret `argon`): `LOGTO_APP_ID`, `LOGTO_APP_SECRET`, `LOGTO_COOKIE_SECRET`.
 - **lithium** (Secret `lithium`): `DB_URL`.
+- **external-dns** (Secret `cloudflare-dns`, namespace `external-dns`): `CF_API_TOKEN`.

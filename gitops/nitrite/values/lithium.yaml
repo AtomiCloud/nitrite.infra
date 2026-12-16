@@ -50,12 +50,14 @@ ingress:
     alb.ingress.kubernetes.io/listen-ports: '[{"HTTP":80},{"HTTPS":443}]'
     alb.ingress.kubernetes.io/ssl-redirect: "443"
     alb.ingress.kubernetes.io/healthcheck-path: /api/status
+    # external-dns writes the Cloudflare CNAME (DNS-only); TTL 60 for quick cutovers.
+    external-dns.alpha.kubernetes.io/ttl: "60"
   hosts:
     - host: auth.snatcherseal.com
       paths:
         - path: /
           pathType: Prefix
-    # DurianCloud LPSM alias: uncomment once the alias cert is ISSUED (RUNBOOK 10b).
+    # DurianCloud LPSM alias: uncomment once the alias cert is ISSUED (RUNBOOK 8b).
     # Logto serves ONE issuer (app.endpoint); the alias is for ops/dark-verify only.
     # - host: auth.lithium.nitrite.raichu.cluster.durian.cloud
     #   paths: [{ path: /, pathType: Prefix }]
@@ -72,4 +74,4 @@ maincache:
     limits: { memory: 256Mi }
 
 bootstrap:
-  enable: false # Logto apps are created once by hand (RUNBOOK step 8)
+  enable: false # Logto apps are created once by hand (RUNBOOK step 6)

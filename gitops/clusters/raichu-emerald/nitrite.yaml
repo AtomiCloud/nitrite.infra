@@ -1,12 +1,14 @@
 # SnatcherSeal (platform nitrite) on raichu-emerald. Waves:
-#    0 data: CNPG clusters + backups, Dragonfly, ExternalSecrets
+#    0 data: CNPG clusters + backups, Dragonfly, cache passwords, lithium DB_URL
+#      (each service's env Secret lives in its own app: gitops/nitrite/secrets/<svc>,
+#      so a not-yet-set post-Logto key can never block an earlier wave)
 #    1 lithium (Logto)  - zinc validates its tokens
 #    2 zinc             - its migration Job runs as a Sync hook first
 #    3 helium, tin, argon
 #
 # Service charts come straight from the PUBLIC nitrite.* repos; values come
 # from THIS repo ($values). The repos' own values.raichu.yaml is never used.
-# Pin targetRevision to a commit SHA once images are tagged (RUNBOOK step 7).
+# Pin targetRevision to a commit SHA once images are tagged (RUNBOOK step 5).
 ---
 apiVersion: argoproj.io/v1alpha1
 kind: Application
@@ -83,11 +85,23 @@ spec:
     - repoURL: https://github.com/AtomiCloud/nitrite.infra.git
       targetRevision: main
       ref: values
+    # Its env Secret (ExternalSecret, wave -1), kept with its consumer.
+    - repoURL: https://github.com/AtomiCloud/nitrite.infra.git
+      targetRevision: main
+      path: gitops/nitrite/secrets/zinc
   destination:
     server: https://kubernetes.default.svc
     namespace: nitrite
+  # Reloader (platform.yaml) stamps this annotation to roll the pods when the
+  # env Secret changes; Argo CD must not revert it (that would roll them again).
+  ignoreDifferences:
+    - group: apps
+      kind: Deployment
+      jqPathExpressions:
+        - .spec.template.metadata.annotations."reloader.stakater.com/last-reloaded-from"
   syncPolicy:
     automated: { prune: true, selfHeal: true }
+    syncOptions: [RespectIgnoreDifferences=true]
 ---
 apiVersion: argoproj.io/v1alpha1
 kind: Application
@@ -103,15 +117,20 @@ metadata:
 spec:
   project: default
   sources:
-    - repoURL: https://github.com/AtomiCloud/nitrite.helium.git
-      targetRevision: main
-      path: infra/root_chart
+    # Published chart (public OCI, anonymous pull). Bump with the image tag.
+    - repoURL: ghcr.io/atomicloud/nitrite.helium
+      chart: root-chart
+      targetRevision: 1.22.0
       helm:
         releaseName: helium
         valueFiles: [$values/gitops/nitrite/values/helium.yaml]
     - repoURL: https://github.com/AtomiCloud/nitrite.infra.git
       targetRevision: main
       ref: values
+    # Its env Secret (ExternalSecret, wave -1), kept with its consumer.
+    - repoURL: https://github.com/AtomiCloud/nitrite.infra.git
+      targetRevision: main
+      path: gitops/nitrite/secrets/helium
   destination:
     server: https://kubernetes.default.svc
     namespace: nitrite
@@ -141,11 +160,15 @@ spec:
     - repoURL: https://github.com/AtomiCloud/nitrite.infra.git
       targetRevision: main
       ref: values
+    # Its env Secret (ExternalSecret, wave -1), kept with its consumer.
+    - repoURL: https://github.com/AtomiCloud/nitrite.infra.git
+      targetRevision: main
+      path: gitops/nitrite/secrets/tin
   destination:
     server: https://kubernetes.default.svc
     namespace: nitrite
   # tin drives real KTMB holds: NO automated sync. A human presses Sync after
-  # reading the diff (RUNBOOK step 9).
+  # reading the diff (RUNBOOK step 7).
   syncPolicy:
     syncOptions: [CreateNamespace=false]
 ---
@@ -172,8 +195,20 @@ spec:
     - repoURL: https://github.com/AtomiCloud/nitrite.infra.git
       targetRevision: main
       ref: values
+    # Its env Secret (ExternalSecret, wave -1), kept with its consumer.
+    - repoURL: https://github.com/AtomiCloud/nitrite.infra.git
+      targetRevision: main
+      path: gitops/nitrite/secrets/argon
   destination:
     server: https://kubernetes.default.svc
     namespace: nitrite
+  # Reloader (platform.yaml) stamps this annotation to roll the pods when the
+  # env Secret changes; Argo CD must not revert it (that would roll them again).
+  ignoreDifferences:
+    - group: apps
+      kind: Deployment
+      jqPathExpressions:
+        - .spec.template.metadata.annotations."reloader.stakater.com/last-reloaded-from"
   syncPolicy:
     automated: { prune: true, selfHeal: true }
+    syncOptions: [RespectIgnoreDifferences=true]

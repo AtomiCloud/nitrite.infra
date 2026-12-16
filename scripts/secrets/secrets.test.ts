@@ -1,0 +1,342 @@
+// Round-trip test with a THROWAWAY age key in a temp dir (never the real key,
+// never committed). Needs sops + age-keygen on PATH; skipped otherwise.
+//
+//   bun test scripts/secrets
+import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { check, checkSopsFile } from './check';
+import { decrypt, files, repoRoot } from './lib';
+import { renderConfig } from './recipients';
+import { seal, sealDec } from './seal';
+import { tfEnv } from './tfenv';
+import { writeback } from './writeback';
+
+const haveTools = ['sops', 'age-keygen', 'git'].every((t) => Bun.which(t));
+const t = haveTools ? test : test.skip;
+
+let root = '';
+let dir = '';
+const savedKeyFile = process.env.SOPS_AGE_KEY_FILE;
+
+beforeAll(() => {
+  if (!haveTools) return;
+  root = mkdtempSync(join(tmpdir(), 'nitrite-sops-test-'));
+  dir = join(root, 'secrets');
+  mkdirSync(dir);
+  const keyFile = join(root, 'throwaway-age-key.txt');
+  const gen = Bun.spawnSync(['age-keygen', '-o', keyFile], { stderr: 'pipe' });
+  const pub = gen.stderr.toString().match(/age1[0-9a-z]+/)![0];
+  process.env.SOPS_AGE_KEY_FILE = keyFile;
+  for (const n of ['secrets.dec.yaml.example', 'derived.dec.yaml.example']) copyFileSync(join(repoRoot, 'secrets', n), join(dir, n));
+  writeFileSync(files(dir).config, renderConfig([pub], undefined));
+  writeFileSync(join(root, '.gitignore'), '*.dec.yaml\n*.dec.json\nthrowaway-age-key.txt\n');
+  Bun.spawnSync(['git', 'init', '-q', root]);
+});
+
+afterAll(() => {
+  if (savedKeyFile === undefined) delete process.env.SOPS_AGE_KEY_FILE;
+  else process.env.SOPS_AGE_KEY_FILE = savedKeyFile;
+  if (root) rmSync(root, { recursive: true, force: true });
+});
+
+describe('sops round trip', () => {
+  t('seal from env encrypts every value and decrypts back', () => {
+    const set = seal(
+      {
+        SNATCHERSEAL_KTMB_EMAIL: 'robot@example.test',
+        SNATCHERSEAL_KTMB_CONTACT_NUMBER: '0000',
+        SNATCHERSEAL_CLOUDFLARE_DNS_TOKEN: 'cf-test-token',
+        SNATCHERSEAL_NOT_IN_SCHEMA: 'ignored',
+        SNATCHERSEAL_LOGTO_SITE_APP_ID: 'REPLACE_ME', // placeholder: skipped
+      },
+      dir,
+    );
+    expect(set.sort()).toEqual(['cloudflare.dns_token', 'ktmb.contact_number', 'ktmb.email']);
+    const raw = readFileSync(files(dir).user, 'utf8');
+    expect(raw).not.toContain('robot@example.test');
+    expect(raw).not.toContain('cf-test-token');
+    expect(checkSopsFile(files(dir).user, 'secrets.sops.yaml')).toEqual([]);
+    expect(decrypt(files(dir).user, dir)).toEqual({
+      ktmb: { email: 'robot@example.test', contact_number: '0000' },
+      cloudflare: { dns_token: 'cf-test-token' },
+    });
+  });
+
+  t('a second seal merges and keeps old keys; a no-op seal does not rewrite', () => {
+    seal({ SNATCHERSEAL_LOGTO_TIN_CLIENT_ID: 'tin-id' }, dir);
+    expect(decrypt(files(dir).user, dir).ktmb?.email).toBe('robot@example.test');
+    const before = readFileSync(files(dir).user, 'utf8');
+    seal({ SNATCHERSEAL_LOGTO_TIN_CLIENT_ID: 'tin-id' }, dir);
+    expect(readFileSync(files(dir).user, 'utf8')).toBe(before);
+  });
+
+  t('tfenv flattens to TF_VAR_<ns>_<key> and feeds derived back', () => {
+    writeback(
+      { zinc: { encryption_secret: 'a'.repeat(32), email_token_key: 'b'.repeat(32) }, tin: { encryptor_key: 'c'.repeat(32) }, argon: { logto_cookie_secret: 'd'.repeat(48) } },
+      dir,
+    );
+    expect(checkSopsFile(files(dir).derived, 'derived.sops.yaml')).toEqual([]);
+    const env = tfEnv(dir, { AWS_ACCESS_KEY_ID: 'set' });
+    expect(env.TF_VAR_ktmb_email).toBe('robot@example.test');
+    expect(env.TF_VAR_cloudflare_dns_token).toBe('cf-test-token');
+    expect(env.TF_VAR_logto_tin_client_id).toBe('tin-id');
+    expect(env.AWS_ACCESS_KEY_ID).toBeUndefined();
+    expect(JSON.parse(env.TF_VAR_derived_secrets!).zinc.encryption_secret).toBe('a'.repeat(32));
+  });
+
+  t('writeback refuses an output that does not match the derived schema', () => {
+    expect(() => writeback({ zinc: { encryption_secret: 'x' } }, dir)).toThrow(/missing/);
+  });
+
+  t('check passes on the sealed temp repo', () => {
+    expect(check(root, dir)).toEqual([]);
+  });
+
+  t('check fails on a plaintext value', () => {
+    const p = join(dir, 'secrets.sops.yaml');
+    const good = readFileSync(p, 'utf8');
+    writeFileSync(p, good.replace(/^(\s+email: ).*$/m, '$1robot@example.test'));
+    expect(check(root, dir).some((e) => e.includes('ktmb.email is NOT encrypted'))).toBe(true);
+    writeFileSync(p, good);
+  });
+
+  t('check fails on a tracked or un-ignored .dec file', () => {
+    writeFileSync(join(root, '.gitignore'), 'throwaway-age-key.txt\n');
+    writeFileSync(join(dir, 'secrets.dec.yaml'), 'ktmb: {}\n');
+    expect(check(root, dir).some((e) => e.includes('secrets.dec.yaml'))).toBe(true);
+    writeFileSync(join(root, '.gitignore'), '*.dec.yaml\n*.dec.json\nthrowaway-age-key.txt\n');
+    expect(check(root, dir)).toEqual([]);
+    Bun.spawnSync(['git', '-C', root, 'add', '-f', 'secrets/secrets.dec.yaml']);
+    expect(check(root, dir).some((e) => e.includes('secrets.dec.yaml'))).toBe(true);
+    Bun.spawnSync(['git', '-C', root, 'rm', '-q', '--cached', 'secrets/secrets.dec.yaml']);
+    rmSync(join(dir, 'secrets.dec.yaml'));
+  });
+
+  t('check fails on encrypted_regex and on a committed age private key', () => {
+    const cfg = files(dir).config;
+    const good = readFileSync(cfg, 'utf8');
+    writeFileSync(cfg, `${good}    encrypted_regex: ^(?!sops).*\n`);
+    expect(check(root, dir).some((e) => e.includes('encrypted_regex'))).toBe(true);
+    writeFileSync(cfg, good);
+    // The throwaway key file is gitignored; un-ignore it to prove it is caught.
+    writeFileSync(join(root, '.gitignore'), '*.dec.yaml\n*.dec.json\n');
+    expect(check(root, dir).some((e) => e.includes('age PRIVATE key'))).toBe(true);
+    writeFileSync(join(root, '.gitignore'), '*.dec.yaml\n*.dec.json\nthrowaway-age-key.txt\n');
+  });
+});
+
+describe('guard modes', () => {
+  t('--staged sees what is staged, not the clean worktree', () => {
+    Bun.spawnSync(['git', '-C', root, 'add', '-A']);
+    const p = join(dir, 'secrets.sops.yaml');
+    const good = readFileSync(p, 'utf8');
+    writeFileSync(p, good.replace(/^(\s+email: ).*$/m, '$1robot@example.test'));
+    Bun.spawnSync(['git', '-C', root, 'add', 'secrets/secrets.sops.yaml']);
+    writeFileSync(p, good); // worktree clean again, index still bad
+    expect(check(root, dir, { kind: 'worktree' })).toEqual([]);
+    expect(check(root, dir, { kind: 'index' }).some((e) => e.includes('ktmb.email is NOT encrypted'))).toBe(true);
+    Bun.spawnSync(['git', '-C', root, 'add', 'secrets/secrets.sops.yaml']);
+    expect(check(root, dir, { kind: 'index' })).toEqual([]);
+  });
+
+  t('--rev checks a commit tree', () => {
+    Bun.spawnSync(['git', '-C', root, 'add', '-A']);
+    Bun.spawnSync(['git', '-C', root, '-c', 'user.email=t@example.test', '-c', 'user.name=t', '-c', 'commit.gpgsign=false', 'commit', '-qm', 'x']);
+    expect(check(root, dir, { kind: 'rev', rev: 'HEAD' })).toEqual([]);
+  });
+
+  t('plaintext comments, changed sops metadata, plans and state are caught', () => {
+    const p = join(dir, 'secrets.sops.yaml');
+    const good = readFileSync(p, 'utf8');
+    writeFileSync(p, `# the password is hunter2\n${good}`);
+    expect(check(root, dir).some((e) => e.includes('comment is NOT encrypted'))).toBe(true);
+    writeFileSync(p, good.replace('unencrypted_suffix: _unencrypted', 'unencrypted_suffix: ""'));
+    expect(check(root, dir).some((e) => e.includes('unencrypted_suffix'))).toBe(true);
+    writeFileSync(p, good);
+    writeFileSync(join(root, 'out.json'), '{"format_version":"1.2","resource_changes":[]}');
+    writeFileSync(join(root, 'old.tfstate.json'), '{"version":4,"terraform_version":"1.15.3","serial":3,"lineage":"x"}');
+    const errs = check(root, dir);
+    expect(errs.some((e) => e.includes('out.json') && e.includes('plan'))).toBe(true);
+    expect(errs.some((e) => e.includes('old.tfstate.json') && e.includes('state'))).toBe(true);
+    rmSync(join(root, 'out.json'));
+    rmSync(join(root, 'old.tfstate.json'));
+    expect(check(root, dir)).toEqual([]);
+  });
+
+  t('a failing git listing fails the check instead of passing', () => {
+    const notGit = mkdtempSync(join(tmpdir(), 'nitrite-nogit-'));
+    expect(check(notGit, join(notGit, 'secrets'))[0]).toContain('cannot list files');
+    rmSync(notGit, { recursive: true, force: true });
+  });
+
+  t('--preflight requires cloudflare + ktmb', () => {
+    const errs = check(root, dir, { kind: 'worktree' }, { preflight: true });
+    expect(errs.some((e) => e.includes('ktmb.password'))).toBe(true);
+    expect(errs.some((e) => e.includes('cloudflare.dns_token'))).toBe(false);
+    seal(
+      {
+        SNATCHERSEAL_KTMB_PASSWORD: 'p',
+        SNATCHERSEAL_KTMB_REQUEST_SIGNATURE: 's',
+      },
+      dir,
+    );
+    expect(check(root, dir, { kind: 'worktree' }, { preflight: true })).toEqual([]);
+  });
+
+  t('seal --dec merges and never drops keys', () => {
+    writeFileSync(join(dir, 'secrets.dec.yaml'), 'airwallex:\n  demo_client_id: demo-id\n');
+    sealDec(dir);
+    const d = decrypt(files(dir).user, dir);
+    expect(d.airwallex?.demo_client_id).toBe('demo-id');
+    expect(d.ktmb?.email).toBe('robot@example.test');
+    rmSync(join(dir, 'secrets.dec.yaml'));
+  });
+});
+
+test('the real repo passes the check (worktree and index)', () => {
+  expect(check()).toEqual([]);
+  expect(check(repoRoot, join(repoRoot, 'secrets'), { kind: 'index' })).toEqual([]);
+});
+
+describe('review round 2', () => {
+  t('inline comments and odd sops metadata values are caught', () => {
+    const p = join(dir, 'secrets.sops.yaml');
+    const good = readFileSync(p, 'utf8');
+    writeFileSync(p, good.replace(/^(\s+email: ENC\[[^\]]+\])$/m, '$1 # robot@example.test'));
+    expect(check(root, dir).some((e) => e.includes('inline comment'))).toBe(true);
+    writeFileSync(p, good.replace(/lastmodified: .*$/m, 'lastmodified: "hunter2"'));
+    expect(check(root, dir).some((e) => e.includes('lastmodified'))).toBe(true);
+    writeFileSync(p, good.replace(/^(\s+version: ).*$/m, '$1leaked-value'));
+    expect(check(root, dir).some((e) => e.includes('sops.version'))).toBe(true);
+    writeFileSync(p, good);
+    expect(check(root, dir)).toEqual([]);
+  });
+
+  t('prove-decrypt passes with the real recipient and fails with another key', () => {
+    const script = join(repoRoot, 'scripts/secrets/prove-decrypt');
+    const ok = Bun.spawnSync([script, process.env.SOPS_AGE_KEY_FILE!, dir], { stdout: 'pipe', stderr: 'pipe' });
+    expect(ok.exitCode).toBe(0);
+    expect(ok.stdout.toString()).toContain('ok    secrets.sops.yaml');
+    expect(ok.stdout.toString()).toContain('ok    derived.sops.yaml');
+    const other = join(root, 'other-key.txt');
+    Bun.spawnSync(['age-keygen', '-o', other], { stderr: 'pipe' });
+    const bad = Bun.spawnSync([script, other, dir], { stdout: 'pipe', stderr: 'pipe' });
+    expect(bad.exitCode).toBe(1);
+    expect(bad.stdout.toString() + bad.stderr.toString()).not.toContain('robot@example.test');
+    rmSync(other);
+  });
+});
+
+describe('review round 3', () => {
+  t('prove-decrypt FAILS when a file is missing (empty dir, or only one file)', () => {
+    const script = join(repoRoot, 'scripts/secrets/prove-decrypt');
+    const empty = mkdtempSync(join(root, 'empty-'));
+    const none = Bun.spawnSync([script, process.env.SOPS_AGE_KEY_FILE!, empty], { stdout: 'pipe', stderr: 'pipe' });
+    expect(none.exitCode).toBe(1);
+    expect(none.stderr.toString()).toContain('FAIL  secrets.sops.yaml is missing');
+    expect(none.stderr.toString()).toContain('FAIL  derived.sops.yaml is missing');
+    const half = mkdtempSync(join(root, 'half-'));
+    copyFileSync(join(dir, '.sops.yaml'), join(half, '.sops.yaml'));
+    copyFileSync(join(dir, 'secrets.sops.yaml'), join(half, 'secrets.sops.yaml'));
+    const one = Bun.spawnSync([script, process.env.SOPS_AGE_KEY_FILE!, half], { stdout: 'pipe', stderr: 'pipe' });
+    expect(one.exitCode).toBe(1);
+    expect(one.stdout.toString()).toContain('ok    secrets.sops.yaml');
+    expect(one.stderr.toString()).toContain('FAIL  derived.sops.yaml is missing');
+  });
+});
+
+// scripts/refresh-secrets against a fake kubectl (no cluster). State lives in
+// files: exists/<svc> = ExternalSecret + Secret present; refresh = the
+// refreshTime every ExternalSecret reports; annotated/<svc> = force-synced.
+describe('refresh-secrets', () => {
+  const START = '2026-12-16T00:00:00Z';
+  let fake = '';
+  const run = (args: string[], present: string[], refresh: string) => {
+    rmSync(join(fake, 'exists'), { recursive: true, force: true });
+    rmSync(join(fake, 'annotated'), { recursive: true, force: true });
+    mkdirSync(join(fake, 'exists'));
+    mkdirSync(join(fake, 'annotated'));
+    for (const s of present) writeFileSync(join(fake, 'exists', s), '');
+    writeFileSync(join(fake, 'refresh'), refresh);
+    rmSync(join(fake, 'forbidden'), { force: true });
+    return Bun.spawnSync([join(repoRoot, 'scripts/refresh-secrets'), ...args], {
+      stdout: 'pipe',
+      stderr: 'pipe',
+      env: {
+        ...process.env,
+        PATH: `${join(fake, 'bin')}:${process.env.PATH}`,
+        FAKE: fake,
+        SS_INNER: '1',
+        REFRESH_SECRETS_START: START,
+        REFRESH_SECRETS_TRIES: '1',
+      },
+    });
+  };
+
+  beforeAll(() => {
+    fake = mkdtempSync(join(tmpdir(), 'fake-kubectl-'));
+    mkdirSync(join(fake, 'bin'));
+    writeFileSync(
+      join(fake, 'bin', 'kubectl'),
+      `#!/usr/bin/env bash
+# fake kubectl: kubectl -n NS <verb> <kind> <name> ...
+verb="$3"; kind="$4"; name="$5"; all="$*"
+case "$verb" in
+  annotate) touch "$FAKE/annotated/$name"; exit 0 ;;
+  rollout) exit 0 ;;
+esac
+case "$kind" in deploy/*) echo 1; exit 0 ;; esac
+[[ -f "$FAKE/forbidden" ]] && { echo "Error from server (Forbidden)" >&2; exit 1; }
+[[ -f "$FAKE/exists/$name" ]] || { echo "Error from server (NotFound)" >&2; exit 1; }
+case "$all" in
+  *" -o name"*) echo "$kind/$name" ;;
+  *refreshTime*) cat "$FAKE/refresh" ;;
+  *Ready*) echo True ;;
+  *"{.data}"*) echo "data-$name" ;;
+esac
+`,
+      { mode: 0o755 },
+    );
+  });
+  afterAll(() => rmSync(fake, { recursive: true, force: true }));
+
+  test('first Logto activation: tin not synced yet is SKIPPED, the rest refresh', () => {
+    const r = run([], ['zinc', 'argon', 'helium'], '2026-12-16T00:00:05Z');
+    expect(r.exitCode).toBe(0);
+    expect(r.stdout.toString()).toContain('skip  tin');
+    expect(r.stdout.toString()).toContain('ok    externalsecret/zinc Ready');
+    expect(r.stdout.toString()).toContain('ok    zinc: Secret unchanged');
+    expect(Bun.spawnSync(['ls', join(fake, 'annotated')]).stdout.toString().split('\n').filter(Boolean).sort()).toEqual([
+      'argon',
+      'helium',
+      'zinc',
+    ]);
+  });
+
+  test('a refreshTime EQUAL to the start is not fresh', () => {
+    const r = run(['zinc'], ['zinc'], START);
+    expect(r.exitCode).toBe(1);
+    expect(r.stderr.toString()).toContain('FAIL  externalsecret/zinc not Ready with fresh data');
+  });
+
+  test('an API error for tin is NOT treated as "not synced yet"', () => {
+    writeFileSync(join(fake, 'forbidden'), '');
+    const r = Bun.spawnSync([join(repoRoot, 'scripts/refresh-secrets'), 'tin'], {
+      stdout: 'pipe',
+      stderr: 'pipe',
+      env: { ...process.env, PATH: `${join(fake, 'bin')}:${process.env.PATH}`, FAKE: fake, SS_INNER: '1' },
+    });
+    rmSync(join(fake, 'forbidden'));
+    expect(r.exitCode).toBe(1);
+    expect(r.stdout.toString()).not.toContain('skip  tin');
+    expect(r.stderr.toString()).toContain('FAIL  cannot read externalsecret/tin');
+  });
+
+  test('a missing non-tin service is an error', () => {
+    const r = run(['zinc', 'argon'], ['argon'], '2026-12-16T00:00:05Z');
+    expect(r.exitCode).toBe(1);
+    expect(r.stderr.toString()).toContain('FAIL  zinc: ExternalSecret or Secret missing');
+  });
+});

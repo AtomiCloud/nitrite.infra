@@ -45,7 +45,7 @@ output "ssm_prefix" {
 }
 
 output "brand_certificate_arn" {
-  description = "Only for the IngressClassParams fallback (RUNBOOK step 10) if certificate discovery does not work. Never commit it (holds the account id)."
+  description = "Only for the IngressClassParams fallback (RUNBOOK step 8) if certificate discovery does not work. Never commit it (holds the account id)."
   value       = aws_acm_certificate_validation.brand.certificate_arn
 }
 
@@ -69,5 +69,16 @@ output "brand_hostnames" {
 }
 
 output "kubeconfig_command" {
-  value = "scripts/ss aws eks update-kubeconfig --region ${var.region} --name ${aws_eks_cluster.this.name} --alias ${aws_eks_cluster.this.name}"
+  description = "Derived, not a hand step: scripts/kubeconfig runs this (kubeconfig goes to the gitignored .kube/config)."
+  value       = "aws eks update-kubeconfig --region ${var.region} --name ${aws_eks_cluster.this.name} --alias ${aws_eks_cluster.this.name}"
+}
+
+output "derived_secrets" {
+  description = "MACHINE secrets for SOPS secrets/derived.sops.yaml (scripts/secrets/writeback.ts). Shape must match secrets/derived.dec.yaml.example."
+  sensitive   = true
+  value = {
+    for svc in distinct([for g in local.generated : g.derived[0]]) : svc => {
+      for k, g in local.generated : g.derived[1] => local.generated_values[k] if g.derived[0] == svc
+    }
+  }
 }

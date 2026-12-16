@@ -1,0 +1,60 @@
+#!/usr/bin/env bash
+# Whole platform from a clean checkout, in order. Terraform asks before every
+# apply (pass -auto-approve through TF_APPLY_ARGS only if you mean it).
+#
+#   scripts/up
+#
+# Needs: AWS creds (fy SNATCHERSEAL_AWS_* or ambient), a sops key (age in
+# ~/.config/sops/age/keys.txt, or KMS access) and secrets/secrets.sops.yaml with
+# at least cloudflare.dns_token + ktmb.* (Airwallex demo and Logto are optional).
+#
+#   1. terraform/bootstrap   state bucket + lock + sops KMS key, then
+#                            `scripts/tf bootstrap migrate` (verified move into the bucket)
+#   2. terraform/cluster     VPC, EKS Auto Mode, IAM, S3, ACM, SSM (secrets from sops)
+#      -> writeback          generated keys -> secrets/derived.sops.yaml (commit it)
+#   3. kubeconfig            .kube/config (gitignored)
+#   4. terraform/platform    Argo CD + root Application -> GitOps does the rest
+set -euo pipefail
+REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+TF="$REPO_ROOT/scripts/tf"
+read -r -a APPLY <<<"${TF_APPLY_ARGS:-}"
+
+bun "$REPO_ROOT/scripts/secrets/check.ts" --preflight
+
+# Generated keys (the zinc data key above all) come from derived.sops.yaml.
+# Without it terraform refuses, unless this is truly the first build.
+if [[ ! -f "$REPO_ROOT/secrets/derived.sops.yaml" ]]; then
+  cat >&2 <<'MSG'
+secrets/derived.sops.yaml does not exist.
+That is right ONLY for the very first build: terraform will mint NEW keys
+(zinc data key, tin encryptor, argon cookie, card email key).
+If this is a restore, STOP: get the original derived.sops.yaml from git history
+and a key that decrypts it, or the restored zinc data stays unreadable.
+MSG
+  read -r -p "Type 'first-build' to mint new keys: " answer
+  [[ "$answer" == "first-build" ]] || { echo "stopped" >&2; exit 1; }
+  export TF_VAR_allow_new_generated_secrets=true
+fi
+
+echo "== 1/4 bootstrap" >&2
+"$TF" bootstrap init -input=false
+"$TF" bootstrap apply "${APPLY[@]}"
+"$TF" bootstrap migrate
+
+echo "== 2/4 cluster" >&2
+"$TF" cluster init -input=false
+"$TF" cluster apply "${APPLY[@]}"
+bun "$REPO_ROOT/scripts/secrets/writeback.ts"
+unset TF_VAR_allow_new_generated_secrets
+
+echo "== 3/4 kubeconfig" >&2
+"$REPO_ROOT/scripts/kubeconfig"
+
+echo "== 4/4 platform" >&2
+"$TF" platform init -input=false
+"$TF" platform apply "${APPLY[@]}"
+
+if [[ -n "$(git -C "$REPO_ROOT" status --porcelain -- secrets/)" ]]; then
+  echo "secrets/ changed (derived keys / recipients): review, then commit and push NOW." >&2
+fi
+echo "done. Argo CD now syncs gitops/. Next: RUNBOOK step 4." >&2
