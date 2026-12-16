@@ -25,3 +25,6 @@ chmodSync(path, 0o600);
 console.log(`private key appended to ${path} (0600, not shown)`);
 console.log(`public recipient: ${pub}`);
 console.log('next: add it to secrets/age.pub, then run: bun scripts/secrets/recipients.ts');
+console.log(`IMPORTANT: this age key is the ONLY way into secrets/*.sops.yaml (no KMS, D-SOPS-KMS).`);
+console.log(`  Make TWO offline copies of ${path} in two places, then test each:`);
+console.log('  scripts/secrets/prove-decrypt <copy>   (RUNBOOK step 3)');

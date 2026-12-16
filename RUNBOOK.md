@@ -16,8 +16,9 @@ Run everything from the repo root. Rules:
   AWS resources (cost money) are marked 💸.
 - AWS access goes through `scripts/ss`. It takes the owner's IAM key from `fy secret` by NAME
   (`SNATCHERSEAL_AWS_ACCESS_KEY_ID`, `SNATCHERSEAL_AWS_SECRET_ACCESS_KEY`).
-  Without fy (another machine, CI), it uses the AWS credentials already in the
-  environment. The key is never on disk, in argv or in git.
+  It fails closed: no fy, a failed listing or a missing name STOPS it. To use the
+  shell's own AWS credentials (another machine, CI) you must opt in: `scripts/ss --ambient ...`
+  or `SS_AMBIENT=1` (also reaches `scripts/tf` and `scripts/up`). The key is never on disk, in argv or in git.
 - Terraform always goes through `scripts/tf <stack>`. It adds the SOPS secrets as
   `TF_VAR_*` and writes the gitignored `backend.hcl` itself. The cluster stack
   refuses to run without `secrets/secrets.sops.yaml`.
@@ -33,8 +34,8 @@ Time budget, first build: ~60–90 min. EKS takes ~15 min; the rest is waiting o
 
 | # | What | Holds |
 |---|---|---|
-| 0 | `secrets/secrets.sops.yaml` | user secrets, encrypted (age, + KMS if D-SOPS-KMS) |
-| 1 | `terraform/bootstrap` | state bucket, lock table, SOPS KMS key. State starts local; `scripts/tf bootstrap migrate` moves it into the bucket (verified) |
+| 0 | `secrets/secrets.sops.yaml` | user secrets, encrypted (age only, D-SOPS-KMS) |
+| 1 | `terraform/bootstrap` | state bucket, lock table (no KMS key: age only). State starts local; `scripts/tf bootstrap migrate` moves it into the bucket (verified) |
 | 2 | `terraform/cluster` | VPC, EKS Auto Mode, IAM, pod identity, S3, ACM + its Cloudflare validation, **all SSM secrets** |
 | 2b | `secrets/derived.sops.yaml` | the generated keys, written back from the cluster outputs |
 | 3 | `terraform/platform` | Argo CD + the root Application |
@@ -68,8 +69,9 @@ scripts/ss aws sts get-caller-identity     # right account?
    bun scripts/secrets/recipients.ts          # writes secrets/.sops.yaml
    ```
 
-   The owner backs up `~/.config/sops/age/keys.txt` somewhere offline. Without
-   that key or the KMS key (step 3), the secrets cannot be read.
+   **The age key is the ONLY way in** (no KMS recipient, D-SOPS-KMS). The owner makes
+   **two offline copies** of `~/.config/sops/age/keys.txt` right now and tests them
+   (step 3). Lose every copy and the secrets can never be read again.
 
 2. **Import** every fy secret the schema knows. Values flow fy → env → sops stdin:
 
@@ -100,7 +102,8 @@ instead of minting new ones (a new zinc key would make restored data unreadable)
 ```bash
 scripts/tf bootstrap init && scripts/tf bootstrap apply
 scripts/tf bootstrap migrate              # local state -> s3://nitrite-raichu-tfstate-<acct>/nitrite/raichu/bootstrap.tfstate, verified
-scripts/tf cluster init && scripts/tf cluster apply   # first build: TF_VAR_allow_new_generated_secrets=true
+scripts/tf cluster init
+TF_VAR_allow_new_generated_secrets=true scripts/tf cluster apply   # FIRST build only; later runs: scripts/tf cluster apply
 #   review: NO aws_eks_node_group, ONE aws_nat_gateway, 4 cloudflare_dns_record.acm_validation,
 #   0 brand records (external-dns makes those), 10 optional + the set strict aws_ssm_parameter.user,
 #   1 aws_ssm_parameter.external_dns_token
@@ -128,17 +131,28 @@ Notes:
   gitignored `terraform/cluster/terraform.tfvars` and apply. Remember every machine that runs
   `scripts/tf platform` or kubectl must be in the list.
 
-## 3. KMS recipient (decision D-SOPS-KMS, owner agenda !A86)
+## 3. Back up the age key: it is the ONLY way in
 
-This lets anyone with `kms:Decrypt` on the bootstrap key read the secrets without the age key.
-**The KMS ARN holds the AWS account id, and it lands in `.sops.yaml` and in the
-metadata of every `*.sops.yaml`** (this repo is public). Do this only once the
-owner has decided yes:
+SOPS is **age only** (D-SOPS-KMS, decided by the owner): there is no KMS recipient, so
+no AWS account id lands in this public repo, and no AWS permission can read the
+secrets. The flip side: **if every copy of the age key is lost, `secrets/*.sops.yaml`
+can never be decrypted again.**
 
-```bash
-bun scripts/secrets/recipients.ts --kms-from-bootstrap   # rewrites .sops.yaml + sops updatekeys
-git add secrets/ && git commit -m "secrets: add KMS recipient" && git push
-```
+1. The owner keeps **two offline copies** of `~/.config/sops/age/keys.txt`, in two
+   different places (for example an encrypted USB stick in one place, a printed copy
+   in a safe in another). Never in git, chat, email or a synced cloud folder.
+2. Prove each copy works, once when it is made and once a year. Point the check at
+   the copy, not at the live file:
+   ```bash
+   scripts/secrets/prove-decrypt <path to the backup copy>   # must print ok for BOTH files
+   ```
+3. A new machine or person gets the key FROM a backup, or (better) its own age key:
+   add its public key to `secrets/age.pub` and run `bun scripts/secrets/recipients.ts`.
+   Each extra recipient is one more way in.
+
+If the key is lost anyway: the owner re-enters the USER secrets from fy (step 2). The
+MACHINE keys (`derived.sops.yaml`, above all the zinc data key) can only be read back
+from SSM while the cluster stack still exists: never destroy it before re-sealing them.
 
 ## 4. Watch GitOps come up
 
@@ -285,6 +299,7 @@ other alias names work on this cluster too.
 |---|---|
 | Upgrade an app | `scripts/set-image-tags zinc=<tag>` → commit → push |
 | Change / add a secret | owner `fy secret set <NAME>` → `bun scripts/secrets/import.ts` → `scripts/tf cluster apply` → `scripts/refresh-secrets [svc…]` → commit `secrets/` |
+| Rotate the Cloudflare token | owner creates the new token (same scope), `fy secret set SNATCHERSEAL_CLOUDFLARE_DNS_TOKEN` → `bun scripts/secrets/import.ts cloudflare` → `scripts/tf cluster apply` → `scripts/refresh-secrets external-dns` (Reloader restarts external-dns; the script waits for it) → only THEN revoke the old token in Cloudflare → commit `secrets/` |
 | Edit secrets by hand | `sops --config secrets/.sops.yaml secrets/secrets.sops.yaml` (in your own terminal), or decrypt to the gitignored `secrets/secrets.dec.yaml`, edit, `bun scripts/secrets/seal.ts --dec`, delete the .dec file |
 | Add a teammate / CI key | their age public key → `secrets/age.pub` → `bun scripts/secrets/recipients.ts` → commit |
 | Rotate a generated key | `docs/SECRETS.md` §3 |
@@ -304,7 +319,8 @@ show KTMB 403/429s or timeouts, while the same calls from a home IP work.
    `fy secret set SNATCHERSEAL_KTMB_PROXY` (tin splits several entries on `;`).
 2. Run `bun scripts/secrets/import.ts ktmb && scripts/tf cluster apply`. This creates
    SSM `tin/ATOMI_KTMB__PROXY`.
-3. Add `- { secretKey: ATOMI_KTMB__PROXY, remoteRef: { key: /nitrite/raichu/tin/ATOMI_KTMB__PROXY } }`
+3. Add `- { secretKey: ATOMI_KTMB__PROXY, remoteRef: { key: tin/ATOMI_KTMB__PROXY } }`
+   (RELATIVE key: the store already adds the `/nitrite/raichu/` prefix)
    to the `tin` ExternalSecret. Do the same for helium (`ATOMI_APP__SEARCHER__PROXY`).
    Commit, push, then restart tin and helium.
 
@@ -313,7 +329,7 @@ show KTMB 403/429s or timeouts, while the same calls from a home IP work.
 Orphaned load balancers and their ENIs silently block subnet/VPC deletion
 (`design/spikes-ur-t3/cluster-vpc.md`), so Kubernetes-made AWS objects go first.
 
-**Phase A: cluster down, data kept.** Buckets, SSM, state and the KMS key stay (~$2/month).
+**Phase A: cluster down, data kept.** Buckets, SSM and state stay (~$1/month).
 
 ```bash
 # 1. final backups
@@ -329,7 +345,7 @@ scripts/ss kubectl -n argocd patch application root --type merge -p '{"spec":{"s
 #    running, so it removes its brand CNAMEs. Then PVC owners (EBS).
 scripts/ss kubectl -n argocd delete application nitrite-argon nitrite-zinc nitrite-lithium nitrite-tin nitrite-helium
 scripts/ss kubectl -n nitrite delete ingress --all
-sleep 120   # let external-dns delete the records
+# external-dns now deletes the brand records (checked in step 4)
 scripts/ss kubectl -n argocd delete application nitrite-data
 scripts/ss kubectl -n nitrite delete cluster.postgresql.cnpg.io --all
 scripts/ss kubectl -n nitrite delete dragonfly --all
@@ -341,8 +357,19 @@ scripts/ss aws elbv2 describe-load-balancers --query "LoadBalancers[?VpcId=='$VP
 scripts/ss aws ec2 describe-network-interfaces --filters Name=vpc-id,Values=$VPC Name=status,Values=available --query 'NetworkInterfaces[].NetworkInterfaceId' --output text
 scripts/ss aws ec2 describe-volumes --filters Name=tag:eks:cluster-name,Values=raichu-emerald --query 'Volumes[].VolumeId' --output text
 
+# 4b. the brand DNS records are GONE (asks Cloudflare's authoritative server, no
+#     cache). external-dns deletes them only while it runs, so do NOT go on to
+#     step 5 until this prints "brand records gone".
+NS1=$(dig +short NS snatcherseal.com | head -1)
+for _ in $(seq 1 30); do
+  left=$(for h in snatcherseal.com www.snatcherseal.com auth.snatcherseal.com api.snatcherseal.com; do
+    dig +short @"$NS1" "$h"; dig +short @"$NS1" TXT "_extdns.cname.$h"; done)
+  [ -z "$left" ] && break; sleep 10
+done
+[ -z "$left" ] && echo "brand records gone" || echo "STOP: brand records still in Cloudflare (external-dns logs)"
+
 # 5. remove the Applications that carry a finalizer while Argo CD still runs
-#    (external-dns: its records are already gone after step 3), let Auto Mode
+#    (external-dns: step 4b proved its records are gone), let Auto Mode
 #    drain its nodes, then remove Argo CD + the root app
 scripts/ss kubectl -n argocd delete application external-dns --wait
 scripts/ss kubectl delete nodepool nitrite
@@ -377,12 +404,10 @@ order matters: the state of every stack lives in the bucket that is deleted last
    ```bash
    scripts/tf bootstrap unmigrate
    scripts/tf bootstrap apply   -target=aws_s3_bucket.state -var force_destroy_state=true
-   scripts/tf bootstrap destroy -var force_destroy_state=true   # bucket (all versions), lock table, KMS key
+   scripts/tf bootstrap destroy -var force_destroy_state=true   # bucket (all versions), lock table
    ```
-   The KMS key waits 30 days before it is deleted. Before you retire it, prove
-   that BOTH files decrypt with ONLY the surviving age key. The helper strips every AWS
-   credential and blocks instance metadata, so KMS cannot quietly help:
-   `scripts/secrets/prove-decrypt <surviving age key file>`. It must print `ok` for both files (a missing file is a FAIL).
+   Keep the age key backups (step 3) afterwards: the encrypted files stay in git,
+   and the age key is the only way to read them.
 
 ---
 
@@ -391,8 +416,7 @@ order matters: the state of every stack lives in the bucket that is deleted last
 | Step | Why it cannot be code (yet) |
 |---|---|
 | Owner sets the secret **values** in fy (§0, §6) | Only the owner holds them (KTMB robot account, Airwallex demo, Cloudflare token). Everything after `fy secret set` is scripted |
-| Age key creation + **offline backup** (§1) | A root credential must not be made or stored by the repo. KMS (§3) is the second way in |
-| Adding the KMS recipient (§3) | It puts the account id into the public repo: an owner decision (D-SOPS-KMS, agenda !A86) |
+| Age key creation + **two offline backups** (§1, §3) | A root credential must not be made or stored by the repo. It is the ONLY way in (age only, D-SOPS-KMS) |
 | Reviewing each `terraform apply` | Deliberate: cloud spend is lead-only. `TF_APPLY_ARGS=-auto-approve scripts/up` skips it |
 | Logto admin, apps, roles (§6) | Logto's first admin must sign up in the console, and its Management API needs an M2M app that only that admin can create. Later: `bootstrap.enable` in the lithium chart with an M2M key in SOPS |
 | tin **manual sync** (§7) | Fence: tin holds real KTMB seats, so a human reads the diff first |

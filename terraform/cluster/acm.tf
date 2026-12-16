@@ -11,12 +11,16 @@
 
 locals {
   brand_fqdns = [for k, h in var.brand_hostnames : h == "" ? var.brand_domain : "${h}.${var.brand_domain}"]
+  # Every name on the brand certificate. The apex is ALWAYS its primary domain,
+  # even if no brand_hostnames entry is "" (e.g. site = "app"), so it always
+  # needs its own validation record (dns.tf).
+  cert_fqdns  = distinct(concat([var.brand_domain], local.brand_fqdns))
   alias_fqdns = var.alias_domain == "" ? [] : [for h in var.alias_hostnames : "${h}.${var.alias_domain}"]
 }
 
 resource "aws_acm_certificate" "brand" {
   domain_name               = var.brand_domain
-  subject_alternative_names = [for f in local.brand_fqdns : f if f != var.brand_domain]
+  subject_alternative_names = [for f in local.cert_fqdns : f if f != var.brand_domain]
   validation_method         = "DNS"
 
   tags = { Name = "${local.cluster_name}-brand" }

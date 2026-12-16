@@ -55,7 +55,11 @@ export function readYaml(path: string): Record<string, unknown> {
 
 /** Every <ns>.<key> declared in a schema (.example) file. */
 export function schemaKeys(schemaPath: string): string[] {
-  const doc = readYaml(schemaPath);
+  return schemaKeysOf(readYaml(schemaPath));
+}
+
+/** Same, from an already-parsed schema (e.g. read from the git index or a commit). */
+export function schemaKeysOf(doc: Record<string, unknown>): string[] {
   const keys: string[] = [];
   for (const [ns, block] of Object.entries(doc)) {
     if (block && typeof block === 'object') for (const k of Object.keys(block)) keys.push(`${ns}.${k}`);
@@ -123,9 +127,12 @@ function sortTree(t: Tree): Tree {
 
 /** terraform variable names declared in a stack dir. */
 export function declaredVars(stackDir: string): Set<string> {
+  return declaredVarsIn(readdirSync(stackDir).filter((n) => n.endsWith('.tf')).map((f) => readFileSync(join(stackDir, f), 'utf8')));
+}
+
+/** Same, from the texts of the stack's .tf files. */
+export function declaredVarsIn(texts: string[]): Set<string> {
   const names = new Set<string>();
-  for (const f of readdirSync(stackDir).filter((n) => n.endsWith('.tf'))) {
-    for (const m of readFileSync(join(stackDir, f), 'utf8').matchAll(/variable\s+"([a-z0-9_]+)"/g)) names.add(m[1]!);
-  }
+  for (const t of texts) for (const m of t.matchAll(/variable\s+"([a-z0-9_]+)"/g)) names.add(m[1]!);
   return names;
 }

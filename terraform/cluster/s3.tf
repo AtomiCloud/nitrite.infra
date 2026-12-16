@@ -3,11 +3,25 @@
 #   store  = zinc ticket PDFs (LPSM: nitrite/zinc/ticketstore)
 #   backup = CNPG base backups + WAL (barman-cloud plugin) and ad-hoc pg_dump files
 
+variable "handed_over_buckets" {
+  description = "Buckets another stack now owns (DurianCloud imported them; docs/MIGRATION-TO-DURIANCLOUD.md). They leave THIS configuration, so a plan never tries to re-create one after `state rm`. Set it in the SAME reviewed commit as the state rm. Names stay the same, so IAM grants and outputs keep working."
+  type        = set(string)
+  default     = []
+  validation {
+    condition     = alltrue([for b in var.handed_over_buckets : contains(["store", "backup"], b)])
+    error_message = "handed_over_buckets may only contain \"store\" and \"backup\"."
+  }
+}
+
 locals {
-  buckets = {
+  all_buckets = {
     store  = { name = "${var.bucket_prefix}-store", tags = local.svc_tags.ticketstore, retention = var.ticket_retention_days }
     backup = { name = "${var.bucket_prefix}-backup", tags = local.svc_tags.backup, retention = var.backup_retention_days }
   }
+  # The buckets THIS stack manages.
+  buckets = { for k, b in local.all_buckets : k => b if !contains(var.handed_over_buckets, k) }
+  # ARNs by name (not by resource), so they stay valid after a handover.
+  bucket_arn = { for k, b in local.all_buckets : k => "arn:${local.partition}:s3:::${b.name}" }
 }
 
 resource "aws_s3_bucket" "this" {

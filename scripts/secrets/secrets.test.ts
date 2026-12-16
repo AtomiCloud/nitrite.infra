@@ -3,14 +3,14 @@
 //
 //   bun test scripts/secrets
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { check, checkSopsFile } from './check';
 import { decrypt, files, repoRoot } from './lib';
 import { renderConfig } from './recipients';
 import { seal, sealDec } from './seal';
-import { tfEnv } from './tfenv';
+import { parseArgs, tfEnv } from './tfenv';
 import { writeback } from './writeback';
 
 const haveTools = ['sops', 'age-keygen', 'git'].every((t) => Bun.which(t));
@@ -30,7 +30,7 @@ beforeAll(() => {
   const pub = gen.stderr.toString().match(/age1[0-9a-z]+/)![0];
   process.env.SOPS_AGE_KEY_FILE = keyFile;
   for (const n of ['secrets.dec.yaml.example', 'derived.dec.yaml.example']) copyFileSync(join(repoRoot, 'secrets', n), join(dir, n));
-  writeFileSync(files(dir).config, renderConfig([pub], undefined));
+  writeFileSync(files(dir).config, renderConfig([pub]));
   writeFileSync(join(root, '.gitignore'), '*.dec.yaml\n*.dec.json\nthrowaway-age-key.txt\n');
   Bun.spawnSync(['git', 'init', '-q', root]);
 });
@@ -253,7 +253,7 @@ describe('review round 3', () => {
 describe('refresh-secrets', () => {
   const START = '2026-12-16T00:00:00Z';
   let fake = '';
-  const run = (args: string[], present: string[], refresh: string) => {
+  const run = (args: string[], present: string[], refresh: string, flags: string[] = []) => {
     rmSync(join(fake, 'exists'), { recursive: true, force: true });
     rmSync(join(fake, 'annotated'), { recursive: true, force: true });
     mkdirSync(join(fake, 'exists'));
@@ -261,6 +261,9 @@ describe('refresh-secrets', () => {
     for (const s of present) writeFileSync(join(fake, 'exists', s), '');
     writeFileSync(join(fake, 'refresh'), refresh);
     rmSync(join(fake, 'forbidden'), { force: true });
+    rmSync(join(fake, 'changes'), { force: true });
+    rmSync(join(fake, 'reloader'), { force: true });
+    for (const f of flags) writeFileSync(join(fake, f), '');
     return Bun.spawnSync([join(repoRoot, 'scripts/refresh-secrets'), ...args], {
       stdout: 'pipe',
       stderr: 'pipe',
@@ -287,14 +290,17 @@ case "$verb" in
   annotate) touch "$FAKE/annotated/$name"; exit 0 ;;
   rollout) exit 0 ;;
 esac
-case "$kind" in deploy/*) echo 1; exit 0 ;; esac
+case "$kind" in deploy/*)
+  # Reloader acted = generation bumped after a force-sync
+  if [[ -f "$FAKE/reloader" && -n "$(ls "$FAKE/annotated")" ]]; then echo 2; else echo 1; fi; exit 0 ;;
+esac
 [[ -f "$FAKE/forbidden" ]] && { echo "Error from server (Forbidden)" >&2; exit 1; }
 [[ -f "$FAKE/exists/$name" ]] || { echo "Error from server (NotFound)" >&2; exit 1; }
 case "$all" in
   *" -o name"*) echo "$kind/$name" ;;
   *refreshTime*) cat "$FAKE/refresh" ;;
   *Ready*) echo True ;;
-  *"{.data}"*) echo "data-$name" ;;
+  *"{.data}"*) if [[ -f "$FAKE/changes" && -f "$FAKE/annotated/$name" ]]; then echo "new-$name"; else echo "data-$name"; fi ;;
 esac
 `,
       { mode: 0o755 },
@@ -306,7 +312,7 @@ esac
     const r = run([], ['zinc', 'argon', 'helium'], '2026-12-16T00:00:05Z');
     expect(r.exitCode).toBe(0);
     expect(r.stdout.toString()).toContain('skip  tin');
-    expect(r.stdout.toString()).toContain('ok    externalsecret/zinc Ready');
+    expect(r.stdout.toString()).toContain('ok    externalsecret/zinc (nitrite) Ready');
     expect(r.stdout.toString()).toContain('ok    zinc: Secret unchanged');
     expect(Bun.spawnSync(['ls', join(fake, 'annotated')]).stdout.toString().split('\n').filter(Boolean).sort()).toEqual([
       'argon',
@@ -318,7 +324,7 @@ esac
   test('a refreshTime EQUAL to the start is not fresh', () => {
     const r = run(['zinc'], ['zinc'], START);
     expect(r.exitCode).toBe(1);
-    expect(r.stderr.toString()).toContain('FAIL  externalsecret/zinc not Ready with fresh data');
+    expect(r.stderr.toString()).toContain('FAIL  externalsecret/zinc (nitrite) not Ready with fresh data');
   });
 
   test('an API error for tin is NOT treated as "not synced yet"', () => {
@@ -331,12 +337,236 @@ esac
     rmSync(join(fake, 'forbidden'));
     expect(r.exitCode).toBe(1);
     expect(r.stdout.toString()).not.toContain('skip  tin');
-    expect(r.stderr.toString()).toContain('FAIL  cannot read externalsecret/tin');
+    expect(r.stderr.toString()).toContain('FAIL  cannot read externalsecret/tin in nitrite');
+  });
+
+  test('external-dns: a changed token waits for the Reloader rollout', () => {
+    const ok = run(['external-dns'], ['cloudflare-dns'], '2026-12-16T00:00:05Z', ['changes', 'reloader']);
+    expect(ok.exitCode).toBe(0);
+    expect(ok.stdout.toString()).toContain('ok    externalsecret/cloudflare-dns (external-dns) Ready');
+    expect(ok.stdout.toString()).not.toContain('unchanged');
+  });
+
+  test('external-dns: a changed token WITHOUT a Reloader roll fails', () => {
+    const r = run(['external-dns'], ['cloudflare-dns'], '2026-12-16T00:00:05Z', ['changes']);
+    expect(r.exitCode).toBe(1);
+    expect(r.stderr.toString()).toContain('Reloader did not roll deploy/external-dns');
   });
 
   test('a missing non-tin service is an error', () => {
     const r = run(['zinc', 'argon'], ['argon'], '2026-12-16T00:00:05Z');
     expect(r.exitCode).toBe(1);
-    expect(r.stderr.toString()).toContain('FAIL  zinc: ExternalSecret or Secret missing');
+    expect(r.stderr.toString()).toContain('FAIL  zinc: ExternalSecret or Secret zinc missing');
+  });
+});
+
+describe('follow-up (CodeRabbit)', () => {
+  t('a comment must be ONE whole SOPS comment ciphertext', () => {
+    const p = join(dir, 'secrets.sops.yaml');
+    const good = readFileSync(p, 'utf8');
+    const enc = 'ENC[AES256_GCM,data:QUJD,iv:QUJDREVGR0hJSktMTU5PUA==,tag:QUJDREVGR0hJSktMTU5PUA==,type:comment]';
+    writeFileSync(p, `#${enc}\n${good}`);
+    expect(check(root, dir).some((e) => e.includes('comment is NOT encrypted'))).toBe(false);
+    writeFileSync(p, `#ENC[password=example-secret]\n${good}`);
+    expect(check(root, dir).some((e) => e.includes('comment is NOT encrypted'))).toBe(true);
+    writeFileSync(p, `#${enc}password=example-secret\n${good}`);
+    expect(check(root, dir).some((e) => e.includes('comment is NOT encrypted'))).toBe(true);
+    writeFileSync(p, good);
+  });
+
+  t('schema <-> terraform drift is read from the SAME source (--staged sees the index)', () => {
+    const tf = join(root, 'terraform/cluster');
+    mkdirSync(tf, { recursive: true });
+    for (const n of ['secrets.tf', 'versions.tf']) copyFileSync(join(repoRoot, 'terraform/cluster', n), join(tf, n));
+    Bun.spawnSync(['git', '-C', root, 'add', '-A']);
+    expect(check(root, dir, { kind: 'index' })).toEqual([]);
+    const schema = join(dir, 'secrets.dec.yaml.example');
+    const good = readFileSync(schema, 'utf8');
+    writeFileSync(schema, good.replace(/^cloudflare:\n/m, 'cloudflare:\n  extra: ""\n'));
+    // unstaged drift: the worktree sees it, the index (next commit) does not
+    expect(check(root, dir, { kind: 'worktree' }).some((e) => e.includes('cloudflare.extra'))).toBe(true);
+    expect(check(root, dir, { kind: 'index' })).toEqual([]);
+    // staged drift: the index sees it even with a clean worktree
+    Bun.spawnSync(['git', '-C', root, 'add', 'secrets/secrets.dec.yaml.example']);
+    writeFileSync(schema, good);
+    expect(check(root, dir, { kind: 'worktree' })).toEqual([]);
+    expect(check(root, dir, { kind: 'index' }).some((e) => e.includes('cloudflare.extra'))).toBe(true);
+    Bun.spawnSync(['git', '-C', root, 'add', '-A']);
+    expect(check(root, dir, { kind: 'index' })).toEqual([]);
+  });
+});
+
+describe('D-SOPS-KMS: age only', () => {
+  t('a KMS recipient in .sops.yaml or in file metadata is rejected', () => {
+    const cfg = files(dir).config;
+    const goodCfg = readFileSync(cfg, 'utf8');
+    writeFileSync(cfg, `${goodCfg}    kms: arn:aws:kms:ap-southeast-1:000000000000:alias/nitrite-raichu-sops\n`);
+    expect(check(root, dir).some((e) => e.includes('creation_rules[0] has a KMS recipient'))).toBe(true);
+    writeFileSync(cfg, goodCfg);
+
+    const p = join(dir, 'secrets.sops.yaml');
+    const good = readFileSync(p, 'utf8');
+    writeFileSync(p, good.replace(/^(\s+)lastmodified:/m, '$1kms: [{arn: "arn:aws:kms:ap-southeast-1:000000000000:key/x", enc: QUJD}]\n$1lastmodified:'));
+    expect(check(root, dir).some((e) => e.includes('has a KMS recipient. D-SOPS-KMS is AGE ONLY'))).toBe(true);
+    writeFileSync(p, good);
+    expect(check(root, dir)).toEqual([]);
+  });
+});
+
+// Bun 1.3 swallows a `--` right after the script path. tfenv must not depend on it.
+describe('tfenv argv', () => {
+  test('parses with and without the leading --', () => {
+    expect(parseArgs(['--', 'terraform', 'plan'])).toEqual({ requireUser: false, cmd: ['terraform', 'plan'] });
+    expect(parseArgs(['terraform', 'plan'])).toEqual({ requireUser: false, cmd: ['terraform', 'plan'] });
+    expect(parseArgs(['--require-user', '--', 'tf', 'x'])).toEqual({ requireUser: true, cmd: ['tf', 'x'] });
+    expect(parseArgs(['--require-user', 'tf', 'x'])).toEqual({ requireUser: true, cmd: ['tf', 'x'] });
+    // args AFTER the command are the command's, even a later `--`
+    expect(parseArgs(['tf', '--', '-x'])).toEqual({ requireUser: false, cmd: ['tf', '--', '-x'] });
+    expect(parseArgs([])).toEqual({ requireUser: false, cmd: [] });
+    expect(() => parseArgs(['--bogus', 'tf'])).toThrow('unknown flag --bogus');
+  });
+
+  t('the real `bun tfenv.ts -- cmd` form runs the command (MIGRATION doc form)', () => {
+    const r = Bun.spawnSync(['bun', join(repoRoot, 'scripts/secrets/tfenv.ts'), '--', 'bash', '-c', 'echo ran:$#', 'x', 'a'], {
+      stdout: 'pipe',
+      stderr: 'pipe',
+      env: { ...process.env, NITRITE_SECRETS_DIR: dir },
+    });
+    expect(r.stderr.toString()).not.toContain('usage');
+    expect(r.exitCode).toBe(0);
+    expect(r.stdout.toString().trim()).toBe('ran:1');
+  });
+});
+
+// scripts/tf (-> scripts/ss -> fy -> aws-env -> tfenv -> scripts/tf -> terraform)
+// for all 3 stacks, in a temp COPY of the repo (scripts/tf writes backend files
+// into terraform/<stack>), with fake fy / aws / terraform. No cloud, no real key.
+describe('stack wrappers and scripts/ss', () => {
+  let fake = '';
+  let repo = '';
+  let minimal = ''; // PATH without fy
+  const list = (names: string[]) => JSON.stringify({ secrets: names.map((name) => ({ name })) });
+  const PAIR = ['SNATCHERSEAL_AWS_ACCESS_KEY_ID', 'SNATCHERSEAL_AWS_SECRET_ACCESS_KEY'];
+  const run = (cmd: string[], o: { fy?: string | null; secretsDir?: string; env?: Record<string, string> } = {}) => {
+    rmSync(join(fake, 'fy-list'), { force: true });
+    if (o.fy !== undefined && o.fy !== null) writeFileSync(join(fake, 'fy-list'), o.fy);
+    const env: Record<string, string | undefined> = {
+      ...process.env,
+      PATH: o.fy === null ? `${join(fake, 'nofy')}:${minimal}` : `${join(fake, 'bin')}:${process.env.PATH}`,
+      FAKE: fake,
+      NITRITE_SECRETS_DIR: o.secretsDir ?? dir,
+      ...o.env,
+    };
+    for (const k of ['SS_INNER', 'TF_INNER', 'SS_AMBIENT', 'AWS_ACCESS_KEY_ID', 'AWS_PROFILE']) if (!(o.env && k in o.env)) delete env[k];
+    return Bun.spawnSync(cmd, { cwd: repo, stdout: 'pipe', stderr: 'pipe', env });
+  };
+
+  beforeAll(() => {
+    if (!haveTools) return;
+    fake = mkdtempSync(join(tmpdir(), 'fake-ss-'));
+    repo = mkdtempSync(join(tmpdir(), 'fake-repo-'));
+    cpSync(join(repoRoot, 'scripts'), join(repo, 'scripts'), { recursive: true });
+    for (const s of ['bootstrap', 'cluster', 'platform']) mkdirSync(join(repo, 'terraform', s), { recursive: true });
+    for (const d of ['bin', 'nofy', 'min']) mkdirSync(join(fake, d));
+    const sh = (p: string, body: string) => writeFileSync(p, `#!/usr/bin/env bash\n${body}`, { mode: 0o755 });
+    sh(
+      join(fake, 'bin', 'fy'),
+      `case "$1 $2" in
+  "secret ls") [[ -f "$FAKE/fy-list" ]] || exit 1; cat "$FAKE/fy-list" ;;
+  "secret use") shift 2; while [[ "$1" != "--" ]]; do shift; done; shift
+    SNATCHERSEAL_AWS_ACCESS_KEY_ID=fake-id SNATCHERSEAL_AWS_SECRET_ACCESS_KEY=fake-secret exec "$@" ;;
+  *) exit 64 ;;
+esac
+`,
+    );
+    const aws = `case "$1 $2" in
+  "sts get-caller-identity") echo 000000000000 ;;
+  "s3api head-object"|"s3api head-bucket") echo "An error occurred (404) when calling the operation: Not Found" >&2; exit 254 ;;
+  *) exit 64 ;;
+esac
+`;
+    const terraform = `echo "TF stack=$(basename "$PWD") args=$* tfvars=$(env | grep -c '^TF_VAR_') aws=\${AWS_ACCESS_KEY_ID:-none}"\n`;
+    for (const d of ['bin', 'nofy']) {
+      sh(join(fake, d, 'aws'), aws);
+      sh(join(fake, d, 'terraform'), terraform);
+    }
+    // a PATH with the basics only, so `command -v fy` really fails
+    for (const tool of ['bash', 'env', 'jq', 'grep', 'dirname', 'cat', 'bun', 'sops', 'basename', 'rm', 'head', 'tr', 'wc', 'sed']) {
+      const p = Bun.which(tool);
+      if (p) symlinkSync(p, join(fake, 'min', tool));
+    }
+    minimal = join(fake, 'min');
+  });
+  afterAll(() => {
+    for (const d of [fake, repo]) if (d) rmSync(d, { recursive: true, force: true });
+  });
+
+  for (const stack of ['bootstrap', 'cluster', 'platform']) {
+    t(`scripts/tf ${stack} reaches terraform with the fy credentials`, () => {
+      const r = run([join(repo, 'scripts/tf'), stack, 'plan', '-input=false'], { fy: list(PAIR) });
+      const out = r.stdout.toString();
+      expect(r.stderr.toString()).not.toContain('usage');
+      expect(r.exitCode).toBe(0);
+      expect(out).toContain(`TF stack=${stack} args=plan -input=false`);
+      expect(out).toContain('aws=fake-id');
+      expect(out).not.toContain('tfvars=0'); // the sealed test secrets arrived as TF_VAR_*
+    });
+  }
+
+  t('scripts/tf cluster refuses without secrets.sops.yaml; bootstrap/platform do not need it', () => {
+    const empty = mkdtempSync(join(root, 'nosecrets-'));
+    copyFileSync(files(dir).config, files(empty).config);
+    const c = run([join(repo, 'scripts/tf'), 'cluster', 'plan'], { fy: list(PAIR), secretsDir: empty });
+    expect(c.exitCode).toBe(1);
+    expect(c.stderr.toString()).toContain('secrets.sops.yaml is missing');
+    for (const stack of ['bootstrap', 'platform']) {
+      const r = run([join(repo, 'scripts/tf'), stack, 'plan'], { fy: list(PAIR), secretsDir: empty });
+      expect(r.exitCode).toBe(0);
+      expect(r.stdout.toString()).toContain(`TF stack=${stack} args=plan`);
+    }
+  });
+
+  const probe = ['bash', '-c', 'echo "aws=${AWS_ACCESS_KEY_ID:-none}"']; // prints which AWS key the command got (fake values only)
+  const ss = () => [join(repo, 'scripts/ss'), ...probe];
+
+  t('scripts/ss needs the FULL fy pair', () => {
+    const ok = run(ss(), { fy: list(PAIR) });
+    expect(ok.exitCode).toBe(0);
+    expect(ok.stdout.toString().trim()).toBe('aws=fake-id');
+    for (const names of [[PAIR[0]!], [PAIR[1]!], [], ['SOMETHING_ELSE']]) {
+      const r = run(ss(), { fy: list(names), env: { AWS_ACCESS_KEY_ID: 'ambient-id' } });
+      expect(r.exitCode).toBe(1);
+      expect(r.stdout.toString()).toBe(''); // the command never ran
+      expect(r.stderr.toString()).toContain('Refusing to run with ambient AWS credentials');
+    }
+    expect(run(ss(), { fy: list([PAIR[0]!]) }).stderr.toString()).toContain('only ONE');
+  });
+
+  t('scripts/ss fails closed on a broken fy, and without fy unless opted in', () => {
+    const env = { AWS_ACCESS_KEY_ID: 'ambient-id' };
+    expect(run(ss(), { env }).exitCode).toBe(1); // `fy secret ls` fails (no fy-list)
+    expect(run(ss(), { fy: 'not json', env }).exitCode).toBe(1);
+    const nofy = run(ss(), { fy: null, env });
+    expect(nofy.exitCode).toBe(1);
+    expect(nofy.stderr.toString()).toContain('no fy on this machine');
+    expect(nofy.stdout.toString()).toBe('');
+  });
+
+  t('ambient credentials only with --ambient or SS_AMBIENT=1', () => {
+    const env = { AWS_ACCESS_KEY_ID: 'ambient-id' };
+    for (const [cmd, o] of [
+      [[join(repo, 'scripts/ss'), '--ambient', ...probe], { fy: list([]), env }],
+      [[join(repo, 'scripts/ss'), '--ambient', ...probe], { fy: null, env }],
+      [ss(), { fy: null, env: { ...env, SS_AMBIENT: '1' } }],
+    ] as const) {
+      const r = run([...cmd], o as Parameters<typeof run>[1]);
+      expect(r.exitCode).toBe(0);
+      expect(r.stdout.toString().trim()).toBe('aws=ambient-id');
+      expect(r.stderr.toString()).toContain('opted in');
+    }
+    // and through the stack wrapper
+    const tf = run([join(repo, 'scripts/tf'), 'platform', 'plan'], { fy: null, env: { ...env, SS_AMBIENT: '1' } });
+    expect(tf.exitCode).toBe(0);
+    expect(tf.stdout.toString()).toContain('aws=ambient-id');
   });
 });

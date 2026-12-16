@@ -1,7 +1,7 @@
 // Run a command with the SOPS secrets as terraform variables (the primordial
 // `sopsEnv` generator). Values go into the child's environment only.
 //
-//   bun scripts/secrets/tfenv.ts [--require-user] -- terraform -chdir=terraform/cluster plan
+//   bun scripts/secrets/tfenv.ts [--require-user] [--] terraform -chdir=terraform/cluster plan
 //   --require-user: refuse to run when secrets.sops.yaml is missing (cluster stack).
 //   (scripts/tf wraps this.)
 //
@@ -32,14 +32,39 @@ export function tfEnv(dir: string = defaultSecretsDir, base: Record<string, stri
   return env;
 }
 
+/**
+ * Split our argv into flags and the command. Never relies on `--`: Bun 1.3
+ * swallows a `--` that comes right after the script path
+ * (`bun tfenv.ts -- terraform plan` gives argv `terraform plan`), but keeps it
+ * after a flag. So: leading known flags, then an optional `--`, then the command.
+ */
+export function parseArgs(argv: string[]): { requireUser: boolean; cmd: string[] } {
+  let i = 0;
+  let requireUser = false;
+  for (; i < argv.length; i++) {
+    if (argv[i] === '--require-user') requireUser = true;
+    else break;
+  }
+  if (argv[i] === '--') i++;
+  const cmd = argv.slice(i);
+  if (cmd[0]?.startsWith('--')) throw new Error(`unknown flag ${cmd[0]}`);
+  return { requireUser, cmd };
+}
+
 if (import.meta.main) {
-  const sep = process.argv.indexOf('--');
-  const cmd = sep >= 0 ? process.argv.slice(sep + 1) : [];
+  let args: { requireUser: boolean; cmd: string[] };
+  try {
+    args = parseArgs(process.argv.slice(2));
+  } catch (e) {
+    console.error(`tfenv: ${(e as Error).message}`);
+    args = { requireUser: false, cmd: [] };
+  }
+  const { requireUser, cmd } = args;
   if (cmd.length === 0) {
-    console.error('usage: bun scripts/secrets/tfenv.ts -- <command...>');
+    console.error('usage: bun scripts/secrets/tfenv.ts [--require-user] [--] <command...>');
     process.exit(2);
   }
-  if (process.argv.slice(2, sep).includes('--require-user') && !existsSync(files().user)) {
+  if (requireUser && !existsSync(files().user)) {
     // Without it every user SSM parameter would be planned as absent / placeholder.
     console.error('tfenv: secrets/secrets.sops.yaml is missing; refusing (RUNBOOK step 1)');
     process.exit(1);

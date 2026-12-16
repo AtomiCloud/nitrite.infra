@@ -21,3 +21,9 @@ variable "force_destroy_state" {
   type        = bool
   default     = false
 }
+
+variable "sops_kms_key" {
+  description = "Create a customer-managed KMS key for SOPS. Default false: D-SOPS-KMS decided AGE KEY ONLY (no account id in the public repo, no unused ~$1/month key). The age key and its two offline backups are the only way into secrets/*.sops.yaml."
+  type        = bool
+  default     = false
+}

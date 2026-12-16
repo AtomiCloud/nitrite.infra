@@ -9,6 +9,7 @@
 // Fails when:
 //   1. a decrypted working copy (*.dec.yaml/.yml/.json) is in the set
 //   2. a *.sops.yaml has a value or comment that is not SOPS ciphertext, no MAC,
+//      a KMS recipient (D-SOPS-KMS: age only),
 //      or sops metadata outside the known shape (e.g. a changed unencrypted_suffix)
 //   3. secrets/.sops.yaml uses encrypted_regex / unencrypted_* (RE2 has no
 //      lookahead: `^(?!sops).*` silently leaves values in plaintext)
@@ -18,11 +19,12 @@
 //      placeholder, or a REQUIRED key (cloudflare.dns_token, ktmb.*) is absent
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { NON_TF_KEYS, TF_NAMESPACES, declaredVars, files, repoRoot, schemaKeys, tfVar } from './lib';
+import { NON_TF_KEYS, TF_NAMESPACES, declaredVarsIn, files, repoRoot, schemaKeysOf, tfVar } from './lib';
 
 export type Source = { kind: 'worktree' } | { kind: 'index' } | { kind: 'rev'; rev: string };
 
 const ENC = /^ENC\[AES256_GCM,data:[A-Za-z0-9+/=]*,iv:[A-Za-z0-9+/=]+,tag:[A-Za-z0-9+/=]+,type:(str|int|float|bool|bytes|comment)\]$/;
+const ENC_COMMENT = /^ENC\[AES256_GCM,data:[A-Za-z0-9+\/=]*,iv:[A-Za-z0-9+\/=]+,tag:[A-Za-z0-9+\/=]+,type:comment\]$/;
 // Built from parts so this file does not match itself.
 const AGE_PRIV = new RegExp(['AGE', 'SECRET', 'KEY', '1[0-9A-Z]{20,}'].join('-'));
 const PEM_PRIV = new RegExp(`-----BEGIN [A-Z ]*${'PRIVATE'} KEY-----`);
@@ -85,7 +87,9 @@ export function checkSopsText(text: string, label: string): string[] {
   for (const [i, line] of text.split('\n').entries()) {
     const c = line.match(/^\s*#(.*)$/);
     if (c) {
-      if (!/^ENC\[/.test(c[1]!.trim())) errors.push(`${label}:${i + 1}: comment is NOT encrypted`);
+      // The WHOLE comment must be one SOPS comment ciphertext: a prefix check
+      // would pass `# ENC[password=...]` or ciphertext with plaintext after it.
+      if (!ENC_COMMENT.test(c[1]!.trim())) errors.push(`${label}:${i + 1}: comment is NOT encrypted`);
       continue;
     }
     // Inline comment (`key: value # note`). SOPS never writes one: ciphertext,
@@ -108,24 +112,18 @@ export function checkSopsText(text: string, label: string): string[] {
   // Every remaining metadata value has a fixed shape, so nothing else can hide there.
   if (!ISO_TIME.test(String(meta.lastmodified))) errors.push(`${label}: sops.lastmodified is not a timestamp`);
   if (!/^\d+\.\d+\.\d+$/.test(String(meta.version))) errors.push(`${label}: sops.version is not a version`);
+  // AGE ONLY (D-SOPS-KMS): a KMS recipient would put the account id in git.
   const ageList = meta.age ?? [];
-  const kmsList = meta.kms ?? [];
-  if (!Array.isArray(ageList) || !Array.isArray(kmsList)) errors.push(`${label}: sops.age / sops.kms must be lists`);
-  else if (ageList.length + kmsList.length === 0) errors.push(`${label}: no recipients in sops metadata`);
+  if (!Array.isArray(ageList)) errors.push(`${label}: sops.age must be a list`);
+  else if (ageList.length === 0) errors.push(`${label}: no age recipient in sops metadata`);
+  if (meta.kms !== undefined && !(Array.isArray(meta.kms) && meta.kms.length === 0)) {
+    errors.push(`${label}: has a KMS recipient. D-SOPS-KMS is AGE ONLY (the ARN holds the account id); re-run bun scripts/secrets/recipients.ts`);
+  }
   for (const [i, a] of ((meta.age ?? []) as Record<string, unknown>[]).entries()) {
     const keys = Object.keys(a ?? {}).sort().join(',');
     if (keys !== 'enc,recipient' || !/^age1[0-9a-z]{58}$/.test(String(a.recipient)) || !AGE_BLOCK.test(String(a.enc))) {
       errors.push(`${label}: sops.age[${i}] is not a plain age recipient entry`);
     }
-  }
-  for (const [i, k] of ((meta.kms ?? []) as Record<string, unknown>[]).entries()) {
-    const ok =
-      /^arn:aws[a-z-]*:kms:[a-z0-9-]+:\d{12}:(key|alias)\/.+$/.test(String(k?.arn)) &&
-      /^[A-Za-z0-9+/=]+$/.test(String(k?.enc)) &&
-      (k?.created_at === undefined || ISO_TIME.test(String(k.created_at))) &&
-      (k?.aws_profile === undefined || k.aws_profile === '') &&
-      Object.keys(k ?? {}).every((x) => ['arn', 'enc', 'created_at', 'aws_profile'].includes(x));
-    if (!ok) errors.push(`${label}: sops.kms[${i}] is not a plain KMS entry`);
   }
   const found: [string, unknown][] = [];
   for (const [k, v] of Object.entries(doc)) if (k !== 'sops') leaves(v, k, found);
@@ -179,14 +177,20 @@ export function check(
   if (rules.length === 0) errors.push(`${secretsRel}/.sops.yaml: no creation_rules`);
   for (const [i, r] of rules.entries()) {
     for (const k of BANNED_RULE_KEYS) if (k in r) errors.push(`${secretsRel}/.sops.yaml: creation_rules[${i}] sets ${k} (encrypt every value; RE2 has no lookahead)`);
+    if ('kms' in r) errors.push(`${secretsRel}/.sops.yaml: creation_rules[${i}] has a KMS recipient (D-SOPS-KMS: age only; the ARN holds the account id)`);
   }
 
-  // 5. schema <-> terraform/cluster variables (from the working tree)
+  // 5. schema <-> terraform/cluster variables, read from the SAME source as
+  // everything else (index for --staged, the commit for --rev), so unstaged
+  // edits can neither break nor hide a staged drift.
   const f = files(secretsDir);
-  const stack = join(root, 'terraform/cluster');
-  if (existsSync(stack) && existsSync(f.userSchema)) {
-    const keys = schemaKeys(f.userSchema);
-    const vars = declaredVars(stack);
+  const schemaBuf = readContent(root, src, `${secretsRel}/secrets.dec.yaml.example`);
+  const tfTexts = list
+    .filter((t) => /^terraform\/cluster\/[^/]+\.tf$/.test(t))
+    .map((t) => readContent(root, src, t)?.toString('utf8') ?? '');
+  if (tfTexts.length > 0 && schemaBuf) {
+    const keys = schemaKeysOf((Bun.YAML.parse(schemaBuf.toString('utf8')) as Record<string, unknown>) ?? {});
+    const vars = declaredVarsIn(tfTexts);
     for (const k of keys) {
       const ns = k.split('.')[0]!;
       if ((TF_NAMESPACES as readonly string[]).includes(ns)) {

@@ -40,6 +40,13 @@ spec:
   target:
     name: cloudflare-dns
     creationPolicy: Owner
+    # Reloader (platform.yaml) restarts external-dns when this Secret changes,
+    # so a rotated Cloudflare token reaches the env (CF_API_TOKEN) at once.
+    template:
+      mergePolicy: Merge # keep CF_API_TOKEN from data below; only add the label
+      metadata:
+        labels:
+          durian.cloud/reload: "true"
   data:
     - secretKey: CF_API_TOKEN
       remoteRef:
