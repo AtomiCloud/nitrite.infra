@@ -16,8 +16,9 @@ Run everything from the repo root. Rules:
   AWS resources (cost money) are marked 💸.
 - AWS access goes through `scripts/ss`. It takes the owner's IAM key from `fy secret` by NAME
   (`SNATCHERSEAL_AWS_ACCESS_KEY_ID`, `SNATCHERSEAL_AWS_SECRET_ACCESS_KEY`).
-  Without fy (another machine, CI), it uses the AWS credentials already in the
-  environment. The key is never on disk, in argv or in git.
+  It fails closed: no fy, a failed listing or a missing name STOPS it. To use the
+  shell's own AWS credentials (another machine, CI) you must opt in: `scripts/ss --ambient ...`
+  or `SS_AMBIENT=1` (also reaches `scripts/tf` and `scripts/up`). The key is never on disk, in argv or in git.
 - Terraform always goes through `scripts/tf <stack>`. It adds the SOPS secrets as
   `TF_VAR_*` and writes the gitignored `backend.hcl` itself. The cluster stack
   refuses to run without `secrets/secrets.sops.yaml`.
@@ -101,7 +102,8 @@ instead of minting new ones (a new zinc key would make restored data unreadable)
 ```bash
 scripts/tf bootstrap init && scripts/tf bootstrap apply
 scripts/tf bootstrap migrate              # local state -> s3://nitrite-raichu-tfstate-<acct>/nitrite/raichu/bootstrap.tfstate, verified
-scripts/tf cluster init && scripts/tf cluster apply   # first build: TF_VAR_allow_new_generated_secrets=true
+scripts/tf cluster init
+TF_VAR_allow_new_generated_secrets=true scripts/tf cluster apply   # FIRST build only; later runs: scripts/tf cluster apply
 #   review: NO aws_eks_node_group, ONE aws_nat_gateway, 4 cloudflare_dns_record.acm_validation,
 #   0 brand records (external-dns makes those), 10 optional + the set strict aws_ssm_parameter.user,
 #   1 aws_ssm_parameter.external_dns_token
