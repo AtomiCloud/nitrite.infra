@@ -1,0 +1,90 @@
+# Logto DB: let the tenant roles CONNECT (part of the nitrite-lithium app).
+#
+# lithium-setup (chart Job, wave 4: `db seed --swe --encrypt-base-role`) creates
+#   logto_tenant_<db>          NOLOGIN base role
+#   logto_tenant_<db>_default  LOGIN, member of the base (inherit)
+#   logto_tenant_<db>_admin    LOGIN, member of the base (inherit)
+# and leaves the DB with no CONNECT for PUBLIC. Logto (wave 6) then fails with
+# "User does not have CONNECT privilege" for logto_tenant_logto_default.
+#
+# This Job runs between them (wave 5) as the DB owner `logto` (CNPG app secret)
+# and grants CONNECT to the BASE role; the login roles inherit it. It waits for
+# the role to exist and is idempotent (GRANT twice is a no-op).
+# A Sync hook, not a plain Job: it runs on every sync of the app, is replaced
+# before the next run (BeforeHookCreation), and is never "missing" drift after
+# its TTL deletes it.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: lithium-connect-grant
+  namespace: nitrite
+  labels:
+    durian.cloud/landscape: raichu
+    durian.cloud/platform: nitrite
+    durian.cloud/service: lithium
+    durian.cloud/module: connect-grant
+  annotations:
+    argocd.argoproj.io/hook: Sync
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
+    argocd.argoproj.io/sync-wave: "5" # after lithium-setup (4), before the Logto Deployment (6)
+spec:
+  backoffLimit: 3
+  activeDeadlineSeconds: 900
+  ttlSecondsAfterFinished: 3600
+  template:
+    metadata:
+      labels:
+        durian.cloud/landscape: raichu
+        durian.cloud/platform: nitrite
+        durian.cloud/service: lithium
+        durian.cloud/module: connect-grant
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 26 # postgres user in the CNPG images
+        runAsGroup: 26
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: grant
+          image: ghcr.io/cloudnative-pg/postgresql:17.11-minimal-trixie # psql only; same major as lithium-maindb
+          imagePullPolicy: IfNotPresent
+          env:
+            # CNPG app secret: owner `logto`, who may GRANT on its own DB.
+            - { name: PGHOST, valueFrom: { secretKeyRef: { name: lithium-maindb-app, key: host } } }
+            - { name: PGPORT, valueFrom: { secretKeyRef: { name: lithium-maindb-app, key: port } } }
+            - { name: PGDATABASE, valueFrom: { secretKeyRef: { name: lithium-maindb-app, key: dbname } } }
+            - { name: PGUSER, valueFrom: { secretKeyRef: { name: lithium-maindb-app, key: user } } }
+            - { name: PGPASSWORD, valueFrom: { secretKeyRef: { name: lithium-maindb-app, key: password } } }
+            - { name: PGSSLMODE, value: require }
+            - { name: PGCONNECT_TIMEOUT, value: "10" }
+            - { name: HOME, value: /tmp }
+          command: ["bash", "-c"]
+          args:
+            - |
+              set -euo pipefail
+              role="logto_tenant_${PGDATABASE}" # Logto's base tenant role for this DB
+              for i in $(seq 1 60); do
+                if [ "$(psql -XtAc "SELECT 1 FROM pg_roles WHERE rolname = '${role}'" || true)" = 1 ]; then
+                  psql -X -v ON_ERROR_STOP=1 -c "GRANT CONNECT ON DATABASE \"${PGDATABASE}\" TO \"${role}\""
+                  psql -XtAc "SELECT has_database_privilege('${role}', '${PGDATABASE}', 'CONNECT')" | grep -qx t
+                  echo "ok: ${role} has CONNECT on ${PGDATABASE}"
+                  exit 0
+                fi
+                echo "waiting for role ${role} (${i}/60)"
+                sleep 10
+              done
+              echo "role ${role} never appeared (did lithium-setup run?)" >&2
+              exit 1
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: [ALL] }
+          resources:
+            requests: { cpu: 10m, memory: 32Mi }
+            limits: { memory: 64Mi }
+          volumeMounts:
+            - { name: tmp, mountPath: /tmp }
+      volumes:
+        - { name: tmp, emptyDir: { sizeLimit: 16Mi } }
