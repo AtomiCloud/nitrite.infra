@@ -127,7 +127,7 @@ api:
   appSettings: *appSettings
   image:
     repository: ghcr.io/atomicloud/nitrite.zinc/api
-    tag: 1.76.0 # image-tag:zinc (scripts/set-image-tags; nothing is published yet)
+    tag: 1.80.0 # image-tag:zinc (scripts/set-image-tags; nothing is published yet)
   securityContext: *securityContext
   podSecurityContext: *podSecurityContext
   replicaCount: 1
@@ -175,7 +175,7 @@ migration:
       Mode: Migration
   image:
     repository: ghcr.io/atomicloud/nitrite.zinc/migrate
-    tag: 1.76.0 # image-tag:zinc (scripts/set-image-tags; nothing is published yet)
+    tag: 1.80.0 # image-tag:zinc (scripts/set-image-tags; nothing is published yet)
   securityContext:
     <<: *securityContext
     readOnlyRootFilesystem: false
