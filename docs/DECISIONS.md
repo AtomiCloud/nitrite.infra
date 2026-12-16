@@ -329,13 +329,13 @@ is verified there, then prod. Table and procedures: RUNBOOK "Environments".
 - **Secrets:** own SSM tree `/nitrite-staging/raichu` + store `aws-ssm-staging`, own generated
   keys; the same ESO controller (both stores are namespace- and prefix-bound). The two
   lithium-provisioner admission policies cover both SAs, each held to its own namespace.
-- **KTMB (owner, !A98):** the current robot account (`ktmb.*`) becomes staging's; prod gets a
-  new one (`ktmb_prod.*`). KTMB allows ONE session per account, so there is no fallback:
-  until `ktmb_prod.*` is sealed, prod has no KTMB login and its login modules are off
-  (`ktmbLoginReplicas: 0`), except the loginer, which drains: an empty pool makes it log out
-  every pooled account (scaling to 0 never logs out). A first version fell back to `ktmb.*`;
-  prod then held the session and staging's login was rejected ("Not allow multiple login").
-- **Airwallex:** staging DEMO permanently; prod DEMO until launch (live keys: launch PR).
+- **KTMB (owner, 2026-12-16):** KTMB allows ONE session per account, so never two envs on one.
+  Until launch PROD is the test bed (Airwallex sandbox + the current account `ktmb.*`) and
+  staging's KTMB modules are off. At launch prod moves to a new account (`ktmb_prod.*`, its
+  loginer logs the old one out) and staging takes `ktmb.*`. (Earlier drafts gave staging the
+  current account at once; prod then held the session and staging was rejected.)
+- **Airwallex:** staging uses the sandbox keys permanently; prod uses them until launch (live
+  keys: launch PR). The webhook stays on prod's `api.` host.
 - **No backups for staging Postgres** (disposable). Cost: +~1 node at most (COST.md).
 - Same landscape (`raichu`) for both: the env is the namespace. DurianCloud maps staging to
   its own landscape at the move (MIGRATION).

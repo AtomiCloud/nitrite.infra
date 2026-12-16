@@ -5,11 +5,15 @@
 # if a prod host, prod namespace or prod bucket leaks into staging.
 #
 # Same fences as prod: buyer OFF and payEnabled false (both from the base).
-# KTMB: staging logs in with ktmb.* (the CURRENT robot account, owner !A98).
-# Prod has its own ktmb_prod.* account, or NO login at all until that is sealed
-# (never staging's: KTMB allows one session per account). So staging's login
-# modules are ON here, whatever prod's switch (ktmbLoginReplicas) says.
+# KTMB (owner, 2026-12-16): KTMB allows ONE session per account, and until
+# launch PROD is the test bed on ktmb.* (the current account). So staging's
+# KTMB-login modules are OFF: THE STAGING SWITCH below = 0 for loginer,
+# enricher, poller, reserver (cdc stays). Set it to 1 only in the launch swap,
+# AFTER prod has moved to ktmb_prod.* and logged the current account out
+# (RUNBOOK "Launch swap"; CI refuses 1 while ktmb_prod.* is not sealed).
 # Separate DBs and caches: a booking and its seat hold belong to one env.
+ktmbLoginReplicas: &ktmbLogin 0
+
 image: &image
   tag: 1.63.1 # image-tag:tin (scripts/set-image-tags --env staging)
 
@@ -30,24 +34,22 @@ cdc:
 poller:
   image: *image
   appSettings: *appSettings
-  replicaCount: 1 # staging has its KTMB account (base = prod's ktmbLoginReplicas)
+  replicaCount: *ktmbLogin
 
 enricher:
   image: *image
   appSettings: *appSettings
-  replicaCount: 1 # staging has its KTMB account (base = prod's ktmbLoginReplicas)
+  replicaCount: *ktmbLogin
 
 loginer:
   image: *image
   appSettings: *appSettings
-  replicaCount: 1 # staging has its KTMB account (base = prod's ktmbLoginReplicas)
+  replicaCount: *ktmbLogin
 
 reserver:
   image: *image
   appSettings: *appSettings
-  # THE staging reserver toggle: 1 = on, 0 = off. Commit, then sync
-  # nitrite-staging-tin by hand.
-  replicaCount: 1
+  replicaCount: *ktmbLogin
 
 buyer:
   image: *image

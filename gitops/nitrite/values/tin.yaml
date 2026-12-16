@@ -115,21 +115,12 @@ common: &common
     requests: { cpu: 10m, memory: 48Mi }
     limits: { cpu: 250m, memory: 256Mi }
 
-# THE PROD KTMB-LOGIN SWITCH (owner !A98; RUNBOOK "Environments"). Replicas of
-# the modules that log in to KTMB or need a pool token: enricher, poller,
-# reserver. 0 while prod has NO KTMB account of its own (ktmb_prod.* not sealed:
-# the tin Secret then has an empty pool and enricher login; tin 1.63.1 would
-# crash-loop: enricher "enricher.email is required", poller fails to pick a
-# pool token). Set to 1 only AFTER ktmb_prod.* is sealed and applied (terraform
-# output prod_ktmb_account). Never point prod at staging's account: KTMB allows
-# ONE session per account ("Not allow multiple login"), and scaling a pod to 0
-# does NOT log it out.
-# The LOGINER is NOT on this switch: it stays at 1. With an empty pool it DRAINS
-# (logs out every pooled account, removes it, then idles), which is what frees
-# the KTMB session. That needs the tin release with the drain
-# (gitops/environments.test.ts TIN_DRAIN_RELEASE); older tin exits instead.
-# Staging sets its own replicas (gitops/nitrite-staging/values/tin.yaml).
-ktmbLoginReplicas: &ktmbLogin 0
+# KTMB-LOGIN SWITCH: replicas of every module that logs in to KTMB or needs a
+# pool token (enricher, loginer, poller, reserver). PROD = 1: until launch prod
+# is the test bed on ktmb.* (the current account). KTMB allows ONE session per
+# account, so STAGING has its own switch at 0 until the launch swap
+# (gitops/nitrite-staging/values/tin.yaml; RUNBOOK "Launch swap").
+ktmbLoginReplicas: &ktmbLogin 1
 
 # ---------------- ON ----------------
 cdc:
@@ -158,9 +149,7 @@ loginer:
   enabled: true
   fullnameOverride: tin-loginer
   command: ["/app/nitrite-tin", "loginer"]
-  # Always 1, even with no prod account: an empty pool makes it log out and
-  # drop every pooled account (tin drain release), then idle.
-  replicaCount: 1
+  replicaCount: *ktmbLogin
 
 reserver:
   <<: *common

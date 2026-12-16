@@ -17,16 +17,13 @@
 #    creates the apps and writes Secret nitrite-logto-apps; RUNBOOK 6.)
 #   OPTIONAL  ktmb.proxy: not wired into any ExternalSecret yet (D9).
 #
-# KTMB accounts per environment (owner, 2026-12-16, !A98):
-#   staging  ktmb.*       the CURRENT robot account
-#   prod     ktmb_prod.*  a NEW, different account. Until BOTH are sealed, prod
-#            has NO KTMB login: SSM holds "__UNSET__", the tin ExternalSecret
-#            turns that into an empty pool + empty enricher login, and prod's
-#            KTMB-login modules are off (gitops/nitrite/values/tin.yaml
-#            ktmbLoginReplicas: 0). Never a fallback to ktmb.*: KTMB allows ONE
-#            session per account, so prod on staging's account locks staging out.
-#            THE SWITCH (RUNBOOK "Environments"): seal both, apply, then set
-#            ktmbLoginReplicas: 1 and sync nitrite-tin. Output prod_ktmb_account.
+# KTMB accounts (owner, 2026-12-16): UNTIL LAUNCH prod is the test bed and uses
+# ktmb.* (the CURRENT robot account); staging's KTMB modules are OFF
+# (gitops/nitrite-staging/values/tin.yaml ktmbLoginReplicas: 0), because KTMB
+# allows ONE session per account. AT LAUNCH (RUNBOOK "Launch swap"): seal BOTH
+# ktmb_prod.email + ktmb_prod.password (a NEW account) and apply: prod moves to
+# it; only then does staging take ktmb.*. Output prod_ktmb_account says which.
+#   staging's SSM login is always ktmb.* (unused while its modules are off).
 #   request_signature, contact_number and proxy are shared by both.
 #
 # Values sit in the terraform state (encrypted, private, versioned S3 bucket),
@@ -132,6 +129,8 @@ locals {
   # Keys match gitops/nitrite/secrets/<service>/ (store "aws-ssm", prefix
   # /nitrite/raichu/).
   strict_params = {
+    "tin/KTMB_EMAIL"                   = local.ktmb_prod_on ? var.ktmb_prod_email : var.ktmb_email
+    "tin/KTMB_PASSWORD"                = local.ktmb_prod_on ? var.ktmb_prod_password : var.ktmb_password
     "tin/ATOMI_KTMB__REQUESTSIGNATURE" = var.ktmb_request_signature
     "tin/ATOMI_BUYER__CONTACTNUMBER"   = var.ktmb_contact_number
     "tin/ATOMI_KTMB__PROXY"            = var.ktmb_proxy
@@ -142,17 +141,9 @@ locals {
     "zinc/ATOMI_Payment__Airwallex__WebhookKey" = var.airwallex_demo_webhook_key
   }
 
-  # KTMB LOGIN per env (see the header). Staging: ktmb.* (strict: no value =
-  # no parameter). Prod: ktmb_prod.* when both are sealed, else "__UNSET__"
-  # (always present, so the prod tin Secret still builds: no login, no lock).
-  prod_login_params = {
-    "tin/KTMB_EMAIL"    = local.ktmb_prod_on ? var.ktmb_prod_email : local.unset
-    "tin/KTMB_PASSWORD" = local.ktmb_prod_on ? var.ktmb_prod_password : local.unset
-  }
-
-  # STAGING (D19) gets the same user values under its own prefix, plus its own
-  # KTMB login. Airwallex: DEMO keys for both; prod keeps them until launch
-  # (live keys: a launch PR).
+  # STAGING (D19) gets the same user values under its own prefix, EXCEPT the
+  # KTMB login: staging always uses ktmb.* (the current account). Airwallex:
+  # DEMO keys for both; prod keeps them until launch (live keys: a launch PR).
   strict_params_all = merge(local.strict_params, { for k, v in local.strict_params : "staging:${k}" => v }, {
     "staging:tin/KTMB_EMAIL"    = var.ktmb_email
     "staging:tin/KTMB_PASSWORD" = var.ktmb_password
@@ -161,7 +152,6 @@ locals {
 
   user_params = merge(
     local.strict_params_all,
-    local.prod_login_params,
     { for k, v in local.optional_params_all : k => (v == null || v == "" ? local.unset : v) },
   )
 
@@ -170,7 +160,6 @@ locals {
   user_params_set = setunion(
     nonsensitive(toset([for k, v in local.strict_params_all : k if v != null && v != ""])),
     toset(keys(local.optional_params_all)),
-    toset(keys(local.prod_login_params)),
   )
 }
 
