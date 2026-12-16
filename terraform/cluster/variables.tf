@@ -79,6 +79,20 @@ variable "brand_hostnames" {
   }
 }
 
+variable "staging_hostnames" {
+  description = "STAGING public names (namespace nitrite-staging), relative to brand_domain. On their OWN ACM certificate (acm.tf), so the prod certificate never changes. DNS records come from external-dns (Ingress hosts)."
+  type        = map(string)
+  default = {
+    site = "staging"      # argon (staging site)
+    auth = "auth.staging" # lithium / Logto (staging)
+    api  = "api.staging"  # zinc (staging)
+  }
+  validation {
+    condition     = alltrue([for h in values(var.staging_hostnames) : h != ""])
+    error_message = "staging_hostnames may not contain the apex (\"\"): that name belongs to prod."
+  }
+}
+
 variable "alias_domain" {
   description = "DurianCloud LPSM alias base, e.g. raichu.cluster.durian.cloud. Empty = no alias certificate. Its validation records go in the durian.cloud zone by hand (the Cloudflare token only covers the brand zone)."
   type        = string

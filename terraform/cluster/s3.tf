@@ -8,8 +8,8 @@ variable "handed_over_buckets" {
   type        = set(string)
   default     = []
   validation {
-    condition     = alltrue([for b in var.handed_over_buckets : contains(["store", "backup"], b)])
-    error_message = "handed_over_buckets may only contain \"store\" and \"backup\"."
+    condition     = alltrue([for b in var.handed_over_buckets : contains(["store", "backup", "staging_store"], b)])
+    error_message = "handed_over_buckets may only contain \"store\", \"backup\" and \"staging_store\"."
   }
 }
 
@@ -17,6 +17,8 @@ locals {
   all_buckets = {
     store  = { name = "${var.bucket_prefix}-store", tags = local.svc_tags.ticketstore, retention = var.ticket_retention_days }
     backup = { name = "${var.bucket_prefix}-backup", tags = local.svc_tags.backup, retention = var.backup_retention_days }
+    # STAGING ticket PDFs (D19), zinc in namespace nitrite-staging only.
+    staging_store = { name = "${var.bucket_prefix}-staging-store", tags = merge(local.svc_tags.ticketstore, { "durian.cloud/environment" = "staging" }), retention = var.ticket_retention_days }
   }
   # The buckets THIS stack manages.
   buckets = { for k, b in local.all_buckets : k => b if !contains(var.handed_over_buckets, k) }

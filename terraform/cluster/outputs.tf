@@ -44,6 +44,15 @@ output "ssm_prefix" {
   value       = local.ssm_prefix
 }
 
+output "staging_store_bucket" {
+  value = local.all_buckets["staging_store"].name
+}
+
+output "ssm_prefix_staging" {
+  description = "STAGING app secrets (namespace nitrite-staging, store aws-ssm-staging)."
+  value       = local.ssm_prefix_staging
+}
+
 output "brand_certificate_arn" {
   description = "Only for the IngressClassParams fallback (RUNBOOK step 8) if certificate discovery does not work. Never commit it (holds the account id)."
   value       = aws_acm_certificate_validation.brand.certificate_arn

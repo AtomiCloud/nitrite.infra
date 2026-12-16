@@ -110,27 +110,33 @@ locals {
     "zinc/ATOMI_Payment__Airwallex__WebhookKey" = var.airwallex_demo_webhook_key
   }
 
+  # STAGING (D19) gets the SAME user values under its own prefix: the same
+  # KTMB account (owner: "same one is fine") and the Airwallex DEMO keys.
+  # Prod zinc keeps the demo keys too until launch (live keys: a launch PR).
+  strict_params_all   = merge(local.strict_params, { for k, v in local.strict_params : "staging:${k}" => v })
+  optional_params_all = merge(local.optional_params, { for k, v in local.optional_params : "staging:${k}" => v })
+
   user_params = merge(
-    local.strict_params,
-    { for k, v in local.optional_params : k => (v == null || v == "" ? local.unset : v) },
+    local.strict_params_all,
+    { for k, v in local.optional_params_all : k => (v == null || v == "" ? local.unset : v) },
   )
 
   # Only WHICH strict paths are set is non-sensitive (it decides for_each
   # keys); the values stay sensitive. Optional paths always exist.
   user_params_set = setunion(
-    nonsensitive(toset([for k, v in local.strict_params : k if v != null && v != ""])),
-    toset(keys(local.optional_params)),
+    nonsensitive(toset([for k, v in local.strict_params_all : k if v != null && v != ""])),
+    toset(keys(local.optional_params_all)),
   )
 }
 
 resource "aws_ssm_parameter" "user" {
   for_each = local.user_params_set
 
-  name  = "${local.ssm_prefix}/${each.key}"
+  name  = startswith(each.key, "staging:") ? "${local.ssm_prefix_staging}/${trimprefix(each.key, "staging:")}" : "${local.ssm_prefix}/${each.key}"
   type  = "SecureString"
   value = local.user_params[each.key]
   tags = {
-    "durian.cloud/service" = split("/", each.key)[0]
+    "durian.cloud/service" = split("/", trimprefix(each.key, "staging:"))[0]
     "durian.cloud/secret"  = "sops"
   }
 }

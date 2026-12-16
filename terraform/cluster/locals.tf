@@ -45,5 +45,7 @@ locals {
 
   # Namespace every SnatcherSeal workload runs in (one platform = one namespace,
   # same as DurianCloud's per-platform namespace on a shared cluster).
-  app_namespace = var.platform
+  # PROD = var.platform ("nitrite"); STAGING = "<platform>-staging" (D19).
+  app_namespace     = var.platform
+  staging_namespace = "${var.platform}-staging"
 }

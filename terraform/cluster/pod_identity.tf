@@ -14,6 +14,11 @@ data "aws_iam_policy_document" "pod_assume" {
 
 locals {
   ssm_prefix = "/${var.platform}/${var.landscape}"
+  # STAGING app tree (D19): /<platform>-staging/<landscape>, read through
+  # ClusterSecretStore aws-ssm-staging (namespace nitrite-staging only).
+  ssm_prefix_staging = "/${local.staging_namespace}/${var.landscape}"
+  # SSM parameter keys: "<svc>/<KEY>" = prod, "staging:<svc>/<KEY>" = staging.
+  # Prod keys (and so their terraform addresses) are unchanged.
   # Cluster-level platform secrets (external-dns token), outside the app tree.
   platform_ssm_prefix = "/platform/${local.cluster_name}"
 
@@ -23,14 +28,17 @@ locals {
     # (A store prefix alone is not a boundary: ESO's calls use the controller's
     # role.) Each role: Get* on its own prefix only. No ssm:DescribeParameters:
     # it cannot be scoped to a path, and only ESO `find` needs it (never used).
-    #   eso               main controller (ns external-secrets): app tree
-    #                     /nitrite/raichu, ClusterSecretStore aws-ssm (ns nitrite)
+    #   eso               main controller (ns external-secrets): app trees
+    #                     /nitrite/raichu (ClusterSecretStore aws-ssm, ns nitrite)
+    #                     and /nitrite-staging/raichu (aws-ssm-staging, ns
+    #                     nitrite-staging). Each store's namespace condition +
+    #                     prefix keeps the envs apart (same controller, D19).
     #   eso_external_dns  scoped controller (ns external-dns, controller class
     #                     external-dns): /platform/<cluster>/external-dns only
     eso = {
       namespace       = "external-secrets"
       service_account = "external-secrets"
-      statements      = local.ssm_read_statements[local.ssm_prefix]
+      statements      = concat(local.ssm_read_statements[local.ssm_prefix], local.ssm_read_statements[local.ssm_prefix_staging])
     }
     eso_external_dns = {
       namespace       = "external-dns"
@@ -66,10 +74,27 @@ locals {
         },
       ]
     }
+
+    # STAGING zinc API + migration (D19): its own ticket bucket only. Staging
+    # Postgres has NO backups (disposable data), so no CNPG roles for it.
+    zinc_api_staging = {
+      namespace       = local.staging_namespace
+      service_account = "zinc-api"
+      statements = [
+        {
+          actions   = ["s3:ListBucket", "s3:GetBucketLocation"]
+          resources = [local.bucket_arn["staging_store"]]
+        },
+        {
+          actions   = ["s3:GetObject", "s3:PutObject", "s3:DeleteObject"]
+          resources = ["${local.bucket_arn["staging_store"]}/*"]
+        },
+      ]
+    }
   }
 
   ssm_read_statements = {
-    for p in [local.ssm_prefix, "${local.platform_ssm_prefix}/external-dns"] : p => [
+    for p in [local.ssm_prefix, local.ssm_prefix_staging, "${local.platform_ssm_prefix}/external-dns"] : p => [
       {
         actions = ["ssm:GetParameter", "ssm:GetParameters", "ssm:GetParametersByPath"]
         resources = [

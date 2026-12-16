@@ -38,8 +38,32 @@ run "first_build_plans" {
     error_message = "expected one ACM validation record per brand name"
   }
   assert {
-    condition     = length(aws_ssm_parameter.user) == 3
-    error_message = "with no KTMB values, exactly the 3 optional Airwallex parameters (placeholders) are planned"
+    condition     = length(aws_ssm_parameter.user) == 6
+    error_message = "with no KTMB values, exactly the 3 optional Airwallex parameters (placeholders) are planned, for prod AND staging"
+  }
+  assert {
+    condition     = aws_ssm_parameter.user["staging:zinc/ATOMI_Payment__Airwallex__ClientId"].name == "/nitrite-staging/raichu/zinc/ATOMI_Payment__Airwallex__ClientId" && aws_ssm_parameter.user["zinc/ATOMI_Payment__Airwallex__ClientId"].name == "/nitrite/raichu/zinc/ATOMI_Payment__Airwallex__ClientId"
+    error_message = "staging params go under /nitrite-staging/raichu, prod ones stay under /nitrite/raichu"
+  }
+  assert {
+    condition     = length(aws_ssm_parameter.generated) == 8 && aws_ssm_parameter.generated["staging:zinc/ATOMI_Encryption__Secret"].name == "/nitrite-staging/raichu/zinc/ATOMI_Encryption__Secret" && aws_ssm_parameter.generated["zinc/ATOMI_Encryption__Secret"].name == "/nitrite/raichu/zinc/ATOMI_Encryption__Secret"
+    error_message = "staging has its OWN 4 generated keys; the prod keys keep their names (and addresses)"
+  }
+  assert {
+    condition     = aws_acm_certificate.brand.domain_name == "snatcherseal.com" && toset(aws_acm_certificate.brand.subject_alternative_names) == toset(["www.snatcherseal.com", "auth.snatcherseal.com", "api.snatcherseal.com"])
+    error_message = "the PROD certificate must not change (adding staging never replaces the cert the ALB uses)"
+  }
+  assert {
+    condition     = aws_acm_certificate.staging.domain_name == "staging.snatcherseal.com" && toset(aws_acm_certificate.staging.subject_alternative_names) == toset(["auth.staging.snatcherseal.com", "api.staging.snatcherseal.com"])
+    error_message = "staging names are on their own certificate"
+  }
+  assert {
+    condition     = length(cloudflare_dns_record.acm_validation_staging) == 3 && length(cloudflare_dns_record.acm_validation) == 4
+    error_message = "one validation record per staging name, prod's 4 records unchanged"
+  }
+  assert {
+    condition     = aws_eks_pod_identity_association.pod["zinc_api_staging"].namespace == "nitrite-staging" && aws_s3_bucket.this["staging_store"].bucket == "snatcherseal-nitrite-raichu-staging-store"
+    error_message = "staging zinc gets its own bucket and Pod Identity in nitrite-staging"
   }
 }
 
@@ -82,7 +106,7 @@ run "handed_over_store_bucket_leaves_config" {
     handed_over_buckets         = ["store"]
   }
   assert {
-    condition     = keys(aws_s3_bucket.this) == ["backup"] && length(aws_s3_bucket_policy.this) == 1
+    condition     = keys(aws_s3_bucket.this) == ["backup", "staging_store"] && length(aws_s3_bucket_policy.this) == 2
     error_message = "a handed-over bucket must leave this stack (no re-create after state rm)"
   }
 }
@@ -92,8 +116,11 @@ run "rotation_of_one_key_plans" {
   variables {
     rotate_generated_secrets = ["argon/LOGTO_COOKIE_SECRET"]
     derived_secrets = {
-      zinc = { encryption_secret = "a0000000000000000000000000000000", email_token_key = "b0000000000000000000000000000000" }
-      tin  = { encryptor_key = "c0000000000000000000000000000000" }
+      zinc          = { encryption_secret = "a0000000000000000000000000000000", email_token_key = "b0000000000000000000000000000000" }
+      tin           = { encryptor_key = "c0000000000000000000000000000000" }
+      staging_zinc  = { encryption_secret = "e0000000000000000000000000000000", email_token_key = "f0000000000000000000000000000000" }
+      staging_tin   = { encryptor_key = "g0000000000000000000000000000000" }
+      staging_argon = { logto_cookie_secret = "h00000000000000000000000000000000000000000000000" }
     }
   }
 }
@@ -115,11 +142,70 @@ run "restore_with_derived_plans" {
   command = plan
   variables {
     derived_secrets = {
+      zinc          = { encryption_secret = "a0000000000000000000000000000000", email_token_key = "b0000000000000000000000000000000" }
+      tin           = { encryptor_key = "c0000000000000000000000000000000" }
+      argon         = { logto_cookie_secret = "d00000000000000000000000000000000000000000000000" }
+      staging_zinc  = { encryption_secret = "e0000000000000000000000000000000", email_token_key = "f0000000000000000000000000000000" }
+      staging_tin   = { encryptor_key = "g0000000000000000000000000000000" }
+      staging_argon = { logto_cookie_secret = "h00000000000000000000000000000000000000000000000" }
+    }
+  }
+}
+
+# D19: staging added to a RUNNING prod. derived.sops.yaml has the 4 prod keys
+# (live in SSM), staging keys are new.
+run "adding_staging_needs_the_explicit_flag" {
+  command = plan
+  variables {
+    derived_secrets = {
       zinc  = { encryption_secret = "a0000000000000000000000000000000", email_token_key = "b0000000000000000000000000000000" }
       tin   = { encryptor_key = "c0000000000000000000000000000000" }
       argon = { logto_cookie_secret = "d00000000000000000000000000000000000000000000000" }
     }
   }
+  override_data {
+    target = data.aws_ssm_parameters_by_path.existing
+    values = { names = ["/nitrite/raichu/zinc/ATOMI_Encryption__Secret", "/nitrite/raichu/zinc/ATOMI_Payment__Card__EmailTokenKey", "/nitrite/raichu/tin/ATOMI_ENCRYPTOR__KEY", "/nitrite/raichu/argon/LOGTO_COOKIE_SECRET"] }
+  }
+  expect_failures = [aws_ssm_parameter.generated]
+}
+
+run "adding_staging_with_the_flag_mints_only_staging_keys" {
+  command = plan
+  variables {
+    allow_new_generated_secrets = true
+    derived_secrets = {
+      zinc  = { encryption_secret = "a0000000000000000000000000000000", email_token_key = "b0000000000000000000000000000000" }
+      tin   = { encryptor_key = "c0000000000000000000000000000000" }
+      argon = { logto_cookie_secret = "d00000000000000000000000000000000000000000000000" }
+    }
+  }
+  override_data {
+    target = data.aws_ssm_parameters_by_path.existing
+    values = { names = ["/nitrite/raichu/zinc/ATOMI_Encryption__Secret", "/nitrite/raichu/zinc/ATOMI_Payment__Card__EmailTokenKey", "/nitrite/raichu/tin/ATOMI_ENCRYPTOR__KEY", "/nitrite/raichu/argon/LOGTO_COOKIE_SECRET"] }
+  }
+  assert {
+    condition     = nonsensitive(aws_ssm_parameter.generated["zinc/ATOMI_Encryption__Secret"].value) == "a0000000000000000000000000000000"
+    error_message = "the prod zinc data key must come from derived.sops.yaml, never a new value"
+  }
+}
+
+# A live STAGING key missing from derived.sops.yaml is refused like a prod one.
+run "live_staging_key_missing_from_derived_fails" {
+  command = plan
+  variables {
+    allow_new_generated_secrets = true
+    derived_secrets = {
+      zinc  = { encryption_secret = "a0000000000000000000000000000000", email_token_key = "b0000000000000000000000000000000" }
+      tin   = { encryptor_key = "c0000000000000000000000000000000" }
+      argon = { logto_cookie_secret = "d00000000000000000000000000000000000000000000000" }
+    }
+  }
+  override_data {
+    target = data.aws_ssm_parameters_by_path.existing_staging
+    values = { names = ["/nitrite-staging/raichu/zinc/ATOMI_Encryption__Secret"] }
+  }
+  expect_failures = [aws_ssm_parameter.generated]
 }
 
 run "missing_cloudflare_token_fails" {
