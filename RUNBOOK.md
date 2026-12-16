@@ -55,7 +55,7 @@ Time budget, first build: ~60–90 min. EKS takes ~15 min; the rest is waiting o
 |---|---|---|
 | IAM user key for the credits account | owner | `fy secret set SNATCHERSEAL_AWS_ACCESS_KEY_ID`, `fy secret set SNATCHERSEAL_AWS_SECRET_ACCESS_KEY` |
 | **Required** secrets | owner | `fy secret set` `SNATCHERSEAL_CLOUDFLARE_DNS_TOKEN` and the four `SNATCHERSEAL_KTMB_*` (`docs/SECRETS.md` §1) |
-| Optional secrets | owner | Airwallex demo (any time; until then zinc runs with Airwallex OFF) and Logto (step 6) |
+| Optional secrets | owner | Airwallex demo (any time; until then zinc runs with Airwallex OFF). Logto needs NOTHING from the owner (step 6 is code) |
 | Images on GHCR (gap G2, D8 CI) | repo workers | `docs/APP-DEPLOY-PLAN.md` §4 |
 | Tools | — | terraform ≥ 1.11, aws CLI v2, kubectl, helm 3, bun ≥ 1.3, sops ≥ 3.9, age, jq |
 
@@ -89,8 +89,9 @@ scripts/ss aws sts get-caller-identity     # right account?
 
    The first apply and boot need only **AWS + Cloudflare + KTMB**:
    - Cloudflare is required: Terraform fails at once without it.
-   - Unset Airwallex demo and Logto values become the placeholder `__UNSET__`. zinc then turns
-     Airwallex off and leaves the user audience empty; nothing waits on them.
+   - Unset Airwallex demo values become the placeholder `__UNSET__`. zinc then turns
+     Airwallex off; nothing waits on them.
+   - Logto needs no secret from you: its apps are created in-cluster (step 6).
 
 ## 2. 💸 Stand it all up
 
@@ -186,6 +187,8 @@ Order:
    runs after `lithium-setup` seeds the Logto tenant roles and grants `CONNECT ON DATABASE logto`
    to `logto_tenant_logto` (no hand step). If Logto logs "User does not have CONNECT privilege",
    check that Job: `scripts/ss kubectl -n nitrite logs job/lithium-connect-grant`.
+   The same app then seeds the bootstrap master M2M (chart Job `lithium-bootstrap-m2m`, wave 5) and,
+   once Logto is healthy, runs the PostSync Job `lithium-provisioner` (step 6).
 
 ## 5. Image tags
 
@@ -196,50 +199,74 @@ scripts/set-image-tags zinc=<tag> tin=<tag> helium=<tag> argon=<tag>
 git commit -am "pin image tags" && git push
 ```
 
-## 6. Logto first boot → apps → secrets
+## 6. Logto: apps, roles and secrets (automatic, no console step)
 
-`nitrite-lithium` syncs (wave 1). Open the admin console and create the first admin:
+`nitrite-lithium` (wave 1) provisions Logto as code. Nothing to type, nothing to copy.
+
+| Order | What | Where |
+|---|---|---|
+| nitrite-data, wave −5 | Secret `lithium-bootstrap-m2m`: fixed app id `nitriteprovisionerm2m` + a secret **generated in-cluster once** (ESO Password, `CreatedOnce`) | `gitops/nitrite/data/secrets.yaml` |
+| lithium, wave −1 | Secret `nitrite-logto-apps`, every key `__UNSET__` (created once; Argo ignores its data afterwards) | `gitops/nitrite/lithium/logto-apps-secret.yaml` |
+| lithium, wave 5 | chart Job `lithium-bootstrap-m2m` DB-seeds that M2M app with Logto's **"Logto Management API access"** role | `values/lithium.yaml` `bootstrap` |
+| lithium, PostSync | Job `lithium-provisioner` (bun, pinned) upserts the objects below **by name**, then writes the ids/secrets into `nitrite-logto-apps` | `gitops/nitrite/lithium/provisioner/` |
+
+What the provisioner makes (same names and shapes as zinc `infra/local/logto/seed.ts`):
+
+| Logto object | Type | Notes |
+|---|---|---|
+| API resource `https://api.snatcherseal.com` | API (default resource) | permission/scope `tin` (the audience zinc checks) |
+| Role `tin` | Machine-to-machine | grants the `tin` scope |
+| Roles `admin`, `owner` | User | zinc policies: `admin` (OnlyAdmin/AdminOrTin), `owner` (full P&L history) |
+| `nitrite-site` | Traditional web | redirect URI `https://snatcherseal.com/callback`; post sign-out `https://snatcherseal.com`; CORS allowed origin `https://snatcherseal.com` |
+| `nitrite-tin`, `nitrite-helium` | Machine-to-machine | role `tin` |
+| Custom JWT claim `roles` | access token + client credentials | users: their role names; machines: `["tin"]` when the `tin` scope is granted |
+
+Delivery (no SSM, no SOPS, no human): the creds never leave the cluster.
+
+1. `nitrite-logto-apps` keys `SITE_APP_ID/SECRET`, `TIN_CLIENT_ID/SECRET`, `HELIUM_CLIENT_ID/SECRET`
+   are read by the zinc, argon, tin and helium ExternalSecrets through the `local` store.
+   Their templates still turn `__UNSET__` into EMPTY, so before the first provisioning argon
+   serves with sign-in off and zinc has no user audience. Nothing waits on Logto.
+2. When a value changed, the provisioner force-syncs those ExternalSecrets. Reloader then rolls
+   **zinc and argon** (their Secrets carry `durian.cloud/reload=true`). helium's CronJobs read the
+   Secret on their next run. **tin is never rolled automatically** (step 7).
+3. A rerun with nothing to change writes nothing and rolls nothing. Objects that already exist
+   (for example made by hand earlier) are adopted by name and only corrected where they differ.
+   Two objects with the same name, or a name with the wrong type, stop the Job with a clear error.
+
+Check it:
+
+```bash
+scripts/ss kubectl -n nitrite logs job/lithium-provisioner        # names and counts only, never a value
+scripts/ss kubectl -n nitrite get externalsecret zinc argon helium  # Ready
+```
+
+The Job is a PostSync hook: it runs on every sync of `nitrite-lithium`. To rerun it, sync that app.
+If it fails, `nitrite-lithium` shows the sync as failed and the Job log says why.
+
+Rotations (all in-cluster, no repo change):
+- **An app secret** (site, tin, helium): in the Logto console (port-forward below) add a new secret
+  to the app and delete the old one, then sync `nitrite-lithium`. The provisioner hands out the
+  oldest unexpired secret, so delete the old one first or it keeps winning.
+- **The bootstrap master key:** `scripts/ss kubectl -n nitrite delete secret lithium-bootstrap-m2m job/lithium-bootstrap-m2m`,
+  then sync `nitrite-data` (new secret) and `nitrite-lithium` (re-seed + provision).
+
+**Rebuild from scratch** (new cluster, same repo): the same chain runs by itself. A new
+master key is generated, Logto is seeded, the provisioner creates the objects and the consumers
+pick up the new ids/secrets. With an EMPTY Logto DB the app ids are new (fine for the services;
+users must sign up again). With the Logto DB restored (CNPG backup), the existing apps are
+adopted by name and keep their ids and secrets. Nothing goes through SOPS or SSM.
+
+The admin console is optional now (no admin account is needed for any of the above). To look:
 
 ```bash
 scripts/ss kubectl -n nitrite port-forward svc/lithium 3002:3002   # http://localhost:3002
 ```
 
-Create these (names matter; see zinc `infra/local/logto/README.md`):
+Assigning `admin`/`owner` to a real person stays a deliberate human act (console, or the
+Management API), after that person has signed up on the site.
 
-| Logto object | Type | Notes |
-|---|---|---|
-| API resource `https://api.snatcherseal.com` | API | permission/scope `tin` (this is the audience zinc checks) |
-| Role `tin` | Machine-to-machine | grants the `tin` scope |
-| Role `admin` | User | for SnatcherSeal admins |
-| `nitrite-site` | Traditional web | redirect URI `https://snatcherseal.com/callback`; post sign-out `https://snatcherseal.com`; CORS allowed origin `https://snatcherseal.com` |
-| `nitrite-tin` | Machine-to-machine | role `tin` |
-| `nitrite-helium` | Machine-to-machine | role `tin` |
-| custom JWT claim `roles` | Access token | zinc authorises on the `roles` claim |
-
-The owner stores the ids and secrets: `fy secret set SNATCHERSEAL_LOGTO_*` (names in `docs/SECRETS.md` §1). Then:
-
-```bash
-bun scripts/secrets/import.ts logto
-scripts/tf cluster apply                  # 💸 replaces the 6 "__UNSET__" placeholders in place
-scripts/refresh-secrets                   # force-sync, wait Ready + FRESH, wait for the zinc/argon rollouts
-git add secrets/ && git commit -m "secrets: logto" && git push
-```
-
-`scripts/refresh-secrets` returns only once the pods run with the new values:
-1. It force-syncs the ExternalSecrets and waits until each is `Ready` with a
-   `refreshTime` newer than the start.
-2. For zinc and argon, Reloader (`platform.yaml`) rolls the Deployment because their
-   Secrets are labelled `durian.cloud/reload=true`. The script waits for that rollout
-   and fails loudly if Reloader did not act.
-3. helium's CronJobs read the Secret on their next run.
-4. **tin is never rolled automatically.** The script prints the restart command; run
-   it yourself in step 7. On the FIRST activation tin is not synced yet, so the script
-   skips it (any other missing service is an error).
-
-Before this step, argon (site) fails closed at startup and tin/helium fail to get
-M2M tokens. They see an EMPTY Logto client id, never the placeholder. That is
-expected; see `docs/APP-DEPLOY-PLAN.md` G13 for the app follow-ups. The Airwallex
-demo keys work the same way: `import.ts airwallex` → `scripts/tf cluster apply` →
+The Airwallex demo keys still come from SOPS: `import.ts airwallex` → `scripts/tf cluster apply` →
 `scripts/refresh-secrets zinc` (zinc switches Airwallex on once all three are real).
 
 ## 7. tin sync (manual on purpose: it holds real KTMB seats)
@@ -313,6 +340,7 @@ other alias names work on this cluster too.
 | Edit secrets by hand | `sops --config secrets/.sops.yaml secrets/secrets.sops.yaml` (in your own terminal), or decrypt to the gitignored `secrets/secrets.dec.yaml`, edit, `bun scripts/secrets/seal.ts --dec`, delete the .dec file |
 | Add a teammate / CI key | their age public key → `secrets/age.pub` → `bun scripts/secrets/recipients.ts` → commit |
 | Rotate a generated key | `docs/SECRETS.md` §3 |
+| Rotate a Logto app secret / the bootstrap master key, rerun the Logto provisioner | step 6 "Rotations" (in-cluster only; sync `nitrite-lithium`) |
 | Flip another fence (OWNER ONLY) | edit the flag in `gitops/nitrite/values/<svc>.yaml`, reviewed commit, push, manual Sync for tin |
 | On-demand DB backup | `scripts/ss kubectl cnpg backup zinc-maindb -n nitrite --method plugin --plugin-name barman-cloud.cloudnative-pg.io` |
 | Logical dump (for moves) | `scripts/ss kubectl -n nitrite exec zinc-maindb-1 -c postgres -- pg_dump -Fc -d nitrite-zinc > zinc.dump` (keep it private, never commit) |
@@ -444,10 +472,9 @@ order matters: the state of every stack lives in the bucket that is deleted last
 
 | Step | Why it cannot be code (yet) |
 |---|---|
-| Owner sets the secret **values** in fy (§0, §6) | Only the owner holds them (KTMB robot account, Airwallex demo, Cloudflare token). Everything after `fy secret set` is scripted |
+| Owner sets the secret **values** in fy (§0) | Only the owner holds them (KTMB robot account, Airwallex demo, Cloudflare token). Everything after `fy secret set` is scripted |
 | Age key creation + **two offline backups** (§1, §3) | A root credential must not be made or stored by the repo. It is the ONLY way in (age only, D-SOPS-KMS) |
 | Reviewing each `terraform apply` | Deliberate: cloud spend is lead-only. `TF_APPLY_ARGS=-auto-approve scripts/up` skips it |
-| Logto admin, apps, roles (§6) | Logto's first admin must sign up in the console, and its Management API needs an M2M app that only that admin can create. Later: `bootstrap.enable` in the lithium chart with an M2M key in SOPS |
 | tin **manual sync** (§7) | Fence: tin holds real KTMB seats, so a human reads the diff first |
 | Image tag pins (§5) | Release choice. It is a git commit (GitOps), not a console step. Kargo replaces it on DurianCloud |
 | ACM certificate fallback patch (§8.2) | Only if certificate discovery fails; the ARN holds the account id, so it stays out of git |

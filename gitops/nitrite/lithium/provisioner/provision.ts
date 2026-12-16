@@ -1,0 +1,441 @@
+#!/usr/bin/env bun
+// Logto provisioner for SnatcherSeal (nitrite-lithium, Argo PostSync hook).
+//
+//   bun provision.ts            # reconcile Logto, deliver the app creds
+//
+// 1. Waits for Logto, then gets a Management API token with the bootstrap
+//    master M2M (Secret lithium-bootstrap-m2m, DB-seeded by the chart's
+//    lithium-bootstrap-m2m Job with the "Logto Management API access" role).
+// 2. Upserts, matched BY NAME (indicator for the API resource), so a rerun
+//    never duplicates anything: the API resource + its `tin` scope, roles
+//    tin (M2M, grants the scope) / admin / owner (User), the apps nitrite-site
+//    (Traditional) + nitrite-tin / nitrite-helium (M2M, role tin), and the
+//    custom JWT `roles` claim for user and machine access tokens (the shape
+//    zinc authorises on; same scripts as zinc infra/local/logto/seed.ts).
+// 3. Writes the app ids + secrets into Secret nitrite-logto-apps (created by
+//    Argo with "__UNSET__" placeholders; this Job may only get/patch it), and
+//    when they changed, force-syncs the consumer ExternalSecrets so zinc and
+//    argon roll (Reloader) without waiting for the 1h refresh.
+//
+// Never prints a secret, an app id or a token: names and counts only.
+import { readFileSync } from 'node:fs';
+
+export const UNSET = '__UNSET__';
+/** Keys of Secret nitrite-logto-apps (gitops/nitrite/lithium/logto-apps-secret.yaml). */
+export const KEYS = [
+  'SITE_APP_ID',
+  'SITE_APP_SECRET',
+  'TIN_CLIENT_ID',
+  'TIN_CLIENT_SECRET',
+  'HELIUM_CLIENT_ID',
+  'HELIUM_CLIENT_SECRET',
+] as const;
+export type Creds = Record<(typeof KEYS)[number], string>;
+
+type Fetch = (input: string, init?: RequestInit & { tls?: { ca?: string } }) => Promise<Response>;
+type Log = (msg: string) => void;
+type Json = any;
+
+// ------------------------------------------------------------------ desired state
+// Custom JWT claims, verbatim from zinc infra/local/logto/seed.ts: `roles: string[]`.
+export const USER_JWT_SCRIPT = `const getCustomJwtClaims = async ({ token, context, environmentVariables, api }) => {
+  const roles = ((context && context.user && context.user.roles) || []).map((r) => r.name);
+  return { roles };
+};`;
+export const M2M_JWT_SCRIPT = `const getCustomJwtClaims = async ({ token, context, environmentVariables, api }) => {
+  const scopes = String((token && token.scope) || '').split(' ').filter(Boolean);
+  return { roles: scopes.includes('tin') ? ['tin'] : [] };
+};`;
+
+export type AppSpec = {
+  key: 'SITE' | 'TIN' | 'HELIUM';
+  name: string;
+  type: 'Traditional' | 'MachineToMachine';
+  description: string;
+  roles: string[];
+  oidc?: { redirectUris: string[]; postLogoutRedirectUris: string[] };
+  corsAllowedOrigins?: string[];
+};
+export type Desired = {
+  resource: { name: string; indicator: string; scope: { name: string; description: string } };
+  roles: { name: string; type: 'User' | 'MachineToMachine'; description: string; scopes: string[] }[];
+  apps: AppSpec[];
+};
+
+export function desired(apiResource: string, siteUrl: string): Desired {
+  const site = siteUrl.replace(/\/+$/, '');
+  return {
+    resource: {
+      name: 'SnatcherSeal API (zinc)',
+      indicator: apiResource,
+      scope: { name: 'tin', description: 'machine access for tin/helium' },
+    },
+    roles: [
+      { name: 'tin', type: 'MachineToMachine', description: 'machine role for tin/helium (AdminOrTin policy)', scopes: ['tin'] },
+      { name: 'admin', type: 'User', description: 'SnatcherSeal admin (OnlyAdmin / AdminOrTin policies)', scopes: [] },
+      { name: 'owner', type: 'User', description: 'SnatcherSeal owner: full analysis/P&L history', scopes: [] },
+    ],
+    apps: [
+      {
+        key: 'SITE',
+        name: 'nitrite-site',
+        type: 'Traditional',
+        description: 'SnatcherSeal site (argon)',
+        roles: [],
+        oidc: { redirectUris: [`${site}/callback`], postLogoutRedirectUris: [site] },
+        corsAllowedOrigins: [site],
+      },
+      { key: 'TIN', name: 'nitrite-tin', type: 'MachineToMachine', description: 'tin ticket robot', roles: ['tin'] },
+      { key: 'HELIUM', name: 'nitrite-helium', type: 'MachineToMachine', description: 'helium scraper', roles: ['tin'] },
+    ],
+  };
+}
+
+// ------------------------------------------------------------------ Logto client
+export class HttpError extends Error {
+  constructor(
+    readonly method: string,
+    readonly path: string,
+    readonly status: number,
+    detail = '',
+  ) {
+    // path only (ids are not secret but are kept out of logs anyway: strip them)
+    super(`${method} ${redact(path)} -> ${status}${detail ? ` (${detail})` : ''}`);
+  }
+}
+const redact = (p: string) => p.replace(/\/(applications|roles|resources)\/[^/?]+/g, '/$1/:id');
+
+/** Logto Management API, with page-through listing. */
+export class Logto {
+  writes = 0;
+  constructor(
+    private endpoint: string,
+    private token: string,
+    private fetchFn: Fetch,
+  ) {}
+
+  async req(method: string, path: string, body?: unknown, allow: number[] = []): Promise<Json> {
+    const r = await this.fetchFn(`${this.endpoint}/api${path}`, {
+      method,
+      headers: { authorization: `Bearer ${this.token}`, 'content-type': 'application/json' },
+      body: body === undefined ? undefined : JSON.stringify(body),
+      signal: AbortSignal.timeout(30_000),
+    });
+    if (method !== 'GET') this.writes++;
+    const txt = await r.text();
+    if (!r.ok && !allow.includes(r.status)) {
+      // Logto's error body is {code, message}: safe, never holds a secret.
+      let code = '';
+      try {
+        code = String(JSON.parse(txt).code ?? '');
+      } catch {}
+      throw new HttpError(method, path, r.status, code);
+    }
+    if (!r.ok) return { __status: r.status };
+    return txt ? JSON.parse(txt) : null;
+  }
+
+  async list(path: string): Promise<Json[]> {
+    const out: Json[] = [];
+    const size = 100;
+    for (let page = 1; page <= 100; page++) {
+      const batch = (await this.req('GET', `${path}${path.includes('?') ? '&' : '?'}page=${page}&page_size=${size}`)) as Json[];
+      out.push(...batch);
+      if (batch.length < size) return out;
+    }
+    throw new Error(`GET ${redact(path)}: more than 10000 items, refusing`);
+  }
+}
+
+/** Exactly one item whose `field` equals `value`, or undefined. Two = ambiguous: refuse. */
+function one<T extends Json>(items: T[], field: string, value: string, what: string): T | undefined {
+  const hits = items.filter((x) => x[field] === value);
+  if (hits.length > 1) throw new Error(`${hits.length} ${what} named "${value}" in Logto: ambiguous, fix by hand (delete the extra one)`);
+  return hits[0];
+}
+
+const sameSet = (a: string[] = [], b: string[] = []) => a.length === b.length && [...a].sort().every((x, i) => x === [...b].sort()[i]);
+
+/** The secret value to hand out: the oldest unexpired one, or a new one. */
+async function appSecret(api: Logto, appId: string, now: number, log: Log, name: string): Promise<string> {
+  const secrets = (await api.req('GET', `/applications/${appId}/secrets`)) as Json[];
+  const valid = secrets
+    .filter((s) => s.value && (s.expiresAt == null || s.expiresAt > now))
+    .sort((a, b) => (a.createdAt ?? 0) - (b.createdAt ?? 0));
+  if (valid.length > 0) return valid[0].value;
+  log(`app ${name}: no usable secret, creating one`);
+  const created = await api.req('POST', `/applications/${appId}/secrets`, { name: `provisioner-${now}` });
+  return created.value;
+}
+
+/** Reconcile Logto to `want`. Returns the creds for Secret nitrite-logto-apps. */
+export async function reconcile(api: Logto, want: Desired, log: Log, now = Date.now()): Promise<Creds> {
+  // 1. API resource + scope
+  const resources = await api.list('/resources');
+  let res = one(resources, 'indicator', want.resource.indicator, 'API resources');
+  if (!res) {
+    res = await api.req('POST', '/resources', { name: want.resource.name, indicator: want.resource.indicator });
+    log(`created API resource ${want.resource.indicator}`);
+  }
+  if (!res.isDefault) await api.req('PATCH', `/resources/${res.id}/is-default`, { isDefault: true });
+  const scopes = await api.list(`/resources/${res.id}/scopes`);
+  let scope = one(scopes, 'name', want.resource.scope.name, 'scopes');
+  if (!scope) {
+    scope = await api.req('POST', `/resources/${res.id}/scopes`, want.resource.scope);
+    log(`created scope ${want.resource.scope.name}`);
+  }
+  const scopeIds: Record<string, string> = { [scope.name]: scope.id };
+
+  // 2. roles
+  const allRoles = await api.list('/roles');
+  const roleIds: Record<string, string> = {};
+  for (const r of want.roles) {
+    let role = one(allRoles, 'name', r.name, 'roles');
+    if (role && role.type !== r.type) throw new Error(`role "${r.name}" exists as ${role.type}, expected ${r.type}: fix by hand`);
+    if (!role) {
+      role = await api.req('POST', '/roles', { name: r.name, type: r.type, description: r.description });
+      log(`created role ${r.name} (${r.type})`);
+    }
+    roleIds[r.name] = role.id;
+    if (r.scopes.length > 0) {
+      const have = (await api.list(`/roles/${role.id}/scopes`)).map((s: Json) => s.id);
+      const need = r.scopes.map((s) => scopeIds[s]).filter((id) => !have.includes(id));
+      if (need.length > 0) {
+        await api.req('POST', `/roles/${role.id}/scopes`, { scopeIds: need });
+        log(`role ${r.name}: granted ${need.length} scope(s)`);
+      }
+    }
+  }
+
+  // 3. applications
+  const allApps = await api.list('/applications');
+  const creds: Partial<Creds> = {};
+  for (const a of want.apps) {
+    let app = one(allApps, 'name', a.name, 'applications');
+    if (app && app.type !== a.type) throw new Error(`application "${a.name}" exists as ${app.type}, expected ${a.type}: fix by hand`);
+    if (!app) {
+      app = await api.req('POST', '/applications', {
+        name: a.name,
+        type: a.type,
+        description: a.description,
+        ...(a.oidc ? { oidcClientMetadata: a.oidc } : {}),
+        ...(a.corsAllowedOrigins ? { customClientMetadata: { corsAllowedOrigins: a.corsAllowedOrigins } } : {}),
+      });
+      log(`created application ${a.name} (${a.type})`);
+    } else {
+      const patch: Json = {};
+      const oidc = app.oidcClientMetadata ?? {};
+      if (a.oidc && (!sameSet(oidc.redirectUris, a.oidc.redirectUris) || !sameSet(oidc.postLogoutRedirectUris, a.oidc.postLogoutRedirectUris))) {
+        patch.oidcClientMetadata = { ...oidc, ...a.oidc };
+      }
+      const custom = app.customClientMetadata ?? {};
+      if (a.corsAllowedOrigins && !sameSet(custom.corsAllowedOrigins, a.corsAllowedOrigins)) {
+        patch.customClientMetadata = { ...custom, corsAllowedOrigins: a.corsAllowedOrigins };
+      }
+      if (Object.keys(patch).length > 0) {
+        app = await api.req('PATCH', `/applications/${app.id}`, patch);
+        log(`updated application ${a.name}: ${Object.keys(patch).join(', ')}`);
+      }
+    }
+    if (a.roles.length > 0) {
+      const have = (await api.list(`/applications/${app.id}/roles`)).map((r: Json) => r.id);
+      const need = a.roles.map((n) => roleIds[n]).filter((id) => !have.includes(id));
+      if (need.length > 0) {
+        await api.req('POST', `/applications/${app.id}/roles`, { roleIds: need });
+        log(`application ${a.name}: assigned ${need.length} role(s)`);
+      }
+    }
+    const idKey = a.key === 'SITE' ? 'SITE_APP_ID' : (`${a.key}_CLIENT_ID` as const);
+    const secretKey = a.key === 'SITE' ? 'SITE_APP_SECRET' : (`${a.key}_CLIENT_SECRET` as const);
+    creds[idKey] = app.id;
+    creds[secretKey] = await appSecret(api, app.id, now, log, a.name);
+  }
+
+  // 4. custom JWT claims (user access tokens + client-credentials tokens)
+  for (const [path, script] of [
+    ['access-token', USER_JWT_SCRIPT],
+    ['client-credentials', M2M_JWT_SCRIPT],
+  ] as const) {
+    const cur = await api.req('GET', `/configs/jwt-customizer/${path}`, undefined, [404]);
+    if (cur?.script !== script) {
+      await api.req('PUT', `/configs/jwt-customizer/${path}`, { script });
+      log(`set custom JWT claims (${path})`);
+    }
+  }
+
+  for (const k of KEYS) if (!creds[k]) throw new Error(`internal: ${k} not resolved`);
+  return creds as Creds;
+}
+
+// ------------------------------------------------------------------ token + wait
+export async function waitForLogto(endpoint: string, fetchFn: Fetch, log: Log, tries = 60, delayMs = 5000): Promise<void> {
+  for (let i = 1; i <= tries; i++) {
+    try {
+      const r = await fetchFn(`${endpoint}/oidc/.well-known/openid-configuration`, { signal: AbortSignal.timeout(10_000) });
+      if (r.ok) return;
+    } catch {}
+    if (i % 6 === 1) log(`waiting for Logto (${i}/${tries})`);
+    await Bun.sleep(delayMs);
+  }
+  throw new Error(`Logto not reachable at ${endpoint} after ${tries} tries`);
+}
+
+/** client_credentials token for the Management API. Retries: the bootstrap M2M may land a moment late. */
+export async function mgmtToken(
+  endpoint: string,
+  clientId: string,
+  clientSecret: string,
+  mgmtResource: string,
+  fetchFn: Fetch,
+  log: Log,
+  tries = 30,
+  delayMs = 10_000,
+): Promise<string> {
+  let last = '';
+  for (let i = 1; i <= tries; i++) {
+    const r = await fetchFn(`${endpoint}/oidc/token`, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/x-www-form-urlencoded',
+        authorization: `Basic ${Buffer.from(`${encodeURIComponent(clientId)}:${encodeURIComponent(clientSecret)}`).toString('base64')}`,
+      },
+      body: new URLSearchParams({ grant_type: 'client_credentials', resource: mgmtResource, scope: 'all' }),
+      signal: AbortSignal.timeout(15_000),
+    });
+    if (r.ok) {
+      const t = (await r.json()) as Json;
+      if (typeof t.access_token === 'string') return t.access_token;
+      last = 'no access_token in the response';
+    } else {
+      let code = '';
+      try {
+        code = String(((await r.json()) as Json).error ?? '');
+      } catch {}
+      last = `status ${r.status}${code ? ` ${code}` : ''}`;
+    }
+    if (i < tries) {
+      log(`Management API token not yet (${last}); is the lithium-bootstrap-m2m Job done? retry ${i}/${tries}`);
+      await Bun.sleep(delayMs);
+    }
+  }
+  throw new Error(`no Management API token for the bootstrap M2M: ${last}`);
+}
+
+// ------------------------------------------------------------------ Kubernetes
+/** Minimal in-cluster Kubernetes API client (service account token). */
+export class Kube {
+  constructor(
+    private base: string,
+    private token: string,
+    readonly ns: string,
+    private fetchFn: Fetch,
+    private ca?: string,
+  ) {}
+
+  private async call(method: string, path: string, body?: unknown, contentType = 'application/merge-patch+json'): Promise<Response> {
+    return this.fetchFn(`${this.base}${path}`, {
+      method,
+      headers: { authorization: `Bearer ${this.token}`, accept: 'application/json', ...(body ? { 'content-type': contentType } : {}) },
+      body: body === undefined ? undefined : JSON.stringify(body),
+      signal: AbortSignal.timeout(30_000),
+      ...(this.ca ? { tls: { ca: this.ca } } : {}),
+    });
+  }
+
+  async getSecretData(name: string): Promise<Record<string, string>> {
+    const r = await this.call('GET', `/api/v1/namespaces/${this.ns}/secrets/${name}`);
+    if (r.status === 404) throw new Error(`Secret ${name} not found: it is created by Argo (nitrite-lithium, logto-apps-secret.yaml)`);
+    if (!r.ok) throw new Error(`GET secret ${name} -> ${r.status}`);
+    const s = (await r.json()) as Json;
+    const out: Record<string, string> = {};
+    for (const [k, v] of Object.entries((s.data ?? {}) as Record<string, string>)) out[k] = Buffer.from(v, 'base64').toString('utf8');
+    return out;
+  }
+
+  async patchSecretData(name: string, values: Record<string, string>): Promise<void> {
+    const data: Record<string, string> = {};
+    for (const [k, v] of Object.entries(values)) data[k] = Buffer.from(v, 'utf8').toString('base64');
+    const r = await this.call('PATCH', `/api/v1/namespaces/${this.ns}/secrets/${name}?fieldManager=lithium-provisioner`, { data });
+    if (!r.ok) throw new Error(`PATCH secret ${name} -> ${r.status}`);
+  }
+
+  /** ESO "force-sync" annotation. false = that ExternalSecret does not exist (app not synced yet). */
+  async forceSync(es: string, stamp: string): Promise<boolean> {
+    const r = await this.call(
+      'PATCH',
+      `/apis/external-secrets.io/v1/namespaces/${this.ns}/externalsecrets/${es}?fieldManager=lithium-provisioner`,
+      { metadata: { annotations: { 'force-sync': stamp } } },
+    );
+    if (r.status === 404) return false;
+    if (!r.ok) throw new Error(`PATCH externalsecret ${es} -> ${r.status}`);
+    return true;
+  }
+}
+
+/** Write the creds if they differ; force-sync the consumers only on a change. */
+export async function deliver(
+  kube: Kube,
+  secretName: string,
+  creds: Creds,
+  consumers: string[],
+  log: Log,
+  stamp = String(Math.floor(Date.now() / 1000)),
+): Promise<{ changed: string[]; synced: string[] }> {
+  const cur = await kube.getSecretData(secretName);
+  const changed = KEYS.filter((k) => cur[k] !== creds[k]);
+  if (changed.length === 0) {
+    log(`Secret ${secretName} already up to date`);
+    return { changed, synced: [] };
+  }
+  await kube.patchSecretData(secretName, creds);
+  log(`Secret ${secretName}: wrote ${changed.join(', ')}`);
+  const synced: string[] = [];
+  for (const es of consumers) {
+    if (await kube.forceSync(es, stamp)) synced.push(es);
+    else log(`externalsecret ${es} not there yet (app not synced): it reads the Secret when it is`);
+  }
+  if (synced.length > 0) log(`force-synced externalsecrets: ${synced.join(', ')} (Reloader rolls zinc/argon; tin is never rolled automatically)`);
+  return { changed, synced };
+}
+
+// ------------------------------------------------------------------ main
+function need(env: Record<string, string | undefined>, k: string): string {
+  const v = env[k];
+  if (!v) throw new Error(`env ${k} is required`);
+  return v;
+}
+
+export async function main(env: Record<string, string | undefined> = process.env, fetchFn: Fetch = fetch, log: Log = (m) => console.log(`[provision] ${m}`)): Promise<void> {
+  const endpoint = (env.LOGTO_ENDPOINT || 'http://lithium').replace(/\/+$/, '');
+  const want = desired(need(env, 'API_RESOURCE'), need(env, 'SITE_URL'));
+  await waitForLogto(endpoint, fetchFn, log);
+  const token = await mgmtToken(
+    endpoint,
+    need(env, 'LOGTO_M2M_APP_ID'),
+    need(env, 'LOGTO_M2M_APP_SECRET'),
+    env.MGMT_RESOURCE || 'https://default.logto.app/api',
+    fetchFn,
+    log,
+  );
+  const api = new Logto(endpoint, token, fetchFn);
+  const creds = await reconcile(api, want, log);
+  log(`Logto reconciled (${api.writes} write(s))`);
+
+  const sa = env.SA_DIR || '/var/run/secrets/kubernetes.io/serviceaccount';
+  const kube = new Kube(
+    env.KUBE_API || `https://${need(env, 'KUBERNETES_SERVICE_HOST')}:${env.KUBERNETES_SERVICE_PORT || '443'}`,
+    readFileSync(`${sa}/token`, 'utf8').trim(),
+    env.NAMESPACE || readFileSync(`${sa}/namespace`, 'utf8').trim(),
+    fetchFn,
+    readFileSync(`${sa}/ca.crt`, 'utf8'),
+  );
+  await deliver(kube, env.TARGET_SECRET || 'nitrite-logto-apps', creds, (env.CONSUMERS || 'zinc,argon,tin,helium').split(',').filter(Boolean), log);
+  log('done');
+}
+
+if (import.meta.main) {
+  main().catch((e) => {
+    console.error(`[provision] FAILED: ${(e as Error).message}`);
+    process.exit(1);
+  });
+}

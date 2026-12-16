@@ -1,0 +1,30 @@
+# Extra resources of the nitrite-lithium app (next to the aldehyde-lithium chart).
+# Argo CD builds this directory with kustomize because this file exists.
+#
+#   connect-grant.yaml       Sync hook, wave 5: CONNECT for Logto's tenant roles
+#   logto-apps-secret.yaml   Secret nitrite-logto-apps, created ONCE with
+#                            "__UNSET__" placeholders (Argo ignores its data after)
+#   provisioner/             PostSync hook: Logto API resource, roles, apps and JWT
+#                            claims as code, then the app creds into that Secret
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: nitrite
+resources:
+  - connect-grant.yaml
+  - logto-apps-secret.yaml
+  - provisioner/rbac.yaml
+  - provisioner/job.yaml
+# The script is mounted from a ConfigMap. The name gets a content hash, so an
+# edited script is a new ConfigMap and the Job always runs the committed code.
+configMapGenerator:
+  - name: lithium-provisioner
+    files:
+      - provisioner/provision.ts
+generatorOptions:
+  labels:
+    durian.cloud/landscape: raichu
+    durian.cloud/platform: nitrite
+    durian.cloud/service: lithium
+    durian.cloud/module: provisioner
+  annotations:
+    argocd.argoproj.io/sync-wave: "-2"

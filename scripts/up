@@ -6,7 +6,7 @@
 #
 # Needs: AWS creds (fy SNATCHERSEAL_AWS_* pair, or SS_AMBIENT=1: shell creds, else SOPS aws.*, account-checked), the age key (in
 # ~/.config/sops/age/keys.txt; SOPS is age only) and secrets/secrets.sops.yaml with
-# at least cloudflare.dns_token + ktmb.* (Airwallex demo and Logto are optional).
+# at least cloudflare.dns_token + ktmb.* (Airwallex demo is optional; Logto needs nothing).
 #
 #   1. terraform/bootstrap   state bucket + lock, then
 #                            `scripts/tf bootstrap migrate` (verified move into the bucket)

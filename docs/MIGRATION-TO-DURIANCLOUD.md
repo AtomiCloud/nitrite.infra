@@ -111,12 +111,19 @@ plaintext.
       Or copy both files into the DurianCloud repo and run `sops updatekeys -y <file>`
       against its `.sops.yaml`.
    2. Copy `secrets/secrets.sops.yaml` and `secrets/derived.sops.yaml` into the DurianCloud
-      secrets dir. The namespaces stay the same: `cloudflare.*`, `ktmb.*`, `airwallex.*` and
-      `logto.*`, plus the derived `zinc.*`, `tin.*` and `argon.*`.
+      secrets dir. The namespaces stay the same: `cloudflare.*`, `ktmb.*` and `airwallex.*`,
+      plus the derived `zinc.*`, `tin.*` and `argon.*`. There is no `logto.*`: the Logto
+      app creds are never in SOPS (see step 5).
    3. Push the runtime values into Infisical `nitrite/raichu/<service>`, under the
       SSM-style names (the "SSM" column in `docs/SECRETS.md` is the map). Swap
       `ClusterSecretStore aws-ssm` for the cobalt Infisical store; the ExternalSecret
-      keys stay. In-cluster generated ones (cache passwords) are regenerated.
+      keys stay. In-cluster generated ones (cache passwords, the Logto bootstrap master
+      key `lithium-bootstrap-m2m`) are regenerated. The Logto APP creds are not pushed
+      anywhere: the new cluster runs the same `nitrite-lithium` app (chart with
+      `bootstrap.enable` + `gitops/nitrite/lithium`), whose `lithium-provisioner` Job
+      reads them back out of the restored Logto DB and writes Secret
+      `nitrite-logto-apps`, which the consumers read through the in-cluster `local`
+      store (keep that store next to the Infisical one).
    4. **Copy the derived values EXACTLY** (`zinc.encryption_secret`,
       `tin.encryptor_key`), or encrypted data becomes unreadable. Take them from
       `derived.sops.yaml`; never generate new ones.
@@ -139,9 +146,10 @@ plaintext.
            earlier: a running tin or helium still holds the old secret and would
            lose Logto access mid-operation. Rotating there adds no downtime (4.1
            already stopped them); old argon sign-in stops working at that moment,
-           which is fine inside the write freeze. The dump then carries the new
-           secrets, and the new tin/helium/argon get them from Infisical (write them
-           there before step 6 starts them).
+           which is fine inside the write freeze. Rotate IN LOGTO (RUNBOOK 6
+           "Rotations": add a new secret to each of the three apps, delete the old
+           one). Nothing to write to SOPS or Infisical: the dump carries the new
+           secrets, and the new cluster's `lithium-provisioner` delivers them (step 5).
          - **Airwallex demo keys**: rotate any time before the new cluster starts zinc.
          - **Cloudflare token**: make a NEW token for DurianCloud before its cluster
            starts (its own DNS controller and cert-manager DNS-01 need it). Revoke OUR
@@ -153,8 +161,8 @@ plaintext.
 4. **Data move** (short write freeze; the buyer is off anyway):
    1. Scale tin and helium to 0. Put zinc in maintenance (or scale it to 0).
       **4.1b:** only now rotate the Logto M2M secrets (tin, helium) and the site app
-      secret, and deliver them (step 2.5.4). Logto itself keeps running; only its
-      clients are stopped.
+      secret, in Logto (step 2.5.4). Logto itself keeps running; only its clients
+      are stopped.
    2. `pg_dump -Fc` zinc (`nitrite-zinc`) and Logto (`logto`) from CNPG, then
       `pg_restore` into the Neon branches. Or restore the latest barman base
       backup + WAL from `s3://<backup bucket>/cnpg/…` into a CNPG cluster and dump from there.
@@ -163,8 +171,14 @@ plaintext.
       snapshots are disposable. Queued `Reserver` items are just expired holds.
 5. **Logto**: the same DB contents give the same users, app ids and the same issuer URL
    (hostname unchanged). The M2M and site app secrets are the ROTATED ones (step 2.5.4,
-   rotated at step 4.1b, before the dump), and every consumer already has them from Infisical. So the
-   only client change is that new value, delivered in step 2.5.4.
+   rotated at step 4.1b, before the dump). On the new cluster the chart's bootstrap Job
+   seeds a NEW master M2M (its key is regenerated there), and `lithium-provisioner`
+   adopts the restored apps and roles BY NAME (no duplicates), reads their current
+   secrets and writes `nitrite-logto-apps`. So consumers get the rotated values with no
+   hand step; Reloader rolls zinc/argon, tin starts with them when it is synced.
+   Without a Logto DB restore (an empty Logto) the provisioner creates fresh apps with
+   new ids instead; that works the same for the services, but users and their roles
+   would be lost, so always restore the Logto DB in a move.
 6. **Dark-verify** the new cluster on its per-cluster ops name
    (`*.<mark>.raichu.cluster.durian.cloud`).
 7. **Traffic flip**:

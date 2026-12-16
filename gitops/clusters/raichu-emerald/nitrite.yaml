@@ -56,16 +56,26 @@ spec:
     - repoURL: https://github.com/AtomiCloud/nitrite.infra.git
       targetRevision: main
       ref: values
-    # Logto DB CONNECT grant for its tenant roles (Sync hook, wave 5: after
-    # lithium-setup, before Logto starts). From-scratch builds need no hand step.
+    # kustomize dir: the Logto DB CONNECT grant (Sync hook, wave 5), Secret
+    # nitrite-logto-apps (placeholders) and the lithium-provisioner (PostSync:
+    # API resource, roles, apps, JWT claims; then the creds into that Secret).
+    # From-scratch builds need no hand step (RUNBOOK 6).
     - repoURL: https://github.com/AtomiCloud/nitrite.infra.git
       targetRevision: main
       path: gitops/nitrite/lithium
   destination:
     server: https://kubernetes.default.svc
     namespace: nitrite
+  # nitrite-logto-apps is created from git with "__UNSET__" placeholders, then
+  # the provisioner writes the real creds. Argo must never put the placeholders
+  # back: ignore its data, and keep the live data when syncing.
+  ignoreDifferences:
+    - kind: Secret
+      name: nitrite-logto-apps
+      jsonPointers: [/data]
   syncPolicy:
     automated: { prune: true, selfHeal: true }
+    syncOptions: [RespectIgnoreDifferences=true]
 ---
 apiVersion: argoproj.io/v1alpha1
 kind: Application

@@ -73,5 +73,15 @@ maincache:
     requests: { cpu: 25m, memory: 256Mi }
     limits: { memory: 512Mi }
 
+# Bootstrap master M2M (RUNBOOK 6): the chart's Job lithium-bootstrap-m2m
+# (wave 5, plain Job) DB-seeds an M2M app with the id + secret from Secret
+# lithium-bootstrap-m2m (gitops/nitrite/data/secrets.yaml, generated in-cluster)
+# and the "Logto Management API access" role. The PostSync Job
+# lithium-provisioner (gitops/nitrite/lithium/provisioner) then uses it to
+# create everything else. No console step.
 bootstrap:
-  enable: false # Logto apps are created once by hand (RUNBOOK step 6)
+  enable: true
+  masterKeySecret: lithium-bootstrap-m2m
+  appName: nitrite-provisioner (bootstrap M2M)
+  # psql client, pinned; same image + major as lithium-connect-grant / lithium-maindb
+  image: ghcr.io/cloudnative-pg/postgresql:17.11-minimal-trixie

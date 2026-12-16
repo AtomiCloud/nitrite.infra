@@ -233,9 +233,9 @@ Target: clean checkout + sops key + AWS creds → `scripts/up` → the whole pla
 - Recipients: age key(s) only (D-SOPS-KMS). The lead's machine holds one; the owner keeps
   two offline copies (the only way in).
 - **What the first apply + boot needs**: AWS + `cloudflare.dns_token` (required,
-  validated, preflight) + `ktmb.*` (strict: no fake logins). `airwallex.*` and `logto.*`
-  are optional: unset = SSM placeholder `__UNSET__`. zinc then switches Airwallex off and
-  empties the user audience; Logto clients just fail to get tokens.
+  validated, preflight) + `ktmb.*` (strict: no fake logins). `airwallex.*` is optional:
+  unset = SSM placeholder `__UNSET__`, and zinc switches Airwallex off. Logto needs no user
+  secret at all (D18).
 - **Restores never mint keys**: generated keys come from `derived.sops.yaml`; without them
   the cluster apply fails, unless `allow_new_generated_secrets` (first build only,
   confirmed by typing `first-build` in `scripts/up`).
@@ -247,8 +247,8 @@ Target: clean checkout + sops key + AWS creds → `scripts/up` → the whole pla
   path-scoped; `find` is unused).
 - **Activation without hand restarts**: Reloader rolls zinc/argon (and external-dns, for a
   Cloudflare token rotation) when their (labelled) Secrets change; `scripts/refresh-secrets` waits for fresh data and the rollouts. tin is
-  never auto-rolled (fence). argon/tin/helium get EMPTY Logto creds for the placeholder
-  and fail closed (G13).
+  never auto-rolled (fence). Until Logto is provisioned, argon/tin/helium get EMPTY Logto
+  creds for the placeholder and fail closed (G13).
   Each service's ExternalSecret lives in its consumer app (wave −1 there), never in
   nitrite-data, so a post-Logto key cannot block an earlier wave.
 - **Guards**: `check.ts` runs on the worktree, the staged index (pre-commit) and every
@@ -270,4 +270,28 @@ Known, written down on purpose, no code change for now:
 |---|---|---|
 | **S3 backup listing**: each database role (`zinc-maindb`, `lithium-maindb`) can list the OTHER database's object NAMES in the shared backup bucket. `s3:ListBucket` uses `StringLikeIfExists` on `s3:prefix` because barman's HeadBucket check sends no prefix, and a strict condition would 403 it and break WAL archiving | Object reads/writes ARE scoped to `cnpg/<db>/*`; names leak no data; this is a starter cluster and both databases are ours | One backup bucket per database |
 | **EKS API endpoint is public by default** (`public_access_cidrs = ["0.0.0.0/0"]`) | Every call still needs IAM auth (API-only access entries); the operator IPs are not fixed yet | Set `public_access_cidrs` in the gitignored `terraform.tfvars` (RUNBOOK 2 notes) |
-| **Logto admin, apps and roles stay manual** (RUNBOOK 6) | The first admin must sign up in the console, and the Management API needs an M2M app only that admin can create | `bootstrap.enable` in the lithium chart with an M2M key in SOPS (SECRETS §5) |
+
+## D18 Logto provisioned as code — DECIDED (lead, owner ask, 2026-12-16)
+
+No console step. The lithium chart's `bootstrap.enable` DB-seeds a master M2M (fixed id
+`nitriteprovisionerm2m`, secret generated in-cluster once by ESO) with the "Logto Management
+API access" role. A PostSync Job (`lithium-provisioner`, bun, pinned) uses it to upsert, by
+name, the API resource + `tin` scope, roles `tin`/`admin`/`owner`, apps `nitrite-site`,
+`nitrite-tin`, `nitrite-helium` and the custom JWT `roles` claim (RUNBOOK 6).
+
+**Delivery: an in-cluster Secret, not SSM.** The app creds are MADE in the cluster, so they
+stay there, like the CNPG users and cache passwords: the Job writes `nitrite-logto-apps`,
+and the consumer ExternalSecrets read it through the `local` store. Rejected: the Job
+writing SSM through a Pod Identity role. That needs a new IAM role with `ssm:PutParameter`
+(cloud change), terraform and the Job would both own the same parameters, and the values
+would make a round trip out of the cluster and back for nothing. The `logto.*` SOPS keys,
+terraform variables and their 7 SSM parameters are removed.
+
+- Argo creates `nitrite-logto-apps` once with `__UNSET__` (so nothing waits on Logto) and
+  then ignores its data (`ignoreDifferences` + `RespectIgnoreDifferences`, server-side
+  apply so no last-applied annotation copies a value). The Job may only get/patch that one
+  Secret and patch the consumer ExternalSecrets; it can NOT create Secrets (that would let
+  it mint a token for any service account in the namespace).
+- On a change it force-syncs the consumer ExternalSecrets; Reloader rolls zinc/argon. tin is
+  never rolled (fence). A rerun with nothing to change writes nothing.
+- Admin/owner role assignment to real people stays a human act.
