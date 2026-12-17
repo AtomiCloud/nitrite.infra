@@ -139,6 +139,13 @@ api:
   livenessProbe:
     initialDelaySeconds: 90
     failureThreshold: 6
+  # Drain on rollout: the old pod keeps serving while the ALB deregisters its
+  # target (takes several seconds; with a 3s preStop one request in ~120 failed
+  # in a 1/s probe, 2026-12-17). The grace period INCLUDES the preStop, so:
+  # 15s preStop + zinc's own drain (5s serve + 5s in-flight + 4s close, Drain.cs)
+  # + margin = 35s (chart defaults 3s / 18s).
+  preStopSleepSeconds: 15
+  terminationGracePeriodSeconds: 35
   resources:
     requests: { cpu: 200m, memory: 384Mi }
     limits: { cpu: "1", memory: 1Gi }
