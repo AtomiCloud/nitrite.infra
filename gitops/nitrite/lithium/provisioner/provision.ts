@@ -59,6 +59,14 @@ export const M2M_JWT_SCRIPT = `const getCustomJwtClaims = async ({ token, contex
 export const SIGN_IN_MODES = ['SignIn', 'SignInAndRegister', 'Register'] as const;
 export type SignInMode = (typeof SIGN_IN_MODES)[number];
 /** argon palette "seal" (nitrite.argon src/app/palettes.css): --p-sea light / dark. */
+// Terms acceptance lives in Logto (argon's auto-onboarding skips its own /register
+// form, which had the Terms/Privacy tick). ManualRegistrationOnly = a NEW user
+// must tick "I agree" to sign up (social sign-up included); returning users are
+// not asked. Field names and enum checked against Logto 1.46 (GET /api/sign-in-exp
+// and its OpenAPI: Automatic | ManualRegistrationOnly | Manual).
+export const AGREE_TO_TERMS_POLICY = 'ManualRegistrationOnly';
+export type Terms = { termsOfUseUrl: string; privacyPolicyUrl: string; agreeToTermsPolicy: string };
+
 export const BRAND_COLOR = { primaryColor: '#15295A', isDarkModeEnabled: false, darkPrimaryColor: '#C5CAD3' };
 
 export type AppSpec = {
@@ -76,7 +84,7 @@ export type Desired = {
   resource: { name: string; indicator: string; scope: { name: string; description: string } };
   roles: { name: string; type: 'User' | 'MachineToMachine'; description: string; scopes: string[] }[];
   apps: AppSpec[];
-  experience: { signInMode: SignInMode; color: typeof BRAND_COLOR };
+  experience: { signInMode: SignInMode; color: typeof BRAND_COLOR; terms: Terms };
 };
 
 export function desired(apiResource: string, siteUrl: string, signInMode: string = 'SignIn'): Desired {
@@ -85,7 +93,12 @@ export function desired(apiResource: string, siteUrl: string, signInMode: string
     throw new Error(`SIGN_IN_MODE must be one of ${SIGN_IN_MODES.join(', ')}`);
   }
   return {
-    experience: { signInMode: signInMode as SignInMode, color: BRAND_COLOR },
+    experience: {
+      signInMode: signInMode as SignInMode,
+      color: BRAND_COLOR,
+      // the site's own pages, per env (from SITE_URL)
+      terms: { termsOfUseUrl: `${site}/terms`, privacyPolicyUrl: `${site}/privacy`, agreeToTermsPolicy: AGREE_TO_TERMS_POLICY },
+    },
     resource: {
       name: 'SnatcherSeal API (zinc)',
       indicator: apiResource,
@@ -299,7 +312,8 @@ export async function reconcile(api: Logto, want: Desired, log: Log, now = Date.
     }
   }
 
-  // 5. sign-in experience (tenant-wide): who may sign up, and the brand colour
+  // 5. sign-in experience (tenant-wide): who may sign up, the brand colour, and
+  //    the terms a new user must accept. Only differing fields are patched.
   const sie = await api.req('GET', '/sign-in-exp');
   const sPatch: Json = {};
   if (sie.signInMode !== want.experience.signInMode) sPatch.signInMode = want.experience.signInMode;
@@ -307,6 +321,7 @@ export async function reconcile(api: Logto, want: Desired, log: Log, now = Date.
   if (Object.entries(want.experience.color).some(([k, v]) => String(c[k]).toLowerCase() !== String(v).toLowerCase())) {
     sPatch.color = want.experience.color;
   }
+  for (const [k, v] of Object.entries(want.experience.terms)) if (sie[k] !== v) sPatch[k] = v;
   if (Object.keys(sPatch).length > 0) {
     await api.req('PATCH', '/sign-in-exp', sPatch);
     log(`sign-in experience: set ${Object.keys(sPatch).join(', ')}${sPatch.signInMode ? ` (mode ${sPatch.signInMode})` : ''}`);
