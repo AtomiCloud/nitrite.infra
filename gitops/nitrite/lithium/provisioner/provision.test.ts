@@ -37,7 +37,15 @@ class FakeLogto {
   secrets: Record<string, any[]> = {};
   jwt: Record<string, any> = {};
   // Logto OSS seed: open registration, Logto's own colour
-  sie: any = { signInMode: 'SignInAndRegister', color: { primaryColor: '#6139F6', isDarkModeEnabled: false, darkPrimaryColor: '#8768F8' }, signUp: {} };
+  // as Logto 1.46 ships (GET /api/sign-in-exp on a fresh tenant)
+  sie: any = {
+    signInMode: 'SignInAndRegister',
+    color: { primaryColor: '#6139F6', isDarkModeEnabled: false, darkPrimaryColor: '#8768F8' },
+    signUp: {},
+    termsOfUseUrl: null,
+    privacyPolicyUrl: null,
+    agreeToTermsPolicy: 'Automatic',
+  };
   appSie: Record<string, any> = {};
   calls: Call[] = [];
   m2m = { id: 'bootstrapm2m', secret: 'boot-secret' };
@@ -233,6 +241,11 @@ describe('reconcile (Logto)', () => {
     expect(f.jwt['client-credentials']).toEqual({ script: M2M_JWT_SCRIPT });
     expect(f.sie.signInMode).toBe('SignIn'); // no self-registration by default
     expect(f.sie.color).toEqual({ primaryColor: '#15295A', isDarkModeEnabled: false, darkPrimaryColor: '#C5CAD3' });
+    expect({ t: f.sie.termsOfUseUrl, p: f.sie.privacyPolicyUrl, a: f.sie.agreeToTermsPolicy }).toEqual({
+      t: 'https://snatcherseal.com/terms',
+      p: 'https://snatcherseal.com/privacy',
+      a: 'ManualRegistrationOnly',
+    });
     expect(f.appSie[app('nitrite-site').id].displayName).toBe('SnatcherSeal');
     expect(f.appSie[app('nitrite-tin').id]).toBeUndefined();
 
@@ -278,6 +291,23 @@ describe('reconcile (Logto)', () => {
     await reconcile(new Logto('http://l', 'mgmt-token', f.fetch as any), open, () => {});
     expect(f.appSie[site.id].branding).toEqual({ logoUrl: 'https://snatcherseal.com/logo.svg' });
     expect(f.appSie[site.id].displayName).toBe('SnatcherSeal');
+  });
+
+  test('terms: per-env URLs from SITE_URL; drift patches only the field that differs', async () => {
+    const stg = desired('https://api.staging.snatcherseal.com', 'https://staging.snatcherseal.com/', 'SignIn');
+    expect(stg.experience.terms).toEqual({
+      termsOfUseUrl: 'https://staging.snatcherseal.com/terms',
+      privacyPolicyUrl: 'https://staging.snatcherseal.com/privacy',
+      agreeToTermsPolicy: 'ManualRegistrationOnly',
+    });
+    const f = new FakeLogto();
+    await reconcile(new Logto('http://l', 'mgmt-token', f.fetch as any), WANT, () => {});
+    f.sie.agreeToTermsPolicy = 'Automatic'; // someone flipped it in the console
+    f.sie.supportEmail = 'help@example.com'; // other console settings are left alone
+    f.calls = [];
+    await reconcile(new Logto('http://l', 'mgmt-token', f.fetch as any), WANT, () => {});
+    expect(f.writes()).toEqual([{ method: 'PATCH', path: '/sign-in-exp', body: { agreeToTermsPolicy: 'ManualRegistrationOnly' } }]);
+    expect(f.sie.supportEmail).toBe('help@example.com');
   });
 
   test('an unknown SIGN_IN_MODE is refused', () => {
