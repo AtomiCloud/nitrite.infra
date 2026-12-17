@@ -19,6 +19,10 @@ appSettings: &settings
     Settings:
       Issuer: https://auth.staging.snatcherseal.com/oidc
       Audience: https://api.staging.snatcherseal.com
+  # Staging keeps zinc's default; the base (prod) sets false TEMPORARILY.
+  Payment:
+    Card:
+      Require3ds: true
 
 api:
   appSettings: *settings

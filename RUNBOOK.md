@@ -410,6 +410,11 @@ pins). Older tin never logs out, and staging would then be locked out.
      DIFFERENT KTMB account), then `bun scripts/secrets/import.ts ktmb_prod`;
    - Airwallex live keys: the launch PR (`airwallex.live_*`, `AllowLive` + `AIRWALLEX_ENV`,
      owner only; not built yet).
+   - PR: set zinc `Payment:Card:Require3ds` back to `true` in PROD: delete `Require3ds: false`
+     in `gitops/nitrite/values/zinc.yaml` and set `ATOMI_Payment__Card__Require3ds: "true"` in
+     `gitops/nitrite/secrets/zinc/externalsecret.yaml` (false was only for the sandbox, which
+     risk-blocks server-side 3DS). CI refuses false once `airwallex.live_*` is sealed or
+     `AllowLive` is true. Then `scripts/refresh-secrets zinc` and restart `deploy/zinc-api`.
 2. `scripts/tf cluster plan`: prod `aws_ssm_parameter.user["tin/KTMB_EMAIL"]` and
    `["tin/KTMB_PASSWORD"]` change in place; output `prod_ktmb_account` =
    `ktmb_prod (prod's own account)`. The plan FAILS on a half pair, or if `ktmb_prod.email`
