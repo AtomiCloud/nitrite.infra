@@ -132,6 +132,13 @@ api:
   podSecurityContext: *podSecurityContext
   replicaCount: 1
   autoscaling: { enabled: false }
+  # A cold start can take ~1 min (prod 2026-12-17: killed after 53s, before it
+  # answered); the chart default (5s + 3 x 5s) restarted it on every rollout.
+  # The chart has no startupProbe, so liveness waits instead: up to 90s + 6 x 5s,
+  # then a hang is still caught within 30s. Readiness is unchanged.
+  livenessProbe:
+    initialDelaySeconds: 90
+    failureThreshold: 6
   resources:
     requests: { cpu: 200m, memory: 384Mi }
     limits: { cpu: "1", memory: 1Gi }
