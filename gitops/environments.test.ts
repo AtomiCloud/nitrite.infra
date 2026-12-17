@@ -275,6 +275,23 @@ describe.skipIf(!R || !existsSync(join(R ?? '', 'staging')))('rendered envs', ()
     expect(zincFlags('staging').require3ds.every(truthy)).toBe(true);
   });
 
+  // Owner decision 2026-12-17: sign-up OPEN on prod, CLOSED on staging; argon
+  // auto-onboarding on in both (Terms are Logto's ManualRegistrationOnly checkbox).
+  test('sign-up: prod open, staging closed; argon AUTO_ONBOARDING on in both', () => {
+    const jobEnv = (env: 'prod' | 'staging', name: string) => {
+      const job = rendered(env).filter((r) => r.app.endsWith('-lithium.yaml')).flatMap((r) => docsOf(r.text))
+        .find((d: any) => d?.kind === 'Job' && d.metadata.name === 'lithium-provisioner');
+      return job.spec.template.spec.containers[0].env.find((e: any) => e.name === name)?.value;
+    };
+    expect({ prod: jobEnv('prod', 'SIGN_IN_MODE'), staging: jobEnv('staging', 'SIGN_IN_MODE') }).toEqual({ prod: 'SignInAndRegister', staging: 'SignIn' });
+    for (const env of ['prod', 'staging'] as const) {
+      const dep = rendered(env).filter((r) => r.app.endsWith('-argon.yaml')).flatMap((r) => docsOf(r.text))
+        .find((d: any) => d?.kind === 'Deployment');
+      const v = dep.spec.template.spec.containers[0].env?.find((e: any) => e.name === 'AUTO_ONBOARDING')?.value;
+      expect({ env, AUTO_ONBOARDING: v }).toEqual({ env, AUTO_ONBOARDING: 'true' });
+    }
+  });
+
   test('every namespaced object sits in its env namespace', () => {
     for (const [env, ns] of [['prod', PROD_NS], ['staging', STAGING_NS]] as const) {
       for (const { app, text } of rendered(env)) {

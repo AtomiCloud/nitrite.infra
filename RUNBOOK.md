@@ -224,11 +224,15 @@ What the provisioner makes (same names and shapes as zinc `infra/local/logto/see
 | `nitrite-site` | Traditional web | redirect URI `https://snatcherseal.com/callback`; post sign-out `https://snatcherseal.com`; CORS allowed origin `https://snatcherseal.com` |
 | `nitrite-tin`, `nitrite-helium` | Machine-to-machine | role `tin` |
 | Custom JWT claim `roles` | access token + client credentials | users: their role names; machines: `["tin"]` when the `tin` scope is granted |
-| Sign-in experience | tenant-wide | **`signInMode: SignIn`: existing users only, NO self-registration** (owner decision). Brand colour `#15295A` (argon palette "seal"). `nitrite-site` shows the name "SnatcherSeal" |
+| Sign-in experience | tenant-wide | **PROD: `signInMode: SignInAndRegister`, sign-up OPEN** (owner decision 2026-12-17; username + password, new users must tick the Terms/Privacy). **STAGING: `SignIn`, sign-up closed.** Brand colour `#15295A` (argon palette "seal"). `nitrite-site` shows the name "SnatcherSeal" |
 
-**Opening sign-up (OWNER ONLY):** set `SIGN_IN_MODE` to `SignInAndRegister` in
-`gitops/nitrite/lithium/provisioner/job.yaml`, reviewed commit, push. The next `nitrite-lithium`
-sync applies it (one write). Logto's sign-up is username + password: there is no email connector yet.
+**Sign-up switch (OWNER ONLY):** `SIGN_IN_MODE` in `gitops/nitrite/lithium/provisioner/job.yaml`
+(prod; `SignInAndRegister` = open, `SignIn` = closed) and in `gitops/nitrite-staging/lithium/kustomization.yaml`
+(staging, pinned `SignIn`). Reviewed commit, push; the next `nitrite-lithium` / `nitrite-staging-lithium`
+sync applies it (one write). Sign-up is username + password: no email connector and no social yet
+(Google later, !A109). A new user's first sign-in creates their zinc profile (argon
+`AUTO_ONBOARDING: "true"`, both envs); Terms acceptance is Logto's checkbox (`ManualRegistrationOnly`).
+CI (`gitops/environments.test.ts`) checks prod open, staging closed, onboarding on.
 
 Delivery (no SSM, no SOPS, no human): the creds never leave the cluster.
 
@@ -359,7 +363,7 @@ there, then prod.**
 | SSM tree / store | `/nitrite/raichu/`, `aws-ssm` | `/nitrite-staging/raichu/`, `aws-ssm-staging` |
 | Generated keys | own (`derived.sops.yaml` `zinc/tin/argon`) | own (`staging_zinc/tin/argon`) |
 | Postgres / Dragonfly | own; daily backups | own; **no backups** (disposable) |
-| Logto | own, provisioner run, sign-up closed | own, own provisioner run, sign-up closed |
+| Logto | own, provisioner run, sign-up OPEN (2026-12-17) | own, own provisioner run, sign-up closed |
 | Ticket bucket | `…-raichu-store` | `…-raichu-staging-store` |
 | Airwallex | sandbox (DEMO) until launch, then live (launch PR, `airwallex.live_*`, owner only). The webhook stays on prod's `api.` host | the same sandbox keys, permanently |
 | KTMB login (ONE session per account: never shared) | until launch: `ktmb.*` (the current account; prod is the test bed). At launch: `ktmb_prod.*` | OFF until launch (`ktmbLoginReplicas: 0`); after the launch swap: `ktmb.*` |

@@ -304,8 +304,10 @@ terraform variables and their 7 SSM parameters are removed.
 - On a change it force-syncs the consumer ExternalSecrets; Reloader rolls zinc/argon. tin is
   never rolled (fence). A rerun with nothing to change writes nothing.
 - Admin/owner role assignment to real people stays a human act.
-- Sign-in experience as code too: `signInMode: SignIn` (no self-registration) until the owner
-  opens sign-up by flipping ONE env value (`SIGN_IN_MODE` in the provisioner Job); brand colour
+- Sign-in experience as code too: `signInMode` from ONE env value per env (`SIGN_IN_MODE` in the
+  provisioner Job). **Owner decision 2026-12-17: sign-up OPEN on prod** (`SignInAndRegister`;
+  username + password, Terms ticked in Logto, first sign-in auto-creates the zinc profile via argon
+  `AUTO_ONBOARDING`); staging stays `SignIn`. Brand colour
   from argon's palette; "SnatcherSeal" as `nitrite-site`'s display name. No users are created.
 
 ## D19 Staging + prod on raichu-emerald — DECIDED (owner ruling + lead, 2026-12-16)

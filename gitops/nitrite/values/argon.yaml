@@ -21,6 +21,9 @@ env:
   ERROR_PORTAL_URL: https://errors.atomi.cloud
   # EFFECT FENCE: Airwallex demo only. "prod" = live; never set it here.
   AIRWALLEX_ENV: demo
+  # First sign-in creates the zinc profile (no /register form; argon >= v1.5.0).
+  # Terms acceptance is Logto's (agreeToTermsPolicy ManualRegistrationOnly). Both envs.
+  AUTO_ONBOARDING: "true"
 
 ingress:
   enabled: true
