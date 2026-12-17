@@ -96,8 +96,9 @@ describe('provisioner Job + RBAC', () => {
     expect(job.spec.template.spec.serviceAccountName).toBe('lithium-provisioner');
   });
 
-  test('sign-up is closed by default (SIGN_IN_MODE SignIn, owner decision)', () => {
-    expect(env.SIGN_IN_MODE).toBe('SignIn');
+  test('prod sign-up is open (SIGN_IN_MODE SignInAndRegister, owner decision 2026-12-17)', () => {
+    // staging pins SignIn in its overlay; gitops/environments.test.ts checks both rendered envs
+    expect(env.SIGN_IN_MODE).toBe('SignInAndRegister');
   });
 
   test('may get/patch its Secret by name, create (pinned by admission policy), patch the consumer ExternalSecrets', () => {

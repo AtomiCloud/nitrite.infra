@@ -47,10 +47,11 @@ spec:
             - { name: LOGTO_ENDPOINT, value: http://lithium.nitrite.svc }
             - { name: API_RESOURCE, value: https://api.snatcherseal.com }
             - { name: SITE_URL, value: https://snatcherseal.com }
-            # THE sign-up switch. SignIn = existing users only, no self-registration
-            # (owner decision, 2026-12-16). Flip to SignInAndRegister when the owner
-            # opens sign-up; the next nitrite-lithium sync applies it.
-            - { name: SIGN_IN_MODE, value: SignIn }
+            # THE sign-up switch (PROD). SignInAndRegister = sign-up OPEN (owner
+            # decision 2026-12-17): username + password, new users tick the Terms
+            # (agreeToTermsPolicy ManualRegistrationOnly). SignIn = existing users only.
+            # Staging pins SignIn in its overlay (gitops/nitrite-staging/lithium).
+            - { name: SIGN_IN_MODE, value: SignInAndRegister }
             - { name: TARGET_SECRET, value: nitrite-logto-apps }
             - { name: CONSUMERS, value: "zinc,argon,tin,helium" }
             # Bootstrap master M2M (gitops/nitrite/data/secrets.yaml, seeded by
