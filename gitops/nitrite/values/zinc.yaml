@@ -98,11 +98,8 @@ appSettings: &appSettings
       Enabled: true # stage 1 (owner: prod is the test bed until launch; Airwallex sandbox)
       BookingsEnabled: false
       # PROD only (staging pins the default, true).
-      # TEMPORARY: the Airwallex sandbox risk-blocks server-side 3DS (risk_declined), so
-      # API card tests can't pass 3DS. Flip back to true at the launch swap (RUNBOOK
-      # "Launch swap"; CI refuses false once live Airwallex keys or AllowLive are on).
-      # The browser 3DS test is pending the owner.
-      Require3ds: false
+      # hosted card page forces 3DS on the setup intent: required again (2026-12-17)
+      Require3ds: true
     # Card-only fork: no wallet top-up, withdrawal or customer wallet purchase.
     # zinc defaults these to true; also pinned in the zinc ExternalSecret (G12).
     Wallet:
@@ -133,7 +130,7 @@ api:
   appSettings: *appSettings
   image:
     repository: ghcr.io/atomicloud/nitrite.zinc/api
-    tag: 1.80.3 # image-tag:zinc (scripts/set-image-tags; nothing is published yet)
+    tag: 1.81.0 # image-tag:zinc (scripts/set-image-tags; nothing is published yet)
   securityContext: *securityContext
   podSecurityContext: *podSecurityContext
   replicaCount: 1
@@ -195,7 +192,7 @@ migration:
       Mode: Migration
   image:
     repository: ghcr.io/atomicloud/nitrite.zinc/migrate
-    tag: 1.80.3 # image-tag:zinc (scripts/set-image-tags; nothing is published yet)
+    tag: 1.81.0 # image-tag:zinc (scripts/set-image-tags; nothing is published yet)
   securityContext:
     <<: *securityContext
     readOnlyRootFilesystem: false
