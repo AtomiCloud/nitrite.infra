@@ -11,6 +11,7 @@ import {
   Logto,
   M2M_JWT_SCRIPT,
   PENDING,
+  SIGN_IN_CSS,
   UNSET,
   USER_JWT_SCRIPT,
   deliver,
@@ -45,6 +46,8 @@ class FakeLogto {
     termsOfUseUrl: null,
     privacyPolicyUrl: null,
     agreeToTermsPolicy: 'Automatic',
+    branding: { logoUrl: 'https://logto.io/logo.svg', darkLogoUrl: 'https://logto.io/logo-dark.svg' },
+    customCss: null,
   };
   appSie: Record<string, any> = {};
   calls: Call[] = [];
@@ -240,7 +243,14 @@ describe('reconcile (Logto)', () => {
     expect(f.jwt['access-token']).toEqual({ script: USER_JWT_SCRIPT });
     expect(f.jwt['client-credentials']).toEqual({ script: M2M_JWT_SCRIPT });
     expect(f.sie.signInMode).toBe('SignIn'); // no self-registration by default
-    expect(f.sie.color).toEqual({ primaryColor: '#15295A', isDarkModeEnabled: false, darkPrimaryColor: '#C5CAD3' });
+    expect(f.sie.color).toEqual({ primaryColor: '#15295A', isDarkModeEnabled: true, darkPrimaryColor: '#C5CAD3' });
+    expect(f.sie.branding).toEqual({
+      logoUrl: 'https://snatcherseal.com/brand/logo-384.webp',
+      darkLogoUrl: 'https://snatcherseal.com/brand/logo-384.webp',
+      favicon: 'https://snatcherseal.com/icon.png',
+      darkFavicon: 'https://snatcherseal.com/icon.png',
+    });
+    expect(f.sie.customCss).toBe(SIGN_IN_CSS);
     expect({ t: f.sie.termsOfUseUrl, p: f.sie.privacyPolicyUrl, a: f.sie.agreeToTermsPolicy }).toEqual({
       t: 'https://snatcherseal.com/terms',
       p: 'https://snatcherseal.com/privacy',
@@ -308,6 +318,28 @@ describe('reconcile (Logto)', () => {
     await reconcile(new Logto('http://l', 'mgmt-token', f.fetch as any), WANT, () => {});
     expect(f.writes()).toEqual([{ method: 'PATCH', path: '/sign-in-exp', body: { agreeToTermsPolicy: 'ManualRegistrationOnly' } }]);
     expect(f.sie.supportEmail).toBe('help@example.com');
+  });
+
+  test('branding: per-env logo/favicon from SITE_URL; drift patches only what differs', async () => {
+    const stg = desired('https://api.staging.snatcherseal.com', 'https://staging.snatcherseal.com', 'SignIn');
+    expect(Object.values(stg.experience.branding).every((u) => u.startsWith('https://staging.snatcherseal.com/'))).toBe(true);
+    const f = new FakeLogto();
+    await reconcile(new Logto('http://l', 'mgmt-token', f.fetch as any), WANT, () => {});
+    f.sie.customCss = '/* edited in the console */';
+    f.sie.branding = { ...f.sie.branding, favicon: 'https://example.com/x.png' };
+    f.calls = [];
+    await reconcile(new Logto('http://l', 'mgmt-token', f.fetch as any), WANT, () => {});
+    expect(f.writes()).toEqual([
+      { method: 'PATCH', path: '/sign-in-exp', body: { branding: WANT.experience.branding, customCss: SIGN_IN_CSS } },
+    ]);
+  });
+
+  test('the sign-in CSS is host-agnostic and only loads https resources (page CSP)', () => {
+    expect(SIGN_IN_CSS).not.toMatch(/snatcherseal\.com|staging/);
+    for (const m of SIGN_IN_CSS.matchAll(/url\(([^)]*)\)/g)) expect(m[1]).toMatch(/^'https:\/\//);
+    // hooks it relies on (Logto 1.46): stable classes + theme selectors
+    for (const hook of ['.logto_main-content', '.logto_branding-header', 'html[data-theme=light] body', 'html[data-theme=dark] body'])
+      expect(SIGN_IN_CSS).toContain(hook);
   });
 
   test('an unknown SIGN_IN_MODE is refused', () => {

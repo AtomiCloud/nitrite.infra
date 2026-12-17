@@ -67,7 +67,74 @@ export type SignInMode = (typeof SIGN_IN_MODES)[number];
 export const AGREE_TO_TERMS_POLICY = 'ManualRegistrationOnly';
 export type Terms = { termsOfUseUrl: string; privacyPolicyUrl: string; agreeToTermsPolicy: string };
 
-export const BRAND_COLOR = { primaryColor: '#15295A', isDarkModeEnabled: false, darkPrimaryColor: '#C5CAD3' };
+// argon palette "seal": sea #15295A (light) / #C5CAD3 (dark). Dark mode follows the
+// visitor's system setting, as the site does.
+export const BRAND_COLOR = { primaryColor: '#15295A', isDarkModeEnabled: true, darkPrimaryColor: '#C5CAD3' };
+
+// The hosted sign-in page looks like the site (argon): its seal-face mark and
+// favicon (served by argon under <SITE_URL>, so each env uses its own host), its
+// fonts (Figtree, Bricolage Grotesque) and its "seal" palette, light and dark.
+// Hooks are Logto 1.46's stable logto_* classes and theme variables on
+// html[data-theme] body; the page CSP allows https: styles, fonts and images.
+export type Branding = { logoUrl: string; darkLogoUrl: string; favicon: string; darkFavicon: string };
+export const SIGN_IN_CSS = `@import url('https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,700..800&family=Figtree:wght@400..700&display=swap');
+html[data-theme=light] body, html[data-theme=dark] body {
+  --ss-sans: Figtree, -apple-system, system-ui, 'Segoe UI', Roboto, Arial, sans-serif;
+  --ss-display: 'Bricolage Grotesque', Figtree, -apple-system, system-ui, sans-serif;
+  --font-body-1: 400 16px/24px var(--ss-sans);
+  --font-body-2: 400 15px/22px var(--ss-sans);
+  --font-body-3: 400 13px/18px var(--ss-sans);
+  --font-label-1: 600 16px/24px var(--ss-sans);
+  --font-label-2: 600 15px/22px var(--ss-sans);
+  --font-label-3: 600 13px/18px var(--ss-sans);
+  --font-title-1: 800 24px/30px var(--ss-display);
+  --font-title-2: 800 22px/28px var(--ss-display);
+  --font-title-3: 700 18px/24px var(--ss-display);
+  --radius: 12px;
+}
+html[data-theme=light] body {
+  --color-bg-body: #fbf5ec;
+  --color-bg-float: #fffdf9;
+  --color-bg-layer-1: #fffdf9;
+  --color-type-primary: #0b1a3a;
+  --color-type-secondary: #4f5a72;
+  --color-type-link: #15295a;
+  --color-line-border: #c5cad3;
+  --color-line-divider: #e5ddcf;
+}
+html[data-theme=dark] body {
+  --color-bg-body: #0a1428;
+  --color-bg-float: #101c35;
+  --color-bg-layer-1: #101c35;
+  --color-type-primary: #f7f0e3;
+  --color-type-secondary: #a9b3c7;
+  --color-type-link: #d9dee8;
+  --color-line-border: #33446a;
+  --color-line-divider: #22304d;
+}
+/* page + card: argon's paper, and its sticker card (ink outline + hard offset shadow) */
+html[data-theme] body, html[data-theme] body.desktop { background: var(--color-bg-body); }
+body.desktop .logto_main-content {
+  border: 2px solid var(--color-type-primary);
+  box-shadow: 6px 6px 0 0 var(--color-type-primary);
+}
+/* the mark, then the wordmark (as in the site header), then the title */
+.logto_branding-header { display: flex; flex-direction: column; align-items: center; }
+.logto_branding-header > :first-child { order: -2; }
+.logto_branding-header img { height: 72px; width: auto; max-width: 100%; }
+.logto_branding-header::before {
+  content: "SnatcherSeal";
+  order: -1;
+  margin: 4px 0 8px;
+  font: 800 28px/1.15 var(--ss-display);
+  letter-spacing: -0.01em;
+  color: var(--color-type-primary);
+}
+/* argon's chunky primary button: hard offset shadow, pressed on click */
+button[type=submit] { box-shadow: 3px 3px 0 0 var(--color-type-primary); }
+button[type=submit]:active { transform: translate(2px, 2px); box-shadow: 1px 1px 0 0 var(--color-type-primary); }
+/* dark: the brand fill is light (#C5CAD3, argon's dark "sea"), so its text is ink, as on the site */
+html[data-theme=dark] button[class*="_primary"]:not(:disabled) { color: #0b1a3a; }`;
 
 export type AppSpec = {
   key: 'SITE' | 'TIN' | 'HELIUM';
@@ -84,7 +151,7 @@ export type Desired = {
   resource: { name: string; indicator: string; scope: { name: string; description: string } };
   roles: { name: string; type: 'User' | 'MachineToMachine'; description: string; scopes: string[] }[];
   apps: AppSpec[];
-  experience: { signInMode: SignInMode; color: typeof BRAND_COLOR; terms: Terms };
+  experience: { signInMode: SignInMode; color: typeof BRAND_COLOR; terms: Terms; branding: Branding; customCss: string };
 };
 
 export function desired(apiResource: string, siteUrl: string, signInMode: string = 'SignIn'): Desired {
@@ -98,6 +165,13 @@ export function desired(apiResource: string, siteUrl: string, signInMode: string
       color: BRAND_COLOR,
       // the site's own pages, per env (from SITE_URL)
       terms: { termsOfUseUrl: `${site}/terms`, privacyPolicyUrl: `${site}/privacy`, agreeToTermsPolicy: AGREE_TO_TERMS_POLICY },
+      branding: {
+        logoUrl: `${site}/brand/logo-384.webp`,
+        darkLogoUrl: `${site}/brand/logo-384.webp`, // the mark reads on dark too
+        favicon: `${site}/icon.png`,
+        darkFavicon: `${site}/icon.png`,
+      },
+      customCss: SIGN_IN_CSS,
     },
     resource: {
       name: 'SnatcherSeal API (zinc)',
@@ -312,8 +386,9 @@ export async function reconcile(api: Logto, want: Desired, log: Log, now = Date.
     }
   }
 
-  // 5. sign-in experience (tenant-wide): who may sign up, the brand colour, and
-  //    the terms a new user must accept. Only differing fields are patched.
+  // 5. sign-in experience (tenant-wide): who may sign up, the brand colour, logo,
+  //    favicon and CSS, and the terms a new user must accept. Only differing
+  //    fields are patched.
   const sie = await api.req('GET', '/sign-in-exp');
   const sPatch: Json = {};
   if (sie.signInMode !== want.experience.signInMode) sPatch.signInMode = want.experience.signInMode;
@@ -322,6 +397,9 @@ export async function reconcile(api: Logto, want: Desired, log: Log, now = Date.
     sPatch.color = want.experience.color;
   }
   for (const [k, v] of Object.entries(want.experience.terms)) if (sie[k] !== v) sPatch[k] = v;
+  const b = sie.branding ?? {};
+  if (Object.entries(want.experience.branding).some(([k, v]) => b[k] !== v)) sPatch.branding = want.experience.branding;
+  if (sie.customCss !== want.experience.customCss) sPatch.customCss = want.experience.customCss;
   if (Object.keys(sPatch).length > 0) {
     await api.req('PATCH', '/sign-in-exp', sPatch);
     log(`sign-in experience: set ${Object.keys(sPatch).join(', ')}${sPatch.signInMode ? ` (mode ${sPatch.signInMode})` : ''}`);
