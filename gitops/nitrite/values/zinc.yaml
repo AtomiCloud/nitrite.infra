@@ -97,6 +97,12 @@ appSettings: &appSettings
     Card:
       Enabled: true # stage 1 (owner: prod is the test bed until launch; Airwallex sandbox)
       BookingsEnabled: false
+      # PROD only (staging pins the default, true).
+      # TEMPORARY: the Airwallex sandbox risk-blocks server-side 3DS (risk_declined), so
+      # API card tests can't pass 3DS. Flip back to true at the launch swap (RUNBOOK
+      # "Launch swap"; CI refuses false once live Airwallex keys or AllowLive are on).
+      # The browser 3DS test is pending the owner.
+      Require3ds: false
     # Card-only fork: no wallet top-up, withdrawal or customer wallet purchase.
     # zinc defaults these to true; also pinned in the zinc ExternalSecret (G12).
     Wallet:

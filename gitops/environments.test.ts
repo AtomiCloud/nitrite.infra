@@ -232,6 +232,49 @@ describe.skipIf(!R || !existsSync(join(R ?? '', 'staging')))('rendered envs', ()
     for (const { app, text } of rendered('prod')) expect({ app, staging: /staging/i.test(text) }).toEqual({ app, staging: false });
   });
 
+  // zinc Payment:Card:Require3ds (TEMPORARILY false on prod, the sandbox test bed).
+  // Every place an env sets it: the api/migration settings ConfigMaps and the
+  // ExternalSecret env (which wins at runtime).
+  const zincFlags = (env: 'prod' | 'staging') => {
+    const all = rendered(env).filter((r) => r.app.endsWith('-zinc.yaml')).flatMap((r) => docsOf(r.text));
+    const out = { require3ds: [] as unknown[], allowLive: [] as unknown[] };
+    for (const d of all) {
+      if (d?.kind === 'ConfigMap' && /^zinc-.*-config$/.test(d.metadata.name)) {
+        for (const v of Object.values(d.data ?? {})) {
+          const s = Bun.YAML.parse(String(v)) as any;
+          if (s?.Payment?.Card && 'Require3ds' in s.Payment.Card) out.require3ds.push(s.Payment.Card.Require3ds);
+          if (s?.Payment?.Airwallex && 'AllowLive' in s.Payment.Airwallex) out.allowLive.push(s.Payment.Airwallex.AllowLive);
+        }
+      }
+      if (d?.kind === 'ExternalSecret' && d.metadata.name === 'zinc') {
+        const data = d.spec.target.template.data;
+        if ('ATOMI_Payment__Card__Require3ds' in data) out.require3ds.push(data.ATOMI_Payment__Card__Require3ds);
+        if ('ATOMI_Payment__Airwallex__AllowLive' in data) out.allowLive.push(data.ATOMI_Payment__Airwallex__AllowLive);
+      }
+    }
+    return out;
+  };
+  const truthy = (v: unknown) => v === true || v === 'true';
+  // key NAMES are plaintext in a sops file; no key needed
+  const awLiveSealed = Object.keys((Bun.YAML.parse(read('secrets/secrets.sops.yaml')) as any).airwallex ?? {}).some((k) => k.startsWith('live_'));
+
+  test('zinc Require3ds: never false once Airwallex can go live (live keys sealed or AllowLive)', () => {
+    for (const env of ['prod', 'staging'] as const) {
+      const f = zincFlags(env);
+      expect({ env, found: f.require3ds.length > 0 && f.allowLive.length > 0 }).toEqual({ env, found: true });
+      const live = awLiveSealed || f.allowLive.some(truthy);
+      if (live) expect({ env, live, require3ds: f.require3ds.map(truthy) }).toEqual({ env, live, require3ds: f.require3ds.map(() => true) });
+    }
+  });
+
+  test('zinc Require3ds: settings and the ES env agree in each env; staging keeps the default (true)', () => {
+    for (const env of ['prod', 'staging'] as const) {
+      const vals = new Set(zincFlags(env).require3ds.map(truthy));
+      expect({ env, values: [...vals] }).toEqual({ env, values: [...vals].slice(0, 1) });
+    }
+    expect(zincFlags('staging').require3ds.every(truthy)).toBe(true);
+  });
+
   test('every namespaced object sits in its env namespace', () => {
     for (const [env, ns] of [['prod', PROD_NS], ['staging', STAGING_NS]] as const) {
       for (const { app, text } of rendered(env)) {
