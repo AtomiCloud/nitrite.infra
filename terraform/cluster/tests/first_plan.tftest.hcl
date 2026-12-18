@@ -356,14 +356,15 @@ run "alb_subnet_cidrs_output" {
 }
 
 # Email (ses.tf): staging first; prod only by adding it to email_envs.
-run "email_staging_only_by_default" {
+run "email_staging_only" {
   command = plan
   variables {
     allow_new_generated_secrets = true
+    email_envs                  = ["staging"]
   }
   assert {
     condition     = keys(aws_iam_user.logto_ses) == ["staging"] && aws_iam_user.logto_ses["staging"].name == "raichu-emerald-lithium-ses-staging"
-    error_message = "by default only STAGING Logto gets an SES key"
+    error_message = "email_envs [staging]: only STAGING Logto gets an SES key"
   }
   assert {
     condition     = length(aws_ssm_parameter.logto_ses) == 4 && aws_ssm_parameter.logto_ses["prod:SES_ACCESS_KEY_ID"].value == "__UNSET__" && aws_ssm_parameter.logto_ses["prod:SES_SECRET_ACCESS_KEY"].name == "/nitrite/raichu/lithium/SES_SECRET_ACCESS_KEY" && aws_ssm_parameter.logto_ses["staging:SES_ACCESS_KEY_ID"].name == "/nitrite-staging/raichu/lithium/SES_ACCESS_KEY_ID"
@@ -400,11 +401,10 @@ run "email_staging_only_by_default" {
   }
 }
 
-run "email_prod_enabled" {
+run "email_prod_enabled_by_default" {
   command = plan
   variables {
     allow_new_generated_secrets = true
-    email_envs                  = ["staging", "prod"]
     dmarc_rua                   = "dmarc@snatcherseal.com"
   }
   assert {
