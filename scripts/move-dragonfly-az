@@ -1,0 +1,133 @@
+#!/usr/bin/env bash
+# Move a single-replica Dragonfly's snapshot volume to another AZ with no data
+# loss (docs/plans/single-az.md). Wraps scripts/move-pv-az:
+#
+#   scripts/move-dragonfly-az <namespace> <dragonfly> <argo-app> [target-az]
+#   e.g. scripts/move-dragonfly-az nitrite tin-statecache nitrite-data
+#
+#  1. pause the Argo app (skip-reconcile; it owns the CR's replicas)
+#  2. follow the pod log, set replicas: 0, wait for the pod to go
+#  3. REQUIRE the shutdown save in that log ('Saving "...-summary.dfs" finished');
+#     no save = stop here (Dragonfly stays at 0, Argo stays paused)
+#  4. scripts/move-pv-az the claim df-<dragonfly>-0
+#  5. BEFORE restarting: mount the clone in a throwaway pod and REQUIRE that the
+#     newest complete snapshot on it is that shutdown save
+#  6. replicas: 1, wait for the new pod to exist and be Ready, REQUIRE it loaded
+#     that exact snapshot
+#  7. un-pause Argo
+# Any failure stops with Dragonfly at 0 (before step 6) or running (after),
+# Argo still paused, and a message saying what to check. Re-running resumes:
+# the saved snapshot name is kept in .move-pv-az/<ns>-df-<dragonfly>-0/.
+set -euo pipefail
+REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+if [[ "${SS_INNER:-}" != "1" ]]; then
+  export SS_TIMEOUT_MS="${SS_TIMEOUT_MS:-3600000}"
+  exec "$REPO_ROOT/scripts/ss" "$REPO_ROOT/scripts/move-dragonfly-az" "$@"
+fi
+USAGE="usage: scripts/move-dragonfly-az <namespace> <dragonfly> <argo-app> [target-az]"
+NS="${1:?$USAGE}"
+DF="${2:?$USAGE}"
+APP="${3:?$USAGE}"
+AZ="${4:-ap-southeast-1b}"
+PVC="df-$DF-0"
+POD="$DF-0"
+STATE="$REPO_ROOT/.move-pv-az/$NS-$PVC"
+VERIFY="move-verify-$DF"
+say() { echo "move-dragonfly-az: $*" >&2; }
+die() {
+  echo "move-dragonfly-az: $*" >&2
+  echo "move-dragonfly-az: Argo app $APP is still PAUSED (skip-reconcile); Dragonfly $NS/$DF replicas: $(kubectl -n "$NS" get dragonfly "$DF" -o jsonpath='{.spec.replicas}')" >&2
+  exit 1
+}
+mkdir -p "$STATE"
+
+PV_AZ() {
+  local pv
+  pv="$(kubectl -n "$NS" get pvc "$PVC" -o jsonpath='{.spec.volumeName}')"
+  aws ec2 describe-volumes --volume-ids "$(kubectl get pv "$pv" -o jsonpath='{.spec.csi.volumeHandle}')" \
+    --query 'Volumes[0].AvailabilityZone' --output text
+}
+if [[ ! -f "$STATE/dump" && "$(PV_AZ)" == "$AZ" ]]; then
+  say "$NS/$PVC is already in $AZ: nothing to do"
+  rmdir "$STATE" 2>/dev/null || true
+  exit 0
+fi
+
+# 1. pause Argo
+kubectl -n argocd annotate application "$APP" argocd.argoproj.io/skip-reconcile=true --overwrite >/dev/null
+say "Argo app $APP paused"
+
+# 2 + 3. stop, and capture the shutdown save
+if [[ ! -f "$STATE/dump" ]]; then
+  [[ "$(kubectl -n "$NS" get dragonfly "$DF" -o jsonpath='{.spec.replicas}')" == 1 ]] \
+    || die "$NS/$DF is not at replicas: 1 and no shutdown save is recorded; check by hand"
+  LOG="$STATE/shutdown.log"
+  kubectl -n "$NS" logs -f "$POD" -c dragonfly --since=5s >"$LOG" 2>&1 &
+  LP=$!
+  sleep 3
+  STOP="$(date -u +%Y-%m-%dT%H:%M:%S)"
+  kubectl -n "$NS" patch dragonfly "$DF" --type merge -p '{"spec":{"replicas":0}}' >/dev/null
+  say "replicas: 0 at $STOP; waiting for $POD to stop"
+  kubectl -n "$NS" wait --for=delete "pod/$POD" --timeout=180s >/dev/null || die "$POD did not stop in 3 min"
+  sleep 2
+  kill "$LP" 2>/dev/null || true
+  SAVE="$(grep -oE 'Saving "[^"]*-summary\.dfs" finished' "$LOG" | tail -n 1 || true)"
+  [[ -n "$SAVE" ]] || die "no shutdown save in the log ($LOG): NOT moving. Look at the log; the old volume is untouched."
+  DUMP="$(sed -E 's#.*/(dump-[^"/]*-summary\.dfs)".*#\1#' <<<"$SAVE")"
+  printf '%s\n' "$DUMP" >"$STATE/dump"
+  say "shutdown save: $DUMP"
+fi
+DUMP="$(cat "$STATE/dump")"
+
+# 4. move the claim
+"$REPO_ROOT/scripts/move-pv-az" "$NS" "$PVC" "$AZ" || die "move-pv-az failed (re-run this script to resume)"
+
+# 5. check the clone BEFORE starting Dragonfly
+kubectl -n "$NS" delete pod "$VERIFY" --ignore-not-found --wait=true >/dev/null
+kubectl -n "$NS" create -f - >/dev/null <<EOF
+apiVersion: v1
+kind: Pod
+metadata: { name: $VERIFY, namespace: $NS, labels: { purpose: move-dragonfly-az } }
+spec:
+  restartPolicy: Never
+  # fsGroup like the Dragonfly pod; no readOnly mount: SELinux (Bottlerocket)
+  # only relabels writable mounts. The command only lists files.
+  securityContext: { runAsNonRoot: true, runAsUser: 999, runAsGroup: 999, fsGroup: 999 }
+  containers:
+    - name: ls
+      image: docker.dragonflydb.io/dragonflydb/dragonfly:v2.2.0
+      command: ["sh", "-c", "ls -1 /snap"]
+      volumeMounts: [{ name: snap, mountPath: /snap }]
+      securityContext: { allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: [ALL] } }
+      resources: { requests: { cpu: 5m, memory: 16Mi }, limits: { memory: 32Mi } }
+  volumes: [{ name: snap, persistentVolumeClaim: { claimName: $PVC } }]
+EOF
+PH=""
+for _ in $(seq 1 60); do
+  PH="$(kubectl -n "$NS" get pod "$VERIFY" -o jsonpath='{.status.phase}')"
+  [[ "$PH" == Succeeded || "$PH" == Failed ]] && break
+  sleep 3
+done
+FILES="$(kubectl -n "$NS" logs "$VERIFY" 2>&1 || true)"
+kubectl -n "$NS" delete pod "$VERIFY" --wait=true >/dev/null
+[[ "$PH" == Succeeded ]] || die "could not list the clone ($PH): $FILES"
+NEWEST="$(grep -E '^dump-.*-summary\.dfs$' <<<"$FILES" | sort | tail -n 1 || true)"
+[[ "$NEWEST" == "$DUMP" ]] || die "newest snapshot on the clone is '$NEWEST', expected the shutdown save '$DUMP'; NOT starting Dragonfly"
+say "clone holds the shutdown save as its newest snapshot"
+
+# 6. start, then require the exact snapshot to be loaded
+kubectl -n "$NS" patch dragonfly "$DF" --type merge -p '{"spec":{"replicas":1}}' >/dev/null
+for _ in $(seq 1 60); do
+  [[ -n "$(kubectl -n "$NS" get pod "$POD" --ignore-not-found -o name)" ]] && break
+  sleep 3
+done
+kubectl -n "$NS" wait --for=condition=Ready "pod/$POD" --timeout=300s >/dev/null || die "$POD not Ready in 5 min"
+LOADLOG="$(kubectl -n "$NS" logs "$POD" -c dragonfly | grep -E 'Loading |Load finished' || true)"
+grep -qF "/$DUMP" <<<"$LOADLOG" && grep -q 'Load finished' <<<"$LOADLOG" \
+  || die "$POD did not load $DUMP. Log: $LOADLOG"
+say "$POD loaded $DUMP ($(grep -o 'num keys read: [0-9]*' <<<"$LOADLOG" | tail -n 1)) on $(kubectl -n "$NS" get pod "$POD" -o jsonpath='{.spec.nodeName}')"
+
+# 7. un-pause Argo
+kubectl -n argocd annotate application "$APP" argocd.argoproj.io/skip-reconcile- >/dev/null
+rm -f "$STATE/dump" "$STATE/shutdown.log"
+say "DONE: Argo app $APP resumed. Check it is Synced/Healthy."
