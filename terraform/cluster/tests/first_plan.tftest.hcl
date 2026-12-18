@@ -354,3 +354,25 @@ run "alb_subnet_cidrs_output" {
     error_message = "the ALB (public) subnets moved: update Pii:KnownNetworks in gitops/nitrite/values/zinc.yaml"
   }
 }
+
+# Single AZ (docs/plans/single-az.md): the NAT sits in var.primary_az (1b),
+# next to the nodes, not in the first AZ.
+run "nat_in_primary_az" {
+  command = plan
+  variables {
+    allow_new_generated_secrets = true
+  }
+  assert {
+    condition     = local.primary_az_index == 1 && aws_subnet.public[local.primary_az_index].availability_zone == "ap-southeast-1b"
+    error_message = "the NAT gateway must be in the public subnet of var.primary_az (ap-southeast-1b)"
+  }
+}
+
+run "primary_az_outside_the_vpc_fails" {
+  command = plan
+  variables {
+    allow_new_generated_secrets = true
+    primary_az                  = "ap-southeast-1c"
+  }
+  expect_failures = [aws_nat_gateway.this]
+}

@@ -50,6 +50,12 @@ variable "az_count" {
   }
 }
 
+variable "primary_az" {
+  description = "The ONE AZ that runs everything that costs money per AZ: worker nodes (gitops/platform/nodes), EBS volumes (StorageClass gp3) and the NAT gateway. The second AZ only holds the subnets EKS and the ALB require (free). Owner order 2026-12-18: single AZ, no cross-AZ cost. docs/plans/single-az.md."
+  type        = string
+  default     = "ap-southeast-1b"
+}
+
 variable "public_access_cidrs" {
   description = "CIDRs that may reach the public EKS API endpoint. Auth is still IAM. Narrow to your own IPs when known."
   type        = list(string)

@@ -1,6 +1,13 @@
 # The ONLY workload NodePool (terraform turns the built-in general-purpose pool
 # off). Cheap amd64 on-demand burstable/general types, 2-4 vCPU per node, and a
 # hard cap so a runaway HPA or a bad replica count cannot run up the bill.
+#
+# SINGLE AZ (owner order 2026-12-18, docs/plans/single-az.md): every node in
+# ap-southeast-1b, where the volumes are (StorageClass gp3 allows only 1b), so
+# nothing pays cross-AZ transfer. = terraform/cluster var.primary_az.
+# Auto Mode's built-in "system" pool cannot be edited (AWS: enable/disable
+# only); weight 100 makes Karpenter always try THIS pool first, and the only
+# pods that tolerate the system pool's taint (Argo CD) are pinned to 1b.
 apiVersion: karpenter.sh/v1
 kind: NodePool
 metadata:
@@ -9,6 +16,7 @@ metadata:
     durian.cloud/landscape: raichu
     durian.cloud/cluster: raichu-emerald
 spec:
+  weight: 100 # tried before the built-in "system" pool (weight is not a drift field)
   template:
     metadata:
       labels:
@@ -20,6 +28,11 @@ spec:
         name: default
       expireAfter: 480h # Auto Mode maximum is 21 days; rotate a bit sooner
       requirements:
+        # Single AZ. Nodes elsewhere drift and are replaced here (after their
+        # volumes moved: docs/plans/single-az.md rollout).
+        - key: topology.kubernetes.io/zone
+          operator: In
+          values: ["ap-southeast-1b"]
         - key: eks.amazonaws.com/instance-category
           operator: In
           values: ["t", "m", "c"]

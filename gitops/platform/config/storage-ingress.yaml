@@ -1,12 +1,21 @@
 # Default block storage for Auto Mode's built-in EBS CSI driver.
+# SINGLE AZ (docs/plans/single-az.md): new volumes only in ap-southeast-1b, the
+# nodes' AZ (gitops/platform/nodes). A StorageClass is immutable, so Argo
+# deletes and re-creates it to change it (Replace + Force); existing volumes
+# and claims are not touched by that.
 apiVersion: storage.k8s.io/v1
 kind: StorageClass
 metadata:
   name: gp3
   annotations:
     storageclass.kubernetes.io/is-default-class: "true"
+    argocd.argoproj.io/sync-options: Replace=true,Force=true
 provisioner: ebs.csi.eks.amazonaws.com
 volumeBindingMode: WaitForFirstConsumer
+allowedTopologies:
+  - matchLabelExpressions:
+      - key: topology.kubernetes.io/zone
+        values: ["ap-southeast-1b"]
 allowVolumeExpansion: true
 reclaimPolicy: Delete
 parameters:

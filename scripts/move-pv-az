@@ -1,0 +1,149 @@
+#!/usr/bin/env bash
+# Move ONE EBS-backed PVC to another AZ with no data loss, by cloning its volume:
+#   EBS snapshot -> new volume in the target AZ -> static PV pre-bound to the
+#   SAME PVC name -> PVC recreated (same name, labels, annotations, owners).
+# The workload keeps its PVC name, so CNPG / StatefulSets pick it up unchanged.
+#
+#   scripts/move-pv-az <namespace> <pvc> [target-az]      (default ap-southeast-1b)
+#
+# STOP THE WORKLOAD FIRST: no pod may mount the PVC (the script refuses, then
+# waits for the EBS detach). How, per kind (docs/plans/single-az.md):
+#   CNPG       kubectl -n <ns> annotate cluster <name> cnpg.io/hibernation=on
+#   Dragonfly  Argo skip-reconcile on the data app, then the Dragonfly CR replicas: 0
+#
+# Nothing is deleted for good: the old PV is set to Retain (its EBS volume
+# stays), and the snapshot stays. The script prints the rollback and the
+# cleanup commands at the end.
+set -euo pipefail
+REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+if [[ "${SS_INNER:-}" != "1" ]]; then
+  exec "$REPO_ROOT/scripts/ss" "$REPO_ROOT/scripts/move-pv-az" "$@"
+fi
+
+NS="${1:?usage: scripts/move-pv-az <namespace> <pvc> [target-az]}"
+PVC="${2:?usage: scripts/move-pv-az <namespace> <pvc> [target-az]}"
+AZ="${3:-ap-southeast-1b}"
+die() { echo "move-pv-az: $*" >&2; exit 1; }
+say() { echo "move-pv-az: $*" >&2; }
+
+PVC_JSON="$(kubectl -n "$NS" get pvc "$PVC" -o json)"
+[[ "$(jq -r .status.phase <<<"$PVC_JSON")" == "Bound" ]] || die "$NS/$PVC is not Bound"
+OLD_PV="$(jq -r .spec.volumeName <<<"$PVC_JSON")"
+PV_JSON="$(kubectl get pv "$OLD_PV" -o json)"
+[[ "$(jq -r '.spec.csi.driver // ""' <<<"$PV_JSON")" == ebs.csi* ]] || die "$OLD_PV is not an EBS CSI volume"
+OLD_VOL="$(jq -r .spec.csi.volumeHandle <<<"$PV_JSON")"
+OLD_AZ="$(jq -r '[.spec.nodeAffinity.required.nodeSelectorTerms[].matchExpressions[]
+  | select(.key == "topology.kubernetes.io/zone" or .key == "topology.ebs.csi.aws.com/zone") | .values[0]][0] // ""' <<<"$PV_JSON")"
+[[ -n "$OLD_AZ" ]] || die "cannot read the zone of $OLD_PV"
+if [[ "$OLD_AZ" == "$AZ" ]]; then
+  say "$NS/$PVC is already in $AZ ($OLD_PV): nothing to do"
+  exit 0
+fi
+say "$NS/$PVC: $OLD_PV ($OLD_VOL, $OLD_AZ) -> $AZ"
+
+# 1. Nobody may use it: a running pod means the snapshot would miss writes.
+USERS="$(kubectl -n "$NS" get pods -o json | jq -r --arg c "$PVC" \
+  '.items[] | select(any(.spec.volumes[]?; .persistentVolumeClaim.claimName == $c)) | .metadata.name')"
+[[ -z "$USERS" ]] || die "pods still mount $PVC: $USERS (stop the workload first)"
+for _ in $(seq 1 60); do
+  ATT="$(kubectl get volumeattachments -o json | jq -r --arg pv "$OLD_PV" \
+    '[.items[] | select(.spec.source.persistentVolumeName == $pv)] | length')"
+  [[ "$ATT" == "0" ]] && break
+  sleep 5
+done
+[[ "$ATT" == "0" ]] || die "$OLD_PV is still attached after 5 min"
+
+# 2. Keep the old volume whatever happens next.
+kubectl patch pv "$OLD_PV" -p '{"spec":{"persistentVolumeReclaimPolicy":"Retain"}}' >/dev/null
+say "old PV set to Retain"
+
+# 3. Snapshot (the volume is detached, so this is a clean copy).
+SNAP="$(aws ec2 create-snapshot --volume-id "$OLD_VOL" \
+  --description "move-pv-az $NS/$PVC $OLD_AZ->$AZ" \
+  --tag-specifications "ResourceType=snapshot,Tags=[{Key=Name,Value=move-pv-az-$NS-$PVC},{Key=eks:eks-cluster-name,Value=raichu-emerald}]" \
+  --query SnapshotId --output text)"
+say "snapshot $SNAP: waiting for it to complete"
+for _ in $(seq 1 120); do
+  STATE="$(aws ec2 describe-snapshots --snapshot-ids "$SNAP" --query 'Snapshots[0].State' --output text)"
+  [[ "$STATE" == completed ]] && break
+  [[ "$STATE" == error ]] && die "snapshot $SNAP failed"
+  sleep 10
+done
+[[ "$STATE" == completed ]] || die "snapshot $SNAP not complete after 20 min"
+
+# 4. New volume in the target AZ, same type/IOPS/throughput, same tags (the Auto
+#    Mode EBS driver only attaches volumes tagged eks:eks-cluster-name).
+SHORT="${AZ##*-}" # ap-southeast-1b -> 1b
+NEW_PV="$NS-$PVC-$SHORT"
+VOL_JSON="$(aws ec2 describe-volumes --volume-ids "$OLD_VOL" --query 'Volumes[0]' --output json)"
+TAGS="$(jq -c --arg pv "$NEW_PV" '[.Tags[] | select(.Key | startswith("aws:") | not)
+  | if .Key == "Name" then .Value = "raichu-emerald-dynamic-" + $pv
+    elif .Key == "CSIVolumeName" or .Key == "kubernetes.io/created-for/pv/name" then .Value = $pv
+    else . end]' <<<"$VOL_JSON")"
+TYPE="$(jq -r .VolumeType <<<"$VOL_JSON")"
+EXTRA=()
+if [[ "$TYPE" == gp3 || "$TYPE" == io1 || "$TYPE" == io2 ]]; then
+  EXTRA+=(--iops "$(jq -r .Iops <<<"$VOL_JSON")")
+fi
+if [[ "$TYPE" == gp3 ]]; then
+  EXTRA+=(--throughput "$(jq -r .Throughput <<<"$VOL_JSON")")
+fi
+NEW_VOL="$(aws ec2 create-volume --availability-zone "$AZ" --snapshot-id "$SNAP" \
+  --volume-type "$TYPE" ${EXTRA[@]+"${EXTRA[@]}"} \
+  --tag-specifications "$(jq -c '[{ResourceType: "volume", Tags: .}]' <<<"$TAGS")" \
+  --query VolumeId --output text)"
+say "new volume $NEW_VOL in $AZ: waiting for it"
+aws ec2 wait volume-available --volume-ids "$NEW_VOL"
+
+# 5. Static PV, pre-bound to <ns>/<pvc> (a PVC of that name binds ONLY to it).
+jq --arg name "$NEW_PV" --arg vol "$NEW_VOL" --arg az "$AZ" --arg ns "$NS" --arg pvc "$PVC" --arg old "$OLD_PV" '{
+  apiVersion: "v1", kind: "PersistentVolume",
+  metadata: {
+    name: $name,
+    annotations: {
+      "pv.kubernetes.io/provisioned-by": .spec.csi.driver,
+      "durian.cloud/moved-from": ($old + " (" + .spec.csi.volumeHandle + ")")
+    }
+  },
+  spec: (.spec
+    | .csi.volumeHandle = $vol
+    | .claimRef = {apiVersion: "v1", kind: "PersistentVolumeClaim", namespace: $ns, name: $pvc}
+    | .persistentVolumeReclaimPolicy = "Delete"
+    | .nodeAffinity.required.nodeSelectorTerms |= map(.matchExpressions |= map(
+        if (.key == "topology.kubernetes.io/zone" or .key == "topology.ebs.csi.aws.com/zone")
+        then .values = [$az] else . end)))
+}' <<<"$PV_JSON" | kubectl create -f - >/dev/null
+say "PV $NEW_PV created (pre-bound to $NS/$PVC)"
+
+# 6. Swap the PVC: same name, labels, annotations and owners; new volumeName.
+NEW_PVC="$(jq --arg pv "$NEW_PV" '{
+  apiVersion: "v1", kind: "PersistentVolumeClaim",
+  metadata: (.metadata | {name, namespace, labels, ownerReferences,
+    annotations: ((.annotations // {}) | with_entries(select(.key
+      | test("^pv\\.kubernetes\\.io/|^volume\\.kubernetes\\.io/selected-node$") | not)))}
+    | with_entries(select(.value != null))),
+  spec: (.spec | {accessModes, resources, storageClassName, volumeMode} | .volumeName = $pv)
+}' <<<"$PVC_JSON")"
+kubectl -n "$NS" delete pvc "$PVC" --wait=true --timeout=120s >/dev/null
+if ! kubectl create -f - >/dev/null 2>&1 <<<"$NEW_PVC"; then
+  # A StatefulSet may have re-made it first; the pre-bound PV still wins.
+  [[ "$(kubectl -n "$NS" get pvc "$PVC" -o jsonpath='{.spec.volumeName}')" =~ ^($NEW_PV)?$ ]] \
+    || die "$NS/$PVC was re-created bound to another volume"
+fi
+for _ in $(seq 1 30); do
+  PHASE="$(kubectl -n "$NS" get pvc "$PVC" -o jsonpath='{.status.phase}/{.spec.volumeName}')"
+  [[ "$PHASE" == "Bound/$NEW_PV" ]] && break
+  sleep 2
+done
+[[ "$PHASE" == "Bound/$NEW_PV" ]] || die "$NS/$PVC is $PHASE, expected Bound/$NEW_PV"
+say "DONE: $NS/$PVC is Bound to $NEW_PV ($NEW_VOL, $AZ). Start the workload again."
+cat >&2 <<EOF
+
+Rollback (before cleanup; workload stopped again):
+  kubectl -n $NS delete pvc $PVC && kubectl patch pv $OLD_PV --type json -p '[{"op":"remove","path":"/spec/claimRef/uid"},{"op":"remove","path":"/spec/claimRef/resourceVersion"}]'
+  then re-create the PVC with spec.volumeName: $OLD_PV
+Cleanup (after the workload is verified on the new volume):
+  scripts/ss kubectl delete pv $OLD_PV
+  scripts/ss aws ec2 delete-volume --volume-id $OLD_VOL
+  scripts/ss aws ec2 delete-snapshot --snapshot-id $SNAP
+EOF

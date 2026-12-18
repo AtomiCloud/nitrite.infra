@@ -1,5 +1,8 @@
 # VPC: 2 AZs, public + private subnets, ONE NAT gateway (accepted cost cut:
 # if its AZ fails, private subnets in the other AZ lose egress until it returns).
+# SINGLE AZ (owner order 2026-12-18, docs/plans/single-az.md): EKS and the ALB
+# need subnets in 2 AZs (free), but nodes, volumes and the NAT all live in
+# var.primary_az, so no traffic crosses an AZ (cross-AZ = $0.01/GB each way).
 
 resource "aws_vpc" "this" {
   cidr_block           = var.vpc_cidr
@@ -50,12 +53,22 @@ resource "aws_eip" "nat" {
   depends_on = [aws_internet_gateway.this]
 }
 
+# In the primary AZ, next to the nodes. Moving it REPLACES the gateway
+# (destroy, then create): ~2-5 min with no internet egress from the pods. The
+# EIP is kept, so the egress IP does not change.
 resource "aws_nat_gateway" "this" {
   allocation_id = aws_eip.nat.id
-  subnet_id     = aws_subnet.public[0].id
+  subnet_id     = aws_subnet.public[local.primary_az_index].id
   tags          = { Name = local.cluster_name }
 
   depends_on = [aws_internet_gateway.this]
+
+  lifecycle {
+    precondition {
+      condition     = contains(local.azs, var.primary_az)
+      error_message = "var.primary_az must be one of the VPC's AZs (local.azs)."
+    }
+  }
 }
 
 resource "aws_route_table" "public" {
