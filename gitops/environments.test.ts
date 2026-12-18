@@ -510,20 +510,16 @@ describe.skipIf(!R || !existsSync(join(R ?? '', 'staging')))('rendered envs', ()
     expect(es.spec.secretStoreRef.name).toBe('aws-ssm-staging');
   });
 
-  // zinc's Logto user deletion (nitrite-zinc app): staging first, prod off until the owner approves the batch.
-  test('ZINC_APP: on for staging (seed + provisioner), absent in prod (= off: no role, app or key)', () => {
+  // zinc's Logto user deletion (nitrite-zinc app): on in both envs (prod enabled with the owner's batch).
+  test('ZINC_APP: on in both envs (seed + provisioner)', () => {
     const docs = (env: 'prod' | 'staging') => rendered(env).filter((r) => r.app.endsWith('-lithium.yaml')).flatMap((r) => docsOf(r.text));
     const jobEnv = (env: 'prod' | 'staging', job: string) => {
       const j = docs(env).find((d: any) => d?.kind === 'Job' && d.metadata.name === job);
       return Object.fromEntries(j.spec.template.spec.containers[0].env.map((e: any) => [e.name, e.value]));
     };
     for (const job of ['lithium-provisioner', 'lithium-logto-apps-seed']) {
-      expect({ job, prod: jobEnv('prod', job).ZINC_APP, staging: jobEnv('staging', job).ZINC_APP }).toEqual({ job, prod: undefined, staging: 'on' });
+      expect({ job, prod: jobEnv('prod', job).ZINC_APP, staging: jobEnv('staging', job).ZINC_APP }).toEqual({ job, prod: 'on', staging: 'on' });
     }
-    // and no prod consumer (ExternalSecret) reads the new keys yet
-    const prodEs = rendered('prod').flatMap((r) => docsOf(r.text)).filter((d: any) => d?.kind === 'ExternalSecret');
-    expect(prodEs.length).toBeGreaterThan(0);
-    expect(prodEs.filter((d: any) => JSON.stringify(d).includes('ZINC_CLIENT_')).map((d: any) => d.metadata.name)).toEqual([]);
   });
 
   test('every namespaced object sits in its env namespace', () => {

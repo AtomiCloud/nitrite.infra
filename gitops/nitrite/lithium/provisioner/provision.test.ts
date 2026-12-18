@@ -880,7 +880,7 @@ describe('email sign-up (EMAIL=ses)', () => {
   });
 });
 
-describe('ZINC_APP (staging on, prod off until the owner approves the batch)', () => {
+describe('ZINC_APP (on in both envs via the Jobs; off = the default)', () => {
   test('off: no zinc role, no nitrite-zinc app, no ZINC_* creds; a rerun writes nothing', async () => {
     const f = new FakeLogto();
     const creds = await reconcile(new Logto('http://l', 'mgmt-token', f.fetch as any), WANT_NO_ZINC, () => {});

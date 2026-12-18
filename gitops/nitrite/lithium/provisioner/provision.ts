@@ -214,7 +214,7 @@ export function desired(
   opts: { mgmtResource?: string; zincApp?: boolean } = {},
 ): Desired {
   const mgmtResource = opts.mgmtResource ?? DEFAULT_MGMT_RESOURCE;
-  // ZINC_APP=on: the zinc-user-delete role + nitrite-zinc app. Off (the default, prod for now):
+  // ZINC_APP=on: the zinc-user-delete role + nitrite-zinc app. Off (the default):
   // neither is touched and ZINC_CLIENT_* never appear in the Secret, so the run is a no-op.
   const zinc = opts.zincApp === true;
   const site = siteUrl.replace(/\/+$/, '');

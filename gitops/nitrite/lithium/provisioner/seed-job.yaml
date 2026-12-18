@@ -49,6 +49,7 @@ spec:
           command: ["bun", "/provisioner/provision.ts", "seed"]
           env:
             - { name: TARGET_SECRET, value: nitrite-logto-apps }
+            - { name: ZINC_APP, value: "on" } # also seeds ZINC_CLIENT_* (must match the provisioner Job)
             - { name: HOME, value: /tmp }
             - { name: BUN_RUNTIME_TRANSPILER_CACHE_PATH, value: "0" }
             - { name: DO_NOT_TRACK, value: "1" }
