@@ -393,7 +393,7 @@ describe.skipIf(!R || !existsSync(join(R ?? '', 'staging')))('rendered envs', ()
   });
 
   // Email sign-up (RUNBOOK "Email (SES)"): staging first (connector only), prod off.
-  test('email sign-up: staging EMAIL=connector from the staging SSM tree; prod EMAIL=off', () => {
+  test('email sign-up: staging EMAIL=connector from the staging SSM tree; prod renders NO email bits', () => {
     const docs = (env: 'prod' | 'staging') => rendered(env).filter((r) => r.app.endsWith('-lithium.yaml')).flatMap((r) => docsOf(r.text));
     const env_ = (env: 'prod' | 'staging') => {
       const job = docs(env).find((d: any) => d?.kind === 'Job' && d.metadata.name === 'lithium-provisioner');
@@ -401,21 +401,19 @@ describe.skipIf(!R || !existsSync(join(R ?? '', 'staging')))('rendered envs', ()
     };
     const p = env_('prod');
     const s = env_('staging');
-    expect({ prod: p.EMAIL, staging: s.EMAIL }).toEqual({ prod: 'off', staging: 'connector' });
-    for (const e of [p, s]) {
-      expect(e.EMAIL_FROM).toBe('noreply@snatcherseal.com'); // the only From IAM allows (terraform ses.tf)
-      expect(e.SES_ACCESS_KEY_ID.secretKeyRef).toEqual({ name: 'lithium-email', key: 'SES_ACCESS_KEY_ID', optional: true });
-      expect(e.SES_SECRET_ACCESS_KEY.secretKeyRef).toEqual({ name: 'lithium-email', key: 'SES_SECRET_ACCESS_KEY', optional: true });
-    }
+    expect({ prod: p.EMAIL, staging: s.EMAIL }).toEqual({ prod: undefined, staging: 'connector' });
+    expect([p.SES_ACCESS_KEY_ID, p.SES_SECRET_ACCESS_KEY, p.EMAIL_FROM]).toEqual([undefined, undefined, undefined]);
+    expect(s.EMAIL_FROM).toBe('noreply@snatcherseal.com'); // the only From IAM allows (terraform ses.tf)
+    expect(s.SES_ACCESS_KEY_ID.secretKeyRef).toEqual({ name: 'lithium-email', key: 'SES_ACCESS_KEY_ID', optional: true });
+    expect(s.SES_SECRET_ACCESS_KEY.secretKeyRef).toEqual({ name: 'lithium-email', key: 'SES_SECRET_ACCESS_KEY', optional: true });
     // zinc's per-message sender = the same IAM-pinned address
     for (const env of ['prod', 'staging'] as const) {
       const z = rendered(env).filter((r) => r.app.endsWith('-zinc.yaml')).map((r) => r.text).join('\n');
       expect({ env, sender: z.includes('SenderEmail: noreply@snatcherseal.com') }).toEqual({ env, sender: true });
     }
-    for (const env of ['prod', 'staging'] as const) {
-      const es = docs(env).find((d: any) => d?.kind === 'ExternalSecret' && d.metadata.name === 'lithium-email');
-      expect(es.spec.secretStoreRef.name).toBe(env === 'prod' ? 'aws-ssm' : 'aws-ssm-staging');
-    }
+    expect(docs('prod').some((d: any) => d?.kind === 'ExternalSecret' && d.metadata.name === 'lithium-email')).toBe(false);
+    const es = docs('staging').find((d: any) => d?.kind === 'ExternalSecret' && d.metadata.name === 'lithium-email');
+    expect(es.spec.secretStoreRef.name).toBe('aws-ssm-staging');
   });
 
   test('every namespaced object sits in its env namespace', () => {
@@ -435,7 +433,7 @@ describe.skipIf(!R || !existsSync(join(R ?? '', 'staging')))('rendered envs', ()
     expect(hosts('prod').some((h) => h.includes('staging'))).toBe(false);
   });
 
-  test('same objects in both envs, except: no backups and no www redirect in staging', () => {
+  test('same objects in both envs, except: no backups and no www redirect in staging; Logto SES key staging-only until prod email', () => {
     const ids = (env: 'prod' | 'staging') =>
       new Set(
         rendered(env).flatMap(({ text }) =>
@@ -445,7 +443,8 @@ describe.skipIf(!R || !existsSync(join(R ?? '', 'staging')))('rendered envs', ()
       );
     const p = ids('prod');
     const s = ids('staging');
-    expect([...s].filter((x) => !p.has(x))).toEqual([]);
+    // lithium-email: staging only until prod email is turned on (its own PR adds it to prod)
+    expect([...s].filter((x) => !p.has(x))).toEqual(['ExternalSecret/lithium-email']);
     expect([...p].filter((x) => !s.has(x)).sort()).toEqual([
       'Ingress/nitrite-argon-redirect',
       'ObjectStore/lithium-maindb',

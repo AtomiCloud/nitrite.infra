@@ -2,7 +2,6 @@
 # Argo CD builds this directory with kustomize because this file exists.
 #
 #   connect-grant.yaml       Sync hook, wave 5: CONNECT for Logto's tenant roles
-#   email-externalsecret     wave -1: Logto's SES send key (SSM) for the provisioner
 #   provisioner/seed-job     Sync hook, wave -1: creates Secret nitrite-logto-apps
 #                            with "__UNSET__" placeholders IF MISSING (Argo never
 #                            renders that Secret, so a sync can't reset it)
@@ -14,7 +13,6 @@ kind: Kustomization
 namespace: nitrite
 resources:
   - connect-grant.yaml
-  - email-externalsecret.yaml
   - provisioner/rbac.yaml
   - provisioner/seed-job.yaml
   - provisioner/job.yaml

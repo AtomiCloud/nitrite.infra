@@ -521,7 +521,7 @@ as `noreply@snatcherseal.com` (IAM allows no other From).
 | MAIL FROM `mail.snatcherseal.com` (MX → `feedback-smtp.ap-southeast-1.amazonses.com`, SPF `include:amazonses.com`) | `ses.tf`, Cloudflare | SPF passes AND aligns (DMARC) without touching the apex |
 | DMARC `_dmarc.snatcherseal.com` `p=none` | `ses.tf`, Cloudflare | report-only, never blocks mail. `dmarc_rua` adds a report mailbox |
 | **Lark** (apex MX + apex SPF `include:spf.onlarksuite.com`) | Cloudflare, by hand | **untouched**: inbound mail and Lark's own sending keep working |
-| Logto SES key (IAM user `raichu-emerald-lithium-ses[-staging]`, send-only) | `ses.tf` → SSM `<prefix>/lithium/SES_*` → ExternalSecret `lithium-email` → `lithium-provisioner` | the ONE AWS key in the cluster: Logto's SES connector takes no default credential chain. Not in SOPS (a rebuild makes a new one) |
+| Logto SES key (IAM user `raichu-emerald-lithium-ses[-staging]`, send-only) | `ses.tf` → SSM `<prefix>/lithium/SES_*` → ExternalSecret `lithium-email` (staging overlay only until prod email is on) → `lithium-provisioner` | the ONE AWS key in the cluster: Logto's SES connector takes no default credential chain. Not in SOPS (a rebuild makes a new one) |
 | zinc | Pod Identity (roles `zinc_api[_staging]`, `ses:SendEmail` From-pinned) | no key. Needs the zinc SES transport (zinc PR) + its config; `Notification.Enabled` stays **false on prod** |
 
 `EMAIL` (provisioner Job env, per env): `off` = Logto's connectors and sign-up methods are not

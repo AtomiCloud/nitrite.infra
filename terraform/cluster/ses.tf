@@ -153,7 +153,7 @@ resource "aws_sesv2_email_identity" "sandbox_recipient" {
 
 # ---------------------------------------------------------------- Logto key
 # One IAM user + key per env in var.email_envs. The key goes to SSM (below),
-# then ExternalSecret lithium-email (gitops/nitrite/lithium) -> the
+# then ExternalSecret lithium-email (staging: gitops/nitrite-staging/lithium; prod: added with prod email) -> the
 # lithium-provisioner Job, which writes it into Logto's SES connector.
 # Not in SOPS / derived.sops.yaml on purpose: it is not data. A rebuild makes a
 # new key and the provisioner hands it to Logto.
@@ -197,9 +197,9 @@ resource "aws_iam_access_key" "logto_ses" {
   user     = aws_iam_user.logto_ses[each.key].name
 }
 
-# Both envs ALWAYS have the two parameters, so ExternalSecret lithium-email is
-# healthy everywhere; an env not in email_envs holds "__UNSET__" and its
-# provisioner must stay EMAIL=off there (connector/ses FAIL without a key).
+# Both envs ALWAYS have the two parameters (an env not in email_envs holds
+# "__UNSET__"), so a lithium-email ExternalSecret is healthy wherever it is
+# rendered (staging now, prod with prod email). connector/ses FAIL without a key.
 resource "aws_ssm_parameter" "logto_ses" {
   for_each = {
     for p in setproduct(["prod", "staging"], ["SES_ACCESS_KEY_ID", "SES_SECRET_ACCESS_KEY"]) : "${p[0]}:${p[1]}" => { env = p[0], key = p[1] }
