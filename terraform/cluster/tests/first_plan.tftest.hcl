@@ -46,8 +46,8 @@ run "first_build_plans" {
     error_message = "staging params go under /nitrite-staging/raichu, prod ones stay under /nitrite/raichu"
   }
   assert {
-    condition     = length(aws_ssm_parameter.generated) == 8 && aws_ssm_parameter.generated["staging:zinc/ATOMI_Encryption__Secret"].name == "/nitrite-staging/raichu/zinc/ATOMI_Encryption__Secret" && aws_ssm_parameter.generated["zinc/ATOMI_Encryption__Secret"].name == "/nitrite/raichu/zinc/ATOMI_Encryption__Secret"
-    error_message = "staging has its OWN 4 generated keys; the prod keys keep their names (and addresses)"
+    condition     = length(aws_ssm_parameter.generated) == 10 && aws_ssm_parameter.generated["staging:zinc/ATOMI_Encryption__Secret"].name == "/nitrite-staging/raichu/zinc/ATOMI_Encryption__Secret" && aws_ssm_parameter.generated["zinc/ATOMI_Encryption__Secret"].name == "/nitrite/raichu/zinc/ATOMI_Encryption__Secret"
+    error_message = "staging has its OWN 5 generated keys; the prod keys keep their names (and addresses)"
   }
   assert {
     condition     = aws_acm_certificate.brand.domain_name == "snatcherseal.com" && toset(aws_acm_certificate.brand.subject_alternative_names) == toset(["www.snatcherseal.com", "auth.snatcherseal.com", "api.snatcherseal.com"])
@@ -116,9 +116,9 @@ run "rotation_of_one_key_plans" {
   variables {
     rotate_generated_secrets = ["argon/LOGTO_COOKIE_SECRET"]
     derived_secrets = {
-      zinc          = { encryption_secret = "a0000000000000000000000000000000", email_token_key = "b0000000000000000000000000000000" }
+      zinc          = { encryption_secret = "a0000000000000000000000000000000", email_token_key = "b0000000000000000000000000000000", pii_reference_key = "p000000000000000000000000000000000000000000000000000000000000000" }
       tin           = { encryptor_key = "c0000000000000000000000000000000" }
-      staging_zinc  = { encryption_secret = "e0000000000000000000000000000000", email_token_key = "f0000000000000000000000000000000" }
+      staging_zinc  = { encryption_secret = "e0000000000000000000000000000000", email_token_key = "f0000000000000000000000000000000", pii_reference_key = "q000000000000000000000000000000000000000000000000000000000000000" }
       staging_tin   = { encryptor_key = "g0000000000000000000000000000000" }
       staging_argon = { logto_cookie_secret = "h00000000000000000000000000000000000000000000000" }
     }
@@ -142,10 +142,10 @@ run "restore_with_derived_plans" {
   command = plan
   variables {
     derived_secrets = {
-      zinc          = { encryption_secret = "a0000000000000000000000000000000", email_token_key = "b0000000000000000000000000000000" }
+      zinc          = { encryption_secret = "a0000000000000000000000000000000", email_token_key = "b0000000000000000000000000000000", pii_reference_key = "p000000000000000000000000000000000000000000000000000000000000000" }
       tin           = { encryptor_key = "c0000000000000000000000000000000" }
       argon         = { logto_cookie_secret = "d00000000000000000000000000000000000000000000000" }
-      staging_zinc  = { encryption_secret = "e0000000000000000000000000000000", email_token_key = "f0000000000000000000000000000000" }
+      staging_zinc  = { encryption_secret = "e0000000000000000000000000000000", email_token_key = "f0000000000000000000000000000000", pii_reference_key = "q000000000000000000000000000000000000000000000000000000000000000" }
       staging_tin   = { encryptor_key = "g0000000000000000000000000000000" }
       staging_argon = { logto_cookie_secret = "h00000000000000000000000000000000000000000000000" }
     }
@@ -278,4 +278,79 @@ run "prod_ktmb_same_as_staging_fails" {
     ktmb_prod_password          = "other-pw"
   }
   expect_failures = [aws_ssm_parameter.user]
+}
+
+# zinc PR 36: Pii:ReferenceKey added to RUNNING envs. derived.sops.yaml and SSM
+# hold the 8 older keys; the 2 PII keys (prod + staging) are new. The apply needs
+# allow_new_generated_secrets=true once, mints ONLY those 2, and every live key
+# keeps its derived value.
+run "adding_pii_reference_key_needs_the_explicit_flag" {
+  command = plan
+  variables {
+    derived_secrets = {
+      zinc          = { encryption_secret = "a0000000000000000000000000000000", email_token_key = "b0000000000000000000000000000000" }
+      tin           = { encryptor_key = "c0000000000000000000000000000000" }
+      argon         = { logto_cookie_secret = "d00000000000000000000000000000000000000000000000" }
+      staging_zinc  = { encryption_secret = "e0000000000000000000000000000000", email_token_key = "f0000000000000000000000000000000" }
+      staging_tin   = { encryptor_key = "g0000000000000000000000000000000" }
+      staging_argon = { logto_cookie_secret = "h00000000000000000000000000000000000000000000000" }
+    }
+  }
+  override_data {
+    target = data.aws_ssm_parameters_by_path.existing
+    values = { names = ["/nitrite/raichu/zinc/ATOMI_Encryption__Secret", "/nitrite/raichu/zinc/ATOMI_Payment__Card__EmailTokenKey", "/nitrite/raichu/tin/ATOMI_ENCRYPTOR__KEY", "/nitrite/raichu/argon/LOGTO_COOKIE_SECRET"] }
+  }
+  override_data {
+    target = data.aws_ssm_parameters_by_path.existing_staging
+    values = { names = ["/nitrite-staging/raichu/zinc/ATOMI_Encryption__Secret", "/nitrite-staging/raichu/zinc/ATOMI_Payment__Card__EmailTokenKey", "/nitrite-staging/raichu/tin/ATOMI_ENCRYPTOR__KEY", "/nitrite-staging/raichu/argon/LOGTO_COOKIE_SECRET"] }
+  }
+  expect_failures = [aws_ssm_parameter.generated]
+}
+
+run "adding_pii_reference_key_with_the_flag_keeps_live_keys" {
+  command = plan
+  variables {
+    allow_new_generated_secrets = true
+    derived_secrets = {
+      zinc          = { encryption_secret = "a0000000000000000000000000000000", email_token_key = "b0000000000000000000000000000000" }
+      tin           = { encryptor_key = "c0000000000000000000000000000000" }
+      argon         = { logto_cookie_secret = "d00000000000000000000000000000000000000000000000" }
+      staging_zinc  = { encryption_secret = "e0000000000000000000000000000000", email_token_key = "f0000000000000000000000000000000" }
+      staging_tin   = { encryptor_key = "g0000000000000000000000000000000" }
+      staging_argon = { logto_cookie_secret = "h00000000000000000000000000000000000000000000000" }
+    }
+  }
+  override_data {
+    target = data.aws_ssm_parameters_by_path.existing
+    values = { names = ["/nitrite/raichu/zinc/ATOMI_Encryption__Secret", "/nitrite/raichu/zinc/ATOMI_Payment__Card__EmailTokenKey", "/nitrite/raichu/tin/ATOMI_ENCRYPTOR__KEY", "/nitrite/raichu/argon/LOGTO_COOKIE_SECRET"] }
+  }
+  override_data {
+    target = data.aws_ssm_parameters_by_path.existing_staging
+    values = { names = ["/nitrite-staging/raichu/zinc/ATOMI_Encryption__Secret", "/nitrite-staging/raichu/zinc/ATOMI_Payment__Card__EmailTokenKey", "/nitrite-staging/raichu/tin/ATOMI_ENCRYPTOR__KEY", "/nitrite-staging/raichu/argon/LOGTO_COOKIE_SECRET"] }
+  }
+  assert {
+    condition     = nonsensitive(aws_ssm_parameter.generated["zinc/ATOMI_Encryption__Secret"].value) == "a0000000000000000000000000000000" && nonsensitive(aws_ssm_parameter.generated["staging:zinc/ATOMI_Encryption__Secret"].value) == "e0000000000000000000000000000000"
+    error_message = "live zinc data keys must come from derived.sops.yaml, never a new value"
+  }
+  assert {
+    condition     = aws_ssm_parameter.generated["zinc/ATOMI_Pii__ReferenceKey"].name == "/nitrite/raichu/zinc/ATOMI_Pii__ReferenceKey" && aws_ssm_parameter.generated["staging:zinc/ATOMI_Pii__ReferenceKey"].name == "/nitrite-staging/raichu/zinc/ATOMI_Pii__ReferenceKey"
+    error_message = "the PII reference key lands at the path the zinc ExternalSecret reads, per env"
+  }
+  assert {
+    condition     = random_password.generated["zinc/ATOMI_Pii__ReferenceKey"].length >= 64 && random_password.generated["staging:zinc/ATOMI_Pii__ReferenceKey"].length >= 64
+    error_message = "Pii:ReferenceKey needs >= 32 random bytes (64 alphanumerics)"
+  }
+}
+
+# Pii:KnownNetworks in gitops/nitrite/values/zinc.yaml must equal these
+# (gitops/environments.test.ts recomputes them from variables.tf).
+run "alb_subnet_cidrs_output" {
+  command = plan
+  variables {
+    allow_new_generated_secrets = true
+  }
+  assert {
+    condition     = output.alb_subnet_cidrs == ["10.80.0.0/24", "10.80.1.0/24"]
+    error_message = "the ALB (public) subnets moved: update Pii:KnownNetworks in gitops/nitrite/values/zinc.yaml"
+  }
 }

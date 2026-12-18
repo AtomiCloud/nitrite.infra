@@ -11,7 +11,7 @@
 #      rebuild or a move reuses the SAME keys (losing the zinc key loses data).
 
 variable "derived_secrets" {
-  description = "MACHINE secrets from SOPS secrets/derived.sops.yaml (TF_VAR_derived_secrets, set by scripts/secrets/tfenv.ts). Empty = use the random values. Shape: {zinc = {encryption_secret, email_token_key}, tin = {encryptor_key}, argon = {logto_cookie_secret}} and the same under staging_zinc / staging_tin / staging_argon."
+  description = "MACHINE secrets from SOPS secrets/derived.sops.yaml (TF_VAR_derived_secrets, set by scripts/secrets/tfenv.ts). Empty = use the random values. Shape: {zinc = {encryption_secret, email_token_key, pii_reference_key}, tin = {encryptor_key}, argon = {logto_cookie_secret}} and the same under staging_zinc / staging_tin / staging_argon."
   type        = map(map(string))
   default     = {}
   sensitive   = true
@@ -41,6 +41,11 @@ locals {
     "zinc/ATOMI_Encryption__Secret" = { length = 32, derived = ["zinc", "encryption_secret"] }
     # zinc: HMAC key for "I have updated my card" email links (>= 16 chars).
     "zinc/ATOMI_Payment__Card__EmailTokenKey" = { length = 32, derived = ["zinc", "email_token_key"] }
+    # zinc: HMAC key for the one-way subject references in the PII reveal audit
+    # (Pii:ReferenceKey, zinc >= PR 36). Same value on every replica and across
+    # restarts, or references stop matching; rotating it breaks correlation with
+    # older audit rows (no data loss). 64 chars = ~380 random bits.
+    "zinc/ATOMI_Pii__ReferenceKey" = { length = 64, derived = ["zinc", "pii_reference_key"] }
     # tin: key that encrypts FindStore / ReserveDto payloads in the KV stores.
     "tin/ATOMI_ENCRYPTOR__KEY" = { length = 32, derived = ["tin", "encryptor_key"] }
     # argon: Logto session cookie (>= 32 chars).
@@ -50,6 +55,7 @@ locals {
     # under /nitrite-staging/raichu; SOPS keeps them as staging_<svc>.<key>.
     "staging:zinc/ATOMI_Encryption__Secret"           = { length = 32, derived = ["staging_zinc", "encryption_secret"] }
     "staging:zinc/ATOMI_Payment__Card__EmailTokenKey" = { length = 32, derived = ["staging_zinc", "email_token_key"] }
+    "staging:zinc/ATOMI_Pii__ReferenceKey"            = { length = 64, derived = ["staging_zinc", "pii_reference_key"] }
     "staging:tin/ATOMI_ENCRYPTOR__KEY"                = { length = 32, derived = ["staging_tin", "encryptor_key"] }
     "staging:argon/LOGTO_COOKIE_SECRET"               = { length = 48, derived = ["staging_argon", "logto_cookie_secret"] }
   }

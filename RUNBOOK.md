@@ -1,3 +1,4 @@
+| Add a generated key to the running envs | "Add a generated key" below |
 # RUNBOOK — SnatcherSeal starter cluster `raichu-emerald`
 
 Everything is code. The target is: **clean checkout + sops key + AWS creds →
@@ -481,6 +482,30 @@ only lets keys that are NOT yet in SSM be minted; every prod key still must come
 | EKS upgrade | bump `kubernetes_version` one minor at a time, `scripts/tf cluster apply` |
 | Argo CD upgrade | bump `argocd_chart_version` in `terraform/platform/variables.tf`, `scripts/tf platform apply` |
 | Flip the buy (OWNER ONLY) | in ONE reviewed commit, set BOTH `buyer.enabled: true` and `appSettings.buyer.payEnabled: true` in `values/tin.yaml`, AND remove `ATOMI_BUYER__PAYENABLED` from the `tin` ExternalSecret; push; manual Sync |
+
+### Add a generated key (e.g. zinc `Pii:ReferenceKey`, zinc PR 36)
+
+A new entry in `local.generated` (`terraform/cluster/ssm.tf`) is in neither
+`derived.sops.yaml` nor SSM yet, so the apply needs the flag ONCE. Lead only, in this order:
+
+1. `scripts/tf cluster plan -var allow_new_generated_secrets=true`. Expect ONLY the new
+   keys: for zinc PR 36, 2 `random_password.generated` + 2 `aws_ssm_parameter.generated`
+   (`/nitrite/raichu/zinc/ATOMI_Pii__ReferenceKey` and the `/nitrite-staging/raichu/` one),
+   plus the new output `alb_subnet_cidrs`. Any other change: stop.
+2. `scripts/tf cluster apply -var allow_new_generated_secrets=true`, from the PR branch
+   (before merging it).
+3. `bun scripts/secrets/writeback.ts` and commit `secrets/derived.sops.yaml`. **Required**:
+   the next plain apply fails while a live key is missing from that file.
+4. Only now merge the gitops change that reads the key. Merged earlier, the zinc
+   ExternalSecret cannot find it: ESO keeps the old Secret, but the app shows Degraded and
+   its sync stops at wave -1. Reloader rolls zinc when the Secret gains the key.
+5. Check the key is there WITHOUT printing it:
+   `scripts/ss kubectl -n nitrite-staging get secret zinc -o go-template='{{ len (index .data "ATOMI_Pii__ReferenceKey") }}'`
+   (base64 length, 88 for 64 chars), then the same in `nitrite`.
+
+zinc PR 36 also reads `Pii:KnownNetworks` (in `gitops/nitrite/values/zinc.yaml`, both envs):
+the ALB's public subnets, so `X-Forwarded-For` is trusted only from the ALB. After the
+rollout, one staff reveal on staging must log the caller's public IP, not a `10.80.x.x` one.
 
 ### KTMB blocks AWS IPs (contingency, D9)
 
