@@ -46,7 +46,7 @@ describe('consumers', () => {
   // ExternalSecret -> the nitrite-logto-apps properties it must read
   const expected: Record<string, string[]> = {
     argon: ['SITE_APP_ID', 'SITE_APP_SECRET'],
-    zinc: ['SITE_APP_ID'],
+    zinc: ['SITE_APP_ID', 'ZINC_CLIENT_ID', 'ZINC_CLIENT_SECRET'],
     tin: ['TIN_CLIENT_ID', 'TIN_CLIENT_SECRET'],
     helium: ['HELIUM_CLIENT_ID', 'HELIUM_CLIENT_SECRET'],
   };
