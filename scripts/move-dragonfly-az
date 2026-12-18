@@ -29,16 +29,21 @@ REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 # parse_shutdown_save <log>: print the snapshot name of the shutdown save, or
 # fail with a reason. Pure text (tested by scripts/move-dragonfly-az.test.ts).
 parse_shutdown_save() {
-  local log="$1" exit_ln stop_ln from saves n dump exit_ts dump_ts
+  local log="$1" exit_ln stop_ln from saves save_ln n dump exit_ts dump_ts exit_sec
   exit_ln="$(grep -n 'Exiting on signal' "$log" | head -n 1 | cut -d: -f1)"
   stop_ln="$(grep -n 'Listener stopped for port 6379' "$log" | head -n 1 | cut -d: -f1)"
   [[ -n "$exit_ln" && -n "$stop_ln" ]] || { echo "no shutdown in the log (Exiting on signal / Listener stopped for port 6379)" >&2; return 1; }
   from=$((exit_ln > stop_ln ? exit_ln : stop_ln))
-  if tail -n "+$from" "$log" | grep -qiE 'fail|error'; then
-    echo "a failure was logged after the shutdown started: $(tail -n "+$from" "$log" | grep -iE 'fail|error' | head -n 1)" >&2
+  if tail -n "+$exit_ln" "$log" | grep -qiE 'fail|error'; then
+    echo "a failure was logged after the shutdown started: $(tail -n "+$exit_ln" "$log" | grep -iE 'fail|error' | head -n 1)" >&2
     return 1
   fi
   saves="$(tail -n "+$from" "$log" | grep -oE 'Saving "[^"]*/dump-[^"/]*-summary\.dfs" finished' || true)"
+  save_ln="$(grep -nE 'Saving "[^"]*/dump-[^"/]*-summary\.dfs" finished' "$log" | tail -n 1 | cut -d: -f1)"
+  if ! tail -n "+${save_ln:-1}" "$log" | grep -q 'Shard set shutdown'; then
+    echo "no 'Shard set shutdown' after the save: shutdown did not finish cleanly" >&2
+    return 1
+  fi
   n="$(grep -c . <<<"$saves" || true)"
   [[ "$n" == 1 ]] || { echo "expected exactly 1 completed save after the shutdown started, found $n" >&2; return 1; }
   dump="$(sed -E 's#.*/(dump-[^"/]*-summary\.dfs)".*#\1#' <<<"$saves")"
@@ -47,6 +52,13 @@ parse_shutdown_save() {
   dump_ts="$(sed -E 's/^dump-([0-9-]{10}T[0-9:]{8})-summary\.dfs$/\1/' <<<"$dump")"
   [[ "$exit_ts" =~ ^[0-9-]{10}T[0-9:]{8}$ && "$dump_ts" =~ ^[0-9-]{10}T[0-9:]{8}$ ]] || { echo "cannot read the times ($exit_ts / $dump_ts)" >&2; return 1; }
   [[ ! "$dump_ts" < "$exit_ts" ]] || { echo "$dump started at $dump_ts, before the signal at $exit_ts: not the shutdown save" >&2; return 1; }
+  # A signal within 3 s of the :00 cron save cannot be told apart from it by
+  # second-resolution names: refuse (the script times the stop for :10-:45).
+  exit_sec=$((10#${exit_ts: -2}))
+  if ((exit_sec >= 57 || exit_sec <= 3)); then
+    echo "the signal came at :$(printf %02d "$exit_sec"), too close to the :00 periodic save" >&2
+    return 1
+  fi
   echo "$dump"
 }
 if [[ "${1:-}" == "--parse-log" ]]; then
@@ -73,6 +85,11 @@ die() {
   echo "move-dragonfly-az: Argo app $APP is still PAUSED (skip-reconcile); Dragonfly $NS/$DF replicas: $(kubectl -n "$NS" get dragonfly "$DF" -o jsonpath='{.spec.replicas}')" >&2
   exit 1
 }
+# A finished earlier move (move-pv-az wrote "done") is archived first, so the new
+# shutdown checkpoint never lands in the old journal.
+if [[ -f "$STATE/done" && ! -f "$STATE/dump" ]]; then
+  mv "$STATE" "$STATE.done-$(date +%s)"
+fi
 mkdir -p "$STATE"
 
 PV_AZ() {
@@ -107,13 +124,15 @@ if [[ ! -f "$STATE/dump" ]]; then
     sleep 1
   done
   sleep 2 # the log follower is attached
-  kubectl -n "$NS" patch dragonfly "$DF" --type merge -p '{"spec":{"replicas":0}}' >/dev/null
+  kubectl -n "$NS" patch dragonfly "$DF" --type merge -p '{"spec":{"replicas":0}}' >/dev/null \
+    || die "patching replicas: 0 failed (it may still have been applied). $BACKOUT"
   say "replicas: 0 at $(date -u +%H:%M:%S); waiting for $POD to stop"
   kubectl -n "$NS" wait --for=delete "pod/$POD" --timeout=180s >/dev/null || die "$POD did not stop in 3 min. $BACKOUT"
   sleep 2
   kill "$LP" 2>/dev/null || true
   DUMP="$(parse_shutdown_save "$LOG")" || die "no clean shutdown save (log: $LOG): NOT moving. $BACKOUT"
-  printf '%s\n' "$DUMP" >"$STATE/.dump.tmp" && mv -f "$STATE/.dump.tmp" "$STATE/dump"
+  { printf '%s\n' "$DUMP" >"$STATE/.dump.tmp" && mv -f "$STATE/.dump.tmp" "$STATE/dump"; } \
+    || die "could not record the shutdown save $DUMP in $STATE. $BACKOUT"
   say "shutdown save: $DUMP"
 fi
 DUMP="$(cat "$STATE/dump")"
@@ -121,9 +140,11 @@ DUMP="$(cat "$STATE/dump")"
 # 4. move the claim
 "$REPO_ROOT/scripts/move-pv-az" "$NS" "$PVC" "$AZ" || die "move-pv-az failed (re-run this script to resume)"
 
-# 5. check the clone BEFORE starting Dragonfly
-kubectl -n "$NS" delete pod "$VERIFY" --ignore-not-found --wait=true >/dev/null
-kubectl -n "$NS" create -f - >/dev/null <<EOF
+# 5. check the clone BEFORE starting Dragonfly (skipped on a re-run after the
+#    restart: the volume is then live and may hold newer cron snapshots)
+if [[ "$(kubectl -n "$NS" get dragonfly "$DF" -o jsonpath='{.spec.replicas}')" != 1 ]]; then
+  kubectl -n "$NS" delete pod "$VERIFY" --ignore-not-found --wait=true >/dev/null
+  kubectl -n "$NS" create -f - >/dev/null <<EOF
 apiVersion: v1
 kind: Pod
 metadata: { name: $VERIFY, namespace: $NS, labels: { purpose: move-dragonfly-az } }
@@ -141,18 +162,19 @@ spec:
       resources: { requests: { cpu: 5m, memory: 16Mi }, limits: { memory: 32Mi } }
   volumes: [{ name: snap, persistentVolumeClaim: { claimName: $PVC } }]
 EOF
-PH=""
-for _ in $(seq 1 60); do
-  PH="$(kubectl -n "$NS" get pod "$VERIFY" -o jsonpath='{.status.phase}')"
-  [[ "$PH" == Succeeded || "$PH" == Failed ]] && break
-  sleep 3
-done
-FILES="$(kubectl -n "$NS" logs "$VERIFY" 2>&1 || true)"
-kubectl -n "$NS" delete pod "$VERIFY" --wait=true >/dev/null
-[[ "$PH" == Succeeded ]] || die "could not list the clone ($PH): $FILES"
-NEWEST="$(grep -E '^dump-.*-summary\.dfs$' <<<"$FILES" | sort | tail -n 1 || true)"
-[[ "$NEWEST" == "$DUMP" ]] || die "newest snapshot on the clone is '$NEWEST', expected the shutdown save '$DUMP'; NOT starting Dragonfly"
-say "clone holds the shutdown save as its newest snapshot"
+  PH=""
+  for _ in $(seq 1 60); do
+    PH="$(kubectl -n "$NS" get pod "$VERIFY" -o jsonpath='{.status.phase}')"
+    [[ "$PH" == Succeeded || "$PH" == Failed ]] && break
+    sleep 3
+  done
+  FILES="$(kubectl -n "$NS" logs "$VERIFY" 2>&1 || true)"
+  kubectl -n "$NS" delete pod "$VERIFY" --wait=true >/dev/null
+  [[ "$PH" == Succeeded ]] || die "could not list the clone ($PH): $FILES"
+  NEWEST="$(grep -E '^dump-.*-summary\.dfs$' <<<"$FILES" | sort | tail -n 1 || true)"
+  [[ "$NEWEST" == "$DUMP" ]] || die "newest snapshot on the clone is '$NEWEST', expected the shutdown save '$DUMP'; NOT starting Dragonfly"
+  say "clone holds the shutdown save as its newest snapshot"
+fi
 
 # 6. start, then require the exact snapshot to be loaded
 kubectl -n "$NS" patch dragonfly "$DF" --type merge -p '{"spec":{"replicas":1}}' >/dev/null
