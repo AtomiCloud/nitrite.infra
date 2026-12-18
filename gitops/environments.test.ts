@@ -407,6 +407,11 @@ describe.skipIf(!R || !existsSync(join(R ?? '', 'staging')))('rendered envs', ()
       expect(e.SES_ACCESS_KEY_ID.secretKeyRef).toEqual({ name: 'lithium-email', key: 'SES_ACCESS_KEY_ID', optional: true });
       expect(e.SES_SECRET_ACCESS_KEY.secretKeyRef).toEqual({ name: 'lithium-email', key: 'SES_SECRET_ACCESS_KEY', optional: true });
     }
+    // zinc's per-message sender = the same IAM-pinned address
+    for (const env of ['prod', 'staging'] as const) {
+      const z = rendered(env).filter((r) => r.app.endsWith('-zinc.yaml')).map((r) => r.text).join('\n');
+      expect({ env, sender: z.includes('SenderEmail: noreply@snatcherseal.com') }).toEqual({ env, sender: true });
+    }
     for (const env of ['prod', 'staging'] as const) {
       const es = docs(env).find((d: any) => d?.kind === 'ExternalSecret' && d.metadata.name === 'lithium-email');
       expect(es.spec.secretStoreRef.name).toBe(env === 'prod' ? 'aws-ssm' : 'aws-ssm-staging');
