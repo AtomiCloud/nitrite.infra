@@ -5,8 +5,9 @@
 # waves 2-3) read the Secret.
 #   missing -> created with "__UNSET__" in every key (consumers then get EMPTY
 #              creds and nothing waits on Logto)
-#   present -> data NEVER touched; only an old Argo tracking annotation is
-#              dropped (one-time migration off the Argo-rendered Secret)
+#   present -> existing values NEVER changed; a key a newer release (or
+#              ZINC_APP=on) introduced is added as "__UNSET__" (resourceVersion
+#              guarded), and an old Argo tracking annotation is dropped
 # The PostSync Job lithium-provisioner then writes the real values.
 apiVersion: batch/v1
 kind: Job
