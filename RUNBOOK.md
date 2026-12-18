@@ -238,6 +238,14 @@ sync applies it (one write). Sign-up is username + password, plus a verified ema
 `AUTO_ONBOARDING: "true"`, both envs); Terms acceptance is Logto's checkbox (`ManualRegistrationOnly`).
 CI (`gitops/environments.test.ts`) checks prod open, staging closed, onboarding on.
 
+**Logto user deletion on account erasure (STAGING ONLY for now):** zinc `LogtoUserDeletion`
+(env `ATOMI_LogtoUserDeletion__*`) uses the `nitrite-zinc` M2M app (`ZINC_CLIENT_ID/SECRET` in
+`nitrite-logto-apps`, made by the provisioner with `ZINC_APP=on`). Staging: ON once both creds
+are real (template guard in `gitops/nitrite-staging/secrets/zinc/kustomization.yaml`). Prod renders
+none of it until the owner approves the staging batch; the prod PR then sets `ZINC_APP=on` for
+prod lithium first, and only after that sync wires zinc (ESO fails on a key that does not exist).
+Erasures done while it is off are queued in zinc and run once it is on. CI checks both.
+
 Delivery (no SSM, no SOPS, no human): the creds never leave the cluster.
 
 1. `nitrite-logto-apps` keys `SITE_APP_ID/SECRET`, `TIN_CLIENT_ID/SECRET`, `HELIUM_CLIENT_ID/SECRET` (and, with `ZINC_APP=on` (staging for now), `ZINC_CLIENT_ID/SECRET`,
