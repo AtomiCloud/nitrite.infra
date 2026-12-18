@@ -362,6 +362,21 @@ run "nat_in_primary_az" {
   variables {
     allow_new_generated_secrets = true
   }
+  # Known subnet ids at plan time, so the NAT's real subnet_id can be checked.
+  override_resource {
+    target          = aws_subnet.public[0]
+    values          = { id = "subnet-public-1a" }
+    override_during = plan
+  }
+  override_resource {
+    target          = aws_subnet.public[1]
+    values          = { id = "subnet-public-1b" }
+    override_during = plan
+  }
+  assert {
+    condition     = aws_nat_gateway.this.subnet_id == "subnet-public-1b"
+    error_message = "the NAT gateway must use the public subnet of ap-southeast-1b, not public[0]"
+  }
   assert {
     condition     = local.primary_az_index == 1 && aws_subnet.public[local.primary_az_index].availability_zone == "ap-southeast-1b"
     error_message = "the NAT gateway must be in the public subnet of var.primary_az (ap-southeast-1b)"

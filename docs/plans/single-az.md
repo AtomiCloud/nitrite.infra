@@ -8,13 +8,13 @@ subnets that EKS and the ALB require. Those are free.
 
 ## What changes (this PR)
 
-| File                                                        | Change                                                                         | Effect                                                                                                                                                |
-| ----------------------------------------------------------- | ------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `gitops/platform/nodes/nodepool.yaml`                       | `topology.kubernetes.io/zone In [ap-southeast-1b]`, `weight: 100`              | New nodes only in 1b. Today's 1a node drifts and is replaced in 1b. Weight is not a drift field.                                                      |
-| `gitops/platform/config/storage-ingress.yaml`               | StorageClass `gp3`: `allowedTopologies` 1b (already `WaitForFirstConsumer`)    | New volumes only in 1b. A StorageClass is immutable, so Argo deletes and re-creates it (`Replace=true,Force=true`). Existing volumes are not touched. |
-| `gitops/bootstrap/argocd-values.yaml`                       | Argo CD `nodeSelector` zone 1b                                                 | Argo CD is the only thing that tolerates the built-in `system` pool, which AWS does not let us edit.                                                  |
-| `terraform/cluster` (`vpc.tf`, `variables.tf`, `locals.tf`) | `var.primary_az = ap-southeast-1b`; the NAT moves into that AZ's public subnet | Pod internet traffic no longer crosses AZs. Same EIP, so the egress IP stays the same.                                                                |
-| `scripts/move-pv-az`                                        | New. Moves one PVC to another AZ by cloning its EBS volume                     | Used for staging (done) and for one prod volume (rollout step 1).                                                                                     |
+| File                                                        | Change                                                                         | Effect                                                                                                                                           |
+| ----------------------------------------------------------- | ------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `gitops/platform/nodes/nodepool.yaml`                       | `topology.kubernetes.io/zone In [ap-southeast-1b]`, `weight: 100`              | New nodes only in 1b. Today's 1a node drifts and is replaced in 1b. Weight is not a drift field.                                                 |
+| `gitops/platform/config/storage-ingress.yaml`               | StorageClass `gp3`: `allowedTopologies` 1b (already `WaitForFirstConsumer`)    | New volumes only in 1b. `allowedTopologies` can change in place (server dry-run), so a normal sync updates it. Existing volumes are not touched. |
+| `gitops/bootstrap/argocd-values.yaml`                       | Argo CD `nodeSelector` zone 1b                                                 | Argo CD is the only thing that tolerates the built-in `system` pool, which AWS does not let us edit.                                             |
+| `terraform/cluster` (`vpc.tf`, `variables.tf`, `locals.tf`) | `var.primary_az = ap-southeast-1b`; the NAT moves into that AZ's public subnet | Pod internet traffic no longer crosses AZs. Same EIP, so the egress IP stays the same.                                                           |
+| `scripts/move-pv-az`                                        | New. Moves one PVC to another AZ by cloning its EBS volume                     | Used for staging (done) and for one prod volume (rollout step 1).                                                                                |
 
 **What is not changed, and why:**
 
@@ -77,8 +77,18 @@ from, but it must move: once the 1a node is gone, it cannot start anywhere else.
      its `cnpg.io/*` metadata).
 3. Start the workload again. The PV's zone sends the pod to a 1b node.
 
-Nothing is deleted. The old PV (Retain), the old volume and the snapshot stay for
-rollback. The script prints the rollback and cleanup commands.
+Nothing is deleted:
+
+- **Both** PVs (old and clone) are Retain, so deleting a claim never deletes data.
+- The old volume and the snapshot stay for rollback.
+- Every id and manifest is saved in `.move-pv-az/<ns>-<pvc>/` (gitignored)
+  before the next step, so a failed run resumes when re-run, and a re-run after
+  success does nothing.
+- The script checks the volume's real AZ and detach state in EC2 (not just the
+  PV labels), and checks the clone's AZ, size and tags.
+- It prints the rollback and cleanup commands at the end.
+- **Rollback is only clean before the workload writes to the clone.** After that,
+  new data exists only on the clone.
 
 **Staging result (2026-12-18):**
 
@@ -89,47 +99,99 @@ rollback. The script prints the rollback and cleanup commands.
 | tin-statecache, zinc-streamcache | snapshot loaded on start          | both loaded the snapshot written at shutdown (`Load finished`)                         |
 
 - **Downtime per store:** ≈ 2–4 min (snapshot + volume create).
+- **Script test** after the review fixes: on a throwaway 1 GiB staging volume, a
+  file written in 1a was read back in 1b. The rollback commands then put it back
+  on the 1a volume, and the clone survived (Retain). The test resources are deleted.
 - Argo `nitrite-staging-data` is back to normal reconcile.
 
 ## Prod rollout (owner; quiet window, ≈ 30 min)
 
-All commands are run from the repo root. `scripts/ss` gives AWS and kubectl access.
+**Two short outages need the owner's OK before starting:**
+
+- step 1: tin's state store is down ≈ 3–5 min;
+- step 5: no internet egress for ≈ 2–5 min.
+
+Everything else is the normal node shift. All commands run from the repo root on
+the **PR branch** (`chore/single-az`); `scripts/ss` gives AWS and kubectl access.
 
 1. **Move the prod `tin-statecache` volume. This must happen BEFORE the merge.**
-   tin's state store is down for ≈ 3–5 min. Pick a time with no live bookings.
+   Pick a time with no live bookings. The block stops at the first error. If it
+   stops, Dragonfly stays at 0 and Argo stays paused (a safe state): fix the
+   problem and re-run `scripts/move-pv-az` (it resumes) before scaling back up.
+
    ```bash
-   scripts/ss kubectl -n argocd annotate application nitrite-data argocd.argoproj.io/skip-reconcile=true
+   (
+   set -euo pipefail
+   scripts/ss kubectl -n argocd annotate application nitrite-data argocd.argoproj.io/skip-reconcile=true --overwrite
    scripts/ss kubectl -n nitrite patch dragonfly tin-statecache --type merge -p '{"spec":{"replicas":0}}'
-   scripts/ss kubectl -n nitrite wait --for=delete pod/tin-statecache-0 --timeout=120s
+   STOP="$(date -u +%Y-%m-%dT%H:%M:%S)"; echo "stopped at $STOP"
+   scripts/ss kubectl -n nitrite wait --for=delete pod/tin-statecache-0 --timeout=180s
    scripts/move-pv-az nitrite df-tin-statecache-0
    scripts/ss kubectl -n nitrite patch dragonfly tin-statecache --type merge -p '{"spec":{"replicas":1}}'
-   scripts/ss kubectl -n argocd annotate application nitrite-data argocd.argoproj.io/skip-reconcile-
+   scripts/ss kubectl -n nitrite wait --for=condition=Ready pod/tin-statecache-0 --timeout=300s
+   scripts/ss kubectl -n nitrite logs tin-statecache-0 -c dragonfly | grep -E 'Loading|Load finished'
+   echo "the dump loaded above must be dump-<time> at or after $STOP (the save Dragonfly made at shutdown)"
+   )
    ```
-   Check:
-   - `scripts/ss kubectl -n nitrite logs tin-statecache-0 -c dragonfly | grep -E 'Loading|Load finished'` shows the newest `dump-…` loaded;
+
+   Before un-pausing Argo, check:
+
+   - the loaded dump is the shutdown one (its time ≥ `STOP`), and `Load finished`
+     shows a key count;
    - the pod runs on a 1b node;
-   - Argo `nitrite-data` is Synced.
-2. **Merge the PR.** Argo syncs the NodePool and re-creates the StorageClass.
+   - `scripts/ss kubectl -n nitrite get pvc df-tin-statecache-0` is Bound to `nitrite-df-tin-statecache-0-1b`.
+
+   Then run `scripts/ss kubectl -n argocd annotate application nitrite-data argocd.argoproj.io/skip-reconcile-`
+   and check that Argo `nitrite-data` is Synced/Healthy.
+
+2. `scripts/tf platform apply` (from the PR branch). This adds the Argo CD
+   nodeSelector **before** any node drifts, so Argo CD can never land on a 1a
+   `system` node. It restarts Argo CD only, not the apps.
+
+3. **Gate, then merge the PR.** Every **Bound** PVC must be in 1b, and none may be
+   Pending:
+
+   ```bash
+   scripts/ss kubectl get pv -o json | jq -r '.items[] | select(.status.phase=="Bound")
+     | [.spec.claimRef.namespace + "/" + .spec.claimRef.name,
+        ([.spec.nodeAffinity.required.nodeSelectorTerms[].matchExpressions[]
+          | select(.key | test("zone$")) | .values[0]] | unique | join(","))] | @tsv' | grep -v 'ap-southeast-1b$' || echo "all Bound PVs in 1b"
+   scripts/ss kubectl get pvc -A | grep -v Bound | grep -v NAME || echo "no unbound claims"
+   ```
+
+   After the merge, Argo syncs the NodePool and the StorageClass:
+
    - Karpenter marks the 1a node Drifted, starts a 1b node and drains the 1a node.
-   - After step 1, no pod on it has a blocking PDB, so this takes minutes.
+   - No pod on the 1a node has a blocking PDB, so this takes minutes.
    - Prod pods on that node restart once on a 1b node (the normal node shift).
      `scripts/ss kubectl get pods -A -o wide | grep i-0bdc7fd64235df611` lists them beforehand.
-3. `scripts/tf platform apply`. This adds the Argo CD nodeSelector. It restarts
-   Argo CD only, not the apps.
-4. `scripts/tf cluster plan`, then `apply`.
+
+4. **Wait for the shift to finish:**
+
+   - `scripts/ss kubectl get nodes -L topology.kubernetes.io/zone` shows only 1b;
+   - no pod is Pending;
+   - every Argo app is Synced/Healthy.
+
+5. `scripts/tf cluster plan`, then `apply`.
+
    - The plan must show only `aws_nat_gateway.this must be replaced` and
      `aws_route.private_nat updated in-place` (checked 2026-12-18).
    - **≈ 2–5 min with no internet egress** (KTMB, Airwallex, Logto email calls fail
      and retry). Same EIP afterwards.
-5. **Verify:**
-   ```bash
-   scripts/ss kubectl get nodes -L topology.kubernetes.io/zone
-   scripts/ss kubectl get pv -o json | jq -r '.items[].spec.nodeAffinity.required.nodeSelectorTerms[0].matchExpressions[] | select(.key=="topology.kubernetes.io/zone") | .values[0]' | sort | uniq -c
-   scripts/ss kubectl get sc gp3 -o jsonpath='{.allowedTopologies}'
-   ```
-   Expected: all 1b, and every Argo app Synced/Healthy.
-6. **Cleanup** (a few days later, once all is well). Delete the old 1a PVs,
-   volumes and snapshots. Keeping them costs ≈ $2/month.
+
+6. **Verify:**
+
+   - nodes all in 1b;
+   - the step 3 PV check prints "all Bound PVs in 1b";
+   - `scripts/ss kubectl get sc gp3 -o jsonpath='{.allowedTopologies}'` shows 1b;
+   - `scripts/ss aws ec2 describe-nat-gateways --filter Name=state,Values=available --query 'NatGateways[].SubnetId'`
+     returns the 1b public subnet;
+   - apps healthy.
+
+7. **Cleanup** (a few days later, once all is well). Delete the old 1a PVs,
+   volumes and snapshots (≈ $2/month while kept). The staging clones were made
+   before the Retain change, so they are already `Delete`; the prod clone needs
+   the `patch … Delete` line the script prints.
 
    | Old PV                                   | Volume                | Snapshot               | What                          |
    | ---------------------------------------- | --------------------- | ---------------------- | ----------------------------- |
@@ -170,6 +232,9 @@ minAvailable 1, so **0 disruptions allowed**).
     **24h `terminationGracePeriod`** (seen on our NodeClaims) and enforces a hard
     21-day node lifetime (480h + 24h = 21 days).
   - After 24h the pod is killed anyway, at whatever time that lands on.
+  - Karpenter does not wait for a healthy replacement before it starts draining,
+    and a forced delete can start before the 24h end (to leave time for shutdown).
+    So the timing below is typical, not guaranteed.
 - **Drift:** happens when Auto Mode ships a new node image (it does this from
   time to time) or when the NodePool changes. It works like expiry: blocked by the
   PDB for up to 24h, then forced.
@@ -195,6 +260,12 @@ minAvailable 1, so **0 disruptions allowed**).
 - When a node is drained, CNPG first switches the primary over to the standby.
   Apps use the `-rw` service, so they follow it.
 - **Downtime drops from minutes to ≈ 5–30 s**, and the standby is already in sync.
+  - The standby is asynchronous (the CNPG default). A planned switchover loses
+    nothing.
+  - An unplanned failover (node lost) can lose the last few hundred ms of commits.
+    Today a lost node means the same volume comes back, so nothing is lost.
+    Synchronous replication would close that gap, but a lone standby being down
+    would then block writes.
 
 | Cost                                                                                                                                                                             | $/month     |
 | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------- |
