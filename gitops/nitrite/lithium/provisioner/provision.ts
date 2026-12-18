@@ -15,6 +15,10 @@
 //    zinc authorises on; same scripts as zinc infra/local/logto/seed.ts), and
 //    the sign-in experience: SIGN_IN_MODE (default SignIn = no self-signup),
 //    the SnatcherSeal brand colour, and "SnatcherSeal" as nitrite-site's name.
+//    EMAIL=ses (per env): the Amazon SES email connector (branded code emails)
+//    and sign-up = username + password + a VERIFIED email (code). Existing
+//    username-only users are asked by Logto to add + verify an email at their
+//    next sign-in (mandatory sign-up profile). EMAIL=off: none of that is touched.
 // 3. Writes the app ids + secrets into Secret nitrite-logto-apps, and when they
 //    changed, force-syncs the consumer ExternalSecrets so zinc and argon roll
 //    (Reloader) without waiting for the 1h refresh.
@@ -147,19 +151,29 @@ export type AppSpec = {
   oidc?: { redirectUris: string[]; postLogoutRedirectUris: string[] };
   corsAllowedOrigins?: string[];
 };
+/** Email sign-up (EMAIL=ses): the SES connector config and the sign-up/sign-in methods. */
+export type EmailSpec = {
+  connector: { connectorId: typeof SES_CONNECTOR_ID; config: SesConfig };
+  signUp: Json;
+  signIn: Json;
+  forgotPasswordMethods: string[];
+};
 export type Desired = {
   resource: { name: string; indicator: string; scope: { name: string; description: string } };
   roles: { name: string; type: 'User' | 'MachineToMachine'; description: string; scopes: string[] }[];
   apps: AppSpec[];
   experience: { signInMode: SignInMode; color: typeof BRAND_COLOR; terms: Terms; branding: Branding; customCss: string };
+  /** null = email is off: connectors and sign-up/sign-in methods are left as they are. */
+  email: EmailSpec | null;
 };
 
-export function desired(apiResource: string, siteUrl: string, signInMode: string = 'SignIn'): Desired {
+export function desired(apiResource: string, siteUrl: string, signInMode: string = 'SignIn', email: EmailInput | null = null): Desired {
   const site = siteUrl.replace(/\/+$/, '');
   if (!(SIGN_IN_MODES as readonly string[]).includes(signInMode)) {
     throw new Error(`SIGN_IN_MODE must be one of ${SIGN_IN_MODES.join(', ')}`);
   }
   return {
+    email: email ? emailSpec(email, site) : null,
     experience: {
       signInMode: signInMode as SignInMode,
       color: BRAND_COLOR,
@@ -200,6 +214,105 @@ export function desired(apiResource: string, siteUrl: string, signInMode: string
   };
 }
 
+// ------------------------------------------------------------------ email (SES)
+// Logto's "AWS Direct Mail" connector (packages/connectors/connector-aws-ses,
+// id aws-ses-mail). It builds its SES client from a static key only (no default
+// credential chain), so it gets the send-only IAM user key from terraform
+// (terraform/cluster/ses.tf -> SSM -> ExternalSecret lithium-email -> this Job).
+export const SES_CONNECTOR_ID = 'aws-ses-mail';
+export type EmailInput = { accessKeyId: string; secretAccessKey: string; region: string; from: string; fromName: string };
+type Template = { usageType: string; subject: string; content: string };
+export type SesConfig = { accessKeyId: string; accessKeySecret: string; region: string; emailAddress: string; templates: Template[] };
+
+/** Every usage type Logto 1.46 sends (connector-kit TemplateType). Register,
+ *  SignIn, ForgotPassword and Generic are required by the connector. */
+const TEMPLATE_TEXT: Record<string, { subject: string; title: string; lead: string; link?: boolean }> = {
+  Register: { subject: 'Confirm your email for SnatcherSeal', title: 'Confirm your email', lead: 'Welcome aboard! Enter this code to finish creating your SnatcherSeal account.' },
+  SignIn: { subject: 'Your SnatcherSeal sign-in code', title: 'Your sign-in code', lead: 'Enter this code to sign in to SnatcherSeal.' },
+  ForgotPassword: { subject: 'Reset your SnatcherSeal password', title: 'Reset your password', lead: 'Enter this code to choose a new password.' },
+  BindNewIdentifier: { subject: 'Confirm your email for SnatcherSeal', title: 'Confirm your email', lead: 'Enter this code to add this email to your SnatcherSeal account. We use it to send your tickets and booking updates.' },
+  UserPermissionValidation: { subject: 'Your SnatcherSeal security code', title: 'Confirm it is you', lead: 'Enter this code to confirm this change to your SnatcherSeal account.' },
+  MfaVerification: { subject: 'Your SnatcherSeal security code', title: 'Your security code', lead: 'Enter this code to finish signing in to SnatcherSeal.' },
+  BindMfa: { subject: 'Your SnatcherSeal security code', title: 'Your security code', lead: 'Enter this code to turn on extra sign-in security.' },
+  OrganizationInvitation: { subject: "You're invited to SnatcherSeal", title: "You're invited", lead: 'Open the link below to accept the invitation.', link: true },
+  Generic: { subject: 'Your SnatcherSeal code', title: 'Your code', lead: 'Here is your SnatcherSeal verification code.' },
+};
+
+const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+
+/** Branded HTML (argon palette "seal", like the hosted sign-in page): inline
+ *  styles only, table layout, so it renders in Gmail/Outlook. {{code}} / {{link}}
+ *  are filled in by Logto. */
+export function emailHtml(site: string, t: { title: string; lead: string; link?: boolean }): string {
+  const host = new URL(site).host;
+  const body = t.link
+    ? `<p style="margin:24px 0"><a href="{{link}}" style="display:inline-block;background:#15295A;color:#fbf5ec;text-decoration:none;font-weight:700;padding:12px 22px;border-radius:12px;border:2px solid #0b1a3a">Accept invitation</a></p>`
+    : `<p style="margin:24px 0;font-family:'SFMono-Regular',Consolas,'Liberation Mono',Menlo,monospace;font-size:34px;line-height:40px;font-weight:700;letter-spacing:8px;color:#15295A;background:#fbf5ec;border:2px dashed #c5cad3;border-radius:12px;padding:14px 0;text-align:center">{{code}}</p>
+<p style="margin:0;color:#4f5a72;font-size:14px;line-height:20px">The code works for 10 minutes. Never share it: SnatcherSeal will never ask you for it.</p>`;
+  return `<!doctype html><html><body style="margin:0;padding:0;background:#fbf5ec">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#fbf5ec;padding:32px 12px;font-family:Figtree,-apple-system,'Segoe UI',Roboto,Arial,sans-serif;color:#0b1a3a">
+<tr><td align="center">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:480px;background:#fffdf9;border:2px solid #0b1a3a;border-radius:16px;box-shadow:6px 6px 0 0 #0b1a3a">
+<tr><td style="padding:28px 28px 8px;text-align:center"><img src="${esc(site)}/brand/logo-384.webp" alt="SnatcherSeal" width="72" height="72" style="display:inline-block;width:72px;height:auto;border:0"></td></tr>
+<tr><td style="padding:8px 28px 28px">
+<h1 style="margin:0 0 12px;font-family:'Bricolage Grotesque',Figtree,Arial,sans-serif;font-size:24px;line-height:30px;font-weight:800;color:#0b1a3a">${esc(t.title)}</h1>
+<p style="margin:0;font-size:16px;line-height:24px">${esc(t.lead)}</p>
+${body}
+</td></tr>
+</table>
+<p style="margin:20px 0 0;color:#4f5a72;font-size:12px;line-height:18px">Didn't ask for this? You can ignore this email.<br>SnatcherSeal &middot; <a href="${esc(site)}" style="color:#15295A">${esc(host)}</a></p>
+</td></tr></table></body></html>`;
+}
+
+export function emailSpec(e: EmailInput, site: string): EmailSpec {
+  if (!/^[^\s@<>"]+@[^\s@<>"]+$/.test(e.from)) throw new Error('EMAIL_FROM must be a bare address (local@domain)');
+  if (/[<>"\r\n]/.test(e.fromName)) throw new Error('EMAIL_FROM_NAME may not hold <, >, " or a line break');
+  return {
+    connector: {
+      connectorId: SES_CONNECTOR_ID,
+      config: {
+        accessKeyId: e.accessKeyId,
+        accessKeySecret: e.secretAccessKey,
+        region: e.region,
+        // The connector sends this as FromEmailAddress (IAM pins the address).
+        emailAddress: `${e.fromName} <${e.from}>`,
+        templates: Object.entries(TEMPLATE_TEXT).map(([usageType, t]) => ({ usageType, subject: t.subject, content: emailHtml(site, t) })),
+      },
+    },
+    // username + password as before, plus an email that must be verified with a code.
+    // A secondary identifier is MANDATORY profile: a user without one (everyone who
+    // signed up before) is asked for it at the next sign-in, then continues.
+    signUp: { identifiers: ['username'], password: true, verify: true, secondaryIdentifiers: [{ identifier: 'email', verify: true }] },
+    signIn: {
+      methods: [
+        { identifier: 'username', password: true, verificationCode: false, isPasswordPrimary: true },
+        { identifier: 'email', password: true, verificationCode: true, isPasswordPrimary: true },
+      ],
+    },
+    forgotPasswordMethods: ['EmailVerificationCode'],
+  };
+}
+
+/** EMAIL=ses + a real key -> the input for desired(); otherwise null (email stays off). */
+export function emailFromEnv(env: Record<string, string | undefined>, log: Log): EmailInput | null {
+  const mode = env.EMAIL || 'off';
+  if (mode === 'off') return null;
+  if (mode !== 'ses') throw new Error('EMAIL must be "off" or "ses"');
+  const id = env.SES_ACCESS_KEY_ID ?? '';
+  const secret = env.SES_SECRET_ACCESS_KEY ?? '';
+  if (!id || !secret || id === UNSET || secret === UNSET) {
+    // Not an error: terraform makes the key only for envs in email_envs, and the
+    // ExternalSecret may land after this run. Logto is left exactly as it is.
+    log('EMAIL=ses but no SES key in Secret lithium-email yet (terraform email_envs / ExternalSecret): email sign-up NOT changed');
+    return null;
+  }
+  return { accessKeyId: id, secretAccessKey: secret, region: env.SES_REGION || 'ap-southeast-1', from: need(env, 'EMAIL_FROM'), fromName: env.EMAIL_FROM_NAME || 'SnatcherSeal' };
+}
+
+/** Stable JSON (sorted keys) to compare configs. */
+const canon = (v: Json): string =>
+  Array.isArray(v) ? `[${v.map(canon).join(',')}]` : v && typeof v === 'object' ? `{${Object.keys(v).sort().map((k) => `${JSON.stringify(k)}:${canon(v[k])}`).join(',')}}` : JSON.stringify(v ?? null);
+
 // ------------------------------------------------------------------ Logto client
 export class HttpError extends Error {
   constructor(
@@ -212,7 +325,7 @@ export class HttpError extends Error {
     super(`${method} ${redact(path)} -> ${status}${detail ? ` (${detail})` : ''}`);
   }
 }
-const redact = (p: string) => p.replace(/\/(applications|roles|resources)\/[^/?]+/g, '/$1/:id');
+const redact = (p: string) => p.replace(/\/(applications|roles|resources|connectors)\/[^/?]+/g, '/$1/:id');
 
 /** Logto Management API, with page-through listing. */
 export class Logto {
@@ -386,11 +499,32 @@ export async function reconcile(api: Logto, want: Desired, log: Log, now = Date.
     }
   }
 
-  // 5. sign-in experience (tenant-wide): who may sign up, the brand colour, logo,
-  //    favicon and CSS, and the terms a new user must accept. Only differing
-  //    fields are patched.
+  // 5. email connector (EMAIL=ses only). It must exist BEFORE the sign-up asks
+  //    for an email: Logto refuses that sign-up without an email connector.
+  if (want.email) {
+    const want_ = want.email.connector;
+    const all = (await api.req('GET', '/connectors')) as Json[];
+    const emails = all.filter((c) => c.type === 'Email');
+    const other = emails.find((c) => c.connectorId !== want_.connectorId);
+    if (other) throw new Error(`another email connector (${other.connectorId}) is set up in Logto: remove it by hand, Logto allows one`);
+    const cur = emails[0];
+    if (!cur) {
+      await api.req('POST', '/connectors', { connectorId: want_.connectorId, config: want_.config });
+      log(`created email connector ${want_.connectorId}`);
+    } else if (canon(cur.config) !== canon(want_.config)) {
+      await api.req('PATCH', `/connectors/${cur.id}`, { config: want_.config });
+      log(`updated email connector ${want_.connectorId} (config)`);
+    }
+  }
+
+  // 6. sign-in experience (tenant-wide): who may sign up, the brand colour, logo,
+  //    favicon and CSS, the terms a new user must accept and (EMAIL=ses) the
+  //    sign-up/sign-in methods. Only differing fields are patched.
   const sie = await api.req('GET', '/sign-in-exp');
   const sPatch: Json = {};
+  if (want.email) {
+    for (const k of ['signUp', 'signIn', 'forgotPasswordMethods'] as const) if (canon(sie[k]) !== canon(want.email[k])) sPatch[k] = want.email[k];
+  }
   if (sie.signInMode !== want.experience.signInMode) sPatch.signInMode = want.experience.signInMode;
   const c = sie.color ?? {};
   if (Object.entries(want.experience.color).some(([k, v]) => String(c[k]).toLowerCase() !== String(v).toLowerCase())) {
@@ -644,7 +778,7 @@ export async function main(
   }
   if (mode !== 'provision') throw new Error(`unknown mode "${mode}" (seed | provision)`);
   const endpoint = (env.LOGTO_ENDPOINT || 'http://lithium').replace(/\/+$/, '');
-  const want = desired(need(env, 'API_RESOURCE'), need(env, 'SITE_URL'), env.SIGN_IN_MODE || 'SignIn');
+  const want = desired(need(env, 'API_RESOURCE'), need(env, 'SITE_URL'), env.SIGN_IN_MODE || 'SignIn', emailFromEnv(env, log));
   await waitForLogto(endpoint, fetchFn, log);
   const token = await mgmtToken(
     endpoint,

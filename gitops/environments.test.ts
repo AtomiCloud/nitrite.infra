@@ -292,7 +292,9 @@ const R = process.env.RENDER_DIR;
 const rendered = (env: 'prod' | 'staging') =>
   readdirSync(join(R!, env)).map((f) => ({ app: f, text: readFileSync(join(R!, env, f), 'utf8') }));
 // a prod host: snatcherseal.com, www./api./auth.snatcherseal.com (not *.staging.snatcherseal.com)
-const PROD_HOST = /(?<![\w.-])(?:(?:www|api|auth)\.)?snatcherseal\.com/;
+// An email ADDRESS @snatcherseal.com is not a prod host: both envs send as
+// noreply@snatcherseal.com (one SES domain identity, terraform ses.tf).
+const PROD_HOST = /(?<![\w.@-])(?:(?:www|api|auth)\.)?snatcherseal\.com/;
 const PROD_REFS = [/\bnitrite\.svc\b/, /\/nitrite\/raichu\//, /snatcherseal-nitrite-raichu-(store|backup)\b/, /name: aws-ssm$/m, /namespace: nitrite$/m];
 
 describe.skipIf(!R || !existsSync(join(R ?? '', 'staging')))('rendered envs', () => {
@@ -387,6 +389,27 @@ describe.skipIf(!R || !existsSync(join(R ?? '', 'staging')))('rendered envs', ()
         .find((d: any) => d?.kind === 'Deployment');
       const v = dep.spec.template.spec.containers[0].env?.find((e: any) => e.name === 'AUTO_ONBOARDING')?.value;
       expect({ env, AUTO_ONBOARDING: v }).toEqual({ env, AUTO_ONBOARDING: 'true' });
+    }
+  });
+
+  // Email sign-up (RUNBOOK "Email (SES)"): staging first, prod off until its own PR.
+  test('email sign-up: staging EMAIL=ses from the staging SSM tree; prod EMAIL=off', () => {
+    const docs = (env: 'prod' | 'staging') => rendered(env).filter((r) => r.app.endsWith('-lithium.yaml')).flatMap((r) => docsOf(r.text));
+    const env_ = (env: 'prod' | 'staging') => {
+      const job = docs(env).find((d: any) => d?.kind === 'Job' && d.metadata.name === 'lithium-provisioner');
+      return Object.fromEntries(job.spec.template.spec.containers[0].env.map((e: any) => [e.name, e.value ?? e.valueFrom]));
+    };
+    const p = env_('prod');
+    const s = env_('staging');
+    expect({ prod: p.EMAIL, staging: s.EMAIL }).toEqual({ prod: 'off', staging: 'ses' });
+    for (const e of [p, s]) {
+      expect(e.EMAIL_FROM).toBe('noreply@snatcherseal.com'); // the only From IAM allows (terraform ses.tf)
+      expect(e.SES_ACCESS_KEY_ID.secretKeyRef).toEqual({ name: 'lithium-email', key: 'SES_ACCESS_KEY_ID', optional: true });
+      expect(e.SES_SECRET_ACCESS_KEY.secretKeyRef).toEqual({ name: 'lithium-email', key: 'SES_SECRET_ACCESS_KEY', optional: true });
+    }
+    for (const env of ['prod', 'staging'] as const) {
+      const es = docs(env).find((d: any) => d?.kind === 'ExternalSecret' && d.metadata.name === 'lithium-email');
+      expect(es.spec.secretStoreRef.name).toBe(env === 'prod' ? 'aws-ssm' : 'aws-ssm-staging');
     }
   });
 

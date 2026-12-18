@@ -59,11 +59,12 @@ locals {
       statements      = local.backup_statements["lithium-maindb"]
     }
 
-    # zinc API + migration: ticket PDFs in the store bucket (default AWS chain).
+    # zinc API + migration: ticket PDFs in the store bucket (default AWS chain),
+    # and, once prod is in var.email_envs, sending email through SES (ses.tf).
     zinc_api = {
       namespace       = local.app_namespace
       service_account = "zinc-api"
-      statements = [
+      statements = concat(contains(var.email_envs, "prod") ? [local.ses_send_statement] : [], [
         {
           actions   = ["s3:ListBucket", "s3:GetBucketLocation"]
           resources = [local.bucket_arn["store"]]
@@ -72,15 +73,16 @@ locals {
           actions   = ["s3:GetObject", "s3:PutObject", "s3:DeleteObject"]
           resources = ["${local.bucket_arn["store"]}/*"]
         },
-      ]
+      ])
     }
 
-    # STAGING zinc API + migration (D19): its own ticket bucket only. Staging
+    # STAGING zinc API + migration (D19): its own ticket bucket only (+ SES send
+    # when staging is in var.email_envs). Staging
     # Postgres has NO backups (disposable data), so no CNPG roles for it.
     zinc_api_staging = {
       namespace       = local.staging_namespace
       service_account = "zinc-api"
-      statements = [
+      statements = concat(contains(var.email_envs, "staging") ? [local.ses_send_statement] : [], [
         {
           actions   = ["s3:ListBucket", "s3:GetBucketLocation"]
           resources = [local.bucket_arn["staging_store"]]
@@ -89,7 +91,7 @@ locals {
           actions   = ["s3:GetObject", "s3:PutObject", "s3:DeleteObject"]
           resources = ["${local.bucket_arn["staging_store"]}/*"]
         },
-      ]
+      ])
     }
   }
 
@@ -148,6 +150,15 @@ data "aws_iam_policy_document" "pod" {
           test     = "StringEquals"
           variable = "kms:ViaService"
           values   = ["ssm.${var.region}.amazonaws.com"]
+        }
+      }
+
+      dynamic "condition" {
+        for_each = try(statement.value.conditions, [])
+        content {
+          test     = condition.value.test
+          variable = condition.value.variable
+          values   = condition.value.values
         }
       }
 
