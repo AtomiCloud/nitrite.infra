@@ -41,8 +41,9 @@ variable "ses_dkim_signing_zone" {
   type        = string
   default     = "dkim.amazonses.com"
   validation {
-    condition     = can(regex("^dkim(\\.[a-z0-9-]+)*\\.amazonses\\.com$", var.ses_dkim_signing_zone))
-    error_message = "ses_dkim_signing_zone must be an SES DKIM zone like dkim.amazonses.com."
+    # cell-prefixed zones exist too, e.g. a31d.dkim.us-west-2.amazonses.com
+    condition     = can(regex("^([a-z0-9-]+\\.)*dkim(\\.[a-z0-9-]+)*\\.amazonses\\.com$", var.ses_dkim_signing_zone))
+    error_message = "ses_dkim_signing_zone must be an SES DKIM zone like dkim.amazonses.com or <cell>.dkim.<region>.amazonses.com."
   }
 }
 

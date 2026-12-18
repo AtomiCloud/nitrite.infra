@@ -477,7 +477,7 @@ only lets keys that are NOT yet in SSM be minted; every prod key still must come
 | Edit secrets by hand | `sops --config secrets/.sops.yaml secrets/secrets.sops.yaml` (in your own terminal), or decrypt to the gitignored `secrets/secrets.dec.yaml`, edit, `bun scripts/secrets/seal.ts --dec`, delete the .dec file |
 | Add a teammate / CI key | their age public key → `secrets/age.pub` → `bun scripts/secrets/recipients.ts` → commit |
 | Rotate a generated key | `docs/SECRETS.md` §3 |
-| Rotate Logto's SES send key | 1. `scripts/tf cluster apply -replace='aws_iam_access_key.logto_ses["staging"]'` (or `["prod"]`): the old key is gone at once, so email codes fail until step 4. 2. `scripts/ss kubectl -n <ns> annotate externalsecret lithium-email force-sync=$(date +%s) --overwrite`. 3. WAIT until the Secret holds the new key: `scripts/ss kubectl -n <ns> get secret lithium-email -o jsonpath='{.data.SES_ACCESS_KEY_ID}' \| base64 -d` equals the new key id from `scripts/ss aws iam list-access-keys --user-name raichu-emerald-lithium-ses[-staging] --query 'AccessKeyMetadata[0].AccessKeyId'`. 4. Sync `<app>-lithium`; its log must say `SES test send ok` and `updated email connector`. No repo change |
+| Rotate Logto's SES send key | 1. `scripts/tf cluster apply -replace='aws_iam_access_key.logto_ses["staging"]'` (or `["prod"]`) and let it FINISH (both SSM values written; email codes fail from here until step 4). 2. Only then `T=$(date +%s); scripts/ss kubectl -n <ns> annotate externalsecret lithium-email force-sync=$T --overwrite` (a refresh started DURING the apply may hold a new id with the old secret; this one reads both new values). 3. Wait until `scripts/ss kubectl -n <ns> get externalsecret lithium-email -o jsonpath='{.status.refreshTime}'` is later than `$T` and Ready is True. 4. Sync `<app>-lithium`; its log must say `SES test send ok` and `updated email connector` (the test send uses the pair from the Secret, so a mixed pair fails here instead of reaching Logto). No repo change |
 | Rotate a Logto app secret / the bootstrap master key, rerun the Logto provisioner | step 6 "Rotations" (in-cluster only; sync `nitrite-lithium`) |
 | Flip another fence (OWNER ONLY) | edit the flag in `gitops/nitrite/values/<svc>.yaml` (BOTH envs: staging inherits it unless `gitops/nitrite-staging/values/<svc>.yaml` overrides it), reviewed commit, push, manual Sync for tin |
 | On-demand DB backup | `scripts/ss kubectl cnpg backup zinc-maindb -n nitrite --method plugin --plugin-name barman-cloud.cloudnative-pg.io` |
@@ -546,6 +546,7 @@ That is why prod waits for production access, and staging users must be sandbox-
    email", staging `EMAIL=connector`). Creates the identity, DNS records, the staging Logto key and
    the zinc staging permission. Within about an hour check:
    `scripts/ss aws sesv2 get-email-identity --email-identity snatcherseal.com --query '{v:VerifiedForSendingStatus,dkim:DkimAttributes.Status,zone:DkimAttributes.SigningHostedZone}'`
+   Check the ZONE FIRST (it is known at once; DKIM can only succeed with it). Then
    → `true`, `SUCCESS`, and the zone must equal `ses_dkim_signing_zone` (default `dkim.amazonses.com`;
    if SES says otherwise, set it in `terraform.tfvars` and apply again). MAIL FROM:
    `--query MailFromAttributes.MailFromDomainStatus` → `SUCCESS`.
@@ -556,7 +557,10 @@ That is why prod waits for production access, and staging users must be sandbox-
    `terraform/cluster/terraform.tfvars` (`ses_sandbox_recipients = ["you@example.com"]`), apply, each
    clicks the link AWS mails them. Real-delivery check: Logto console (port-forward, step 6) →
    Connectors → Email → AWS → "Send test" to your address; check the headers: `dkim=pass`,
-   `spf=pass` (mail.snatcherseal.com), `dmarc=pass`.
+   `spf=pass` (mail.snatcherseal.com), `dmarc=pass`. Before step 4, EVERY such address must say
+   `true`: `scripts/ss aws sesv2 get-email-identity --email-identity <address> --query VerifiedForSendingStatus`
+   (the provisioner's own test send goes to the SES simulator, which works in the sandbox: it
+   does NOT prove a real user gets the code).
 4. Staging enforcement (PR "staging email sign-up ON", `EMAIL: ses` in the staging overlay): merge,
    sync. Then on `staging.snatcherseal.com`: sign in with an existing user → asked for an email →
    code arrives → continue. New registration: staging sign-up is closed, so test it by briefly
@@ -564,20 +568,26 @@ That is why prod waits for production access, and staging users must be sandbox-
    password + email → code → account made, zinc profile has the email.
 5. **Owner (AWS console, only you can do this):** request SES production access with the text in
    `docs/SES-PRODUCTION-ACCESS.md`. AWS answers within about a day. Sandbox = 200 mails/day, verified recipients only.
-6. Prod (PR "email sign-up ON in prod", only after 4 + 5): apply terraform FIRST (`email_envs` gains
+6. Prod (PR "email sign-up ON in prod", only after 4 + 5): first
+   `scripts/ss aws sesv2 get-account --query ProductionAccessEnabled` must say `true` (out of the
+   sandbox; otherwise real users could not get their code). Then apply terraform FIRST (`email_envs` gains
    `"prod"`: the prod key lands in SSM), then merge (`EMAIL: ses`), sync `nitrite-lithium`, check the log
    as in step 2, then sign in once on `snatcherseal.com`.
 7. zinc email (later, separate): zinc release with the SES transport, then `Smtp.TRANSACTIONAL`
    `Transport: Ses` in the zinc values; `Notification.Enabled` true only by an owner decision.
 
-**Turning email sign-up OFF again** (`EMAIL: off` alone changes nothing in Logto):
-1. Logto console (port-forward, step 6) → Sign-in experience: Sign-up back to **username + password
+**Turning email sign-up OFF again** (`EMAIL: off` alone changes nothing in Logto), in this order:
+1. Set `EMAIL: off` in that env's Job / overlay (prod `job.yaml`, staging overlay), reviewed commit,
+   push, sync `<app>-lithium` and wait for its `lithium-provisioner` Job to finish. From now on no
+   sync re-applies the email settings. (Doing the console step first: any sync in between would
+   put the email requirement back.)
+2. Logto console (port-forward, step 6) → Sign-in experience: Sign-up back to **username + password
    only** (no email); Sign-in: remove the **email** method (keep username + password);
-   Forgot password: remove **email verification code**. Save.
-2. Set `EMAIL: off` (or `connector`) in that env's Job / overlay, commit, sync. The provisioner no
-   longer re-applies the email settings.
+   Forgot password: remove **email verification code** (empty). Save, then reload the page and check
+   all three really show that.
 3. Only then retire the connector (console → Connectors → delete AWS) and the key (remove the env
-   from `email_envs`, apply). Doing 3 first breaks every email code and every password reset.
+   from `email_envs`, apply). Doing 3 earlier breaks every email code and every password reset.
+   `EMAIL: connector` is only for keeping BOTH the connector and the key; never combine it with 3.
 
 ### KTMB blocks AWS IPs (contingency, D9)
 

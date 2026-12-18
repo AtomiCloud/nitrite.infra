@@ -522,8 +522,10 @@ export async function reconcile(api: Logto, want: Desired, log: Log, now = Date.
   //    asks for an email: Logto refuses that sign-up without an email connector.
   //    Whenever the connector is about to change, or the email is about to become
   //    mandatory, one real send through SES must work first (Logto's connector
-  //    test route, with the NEW config): no user can ever be asked for a code
-  //    that cannot be delivered (domain not verified yet, bad key, IAM).
+  //    test route, with the NEW config). It proves SES accepts this sender, key
+  //    and IAM (domain verified); it does NOT prove delivery to arbitrary users:
+  //    the mailbox simulator works in the SES sandbox too. Sandbox / production
+  //    access is checked by hand before enforcing (RUNBOOK "Email (SES)").
   const sie = await api.req('GET', '/sign-in-exp');
   const methods: Json = {};
   if (want.email?.enforce) {
@@ -541,7 +543,7 @@ export async function reconcile(api: Logto, want: Desired, log: Log, now = Date.
       try {
         await api.req('POST', `/connectors/${want_.connectorId}/test`, { email: want.email.testTo, config: want_.config });
       } catch (e) {
-        throw new Error(`SES test send failed (${(e as Error).message}): SES domain not verified yet, wrong key or IAM? Logto left unchanged`);
+        throw new Error(`SES test send failed (${(e as Error).message}): SES domain not verified yet, wrong key or IAM? the email connector and sign-up settings were NOT changed`);
       }
       log(`SES test send ok (${want.email.testTo === SES_SIMULATOR ? 'mailbox simulator' : 'EMAIL_TEST_TO'})`);
     }

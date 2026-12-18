@@ -617,7 +617,7 @@ describe('email sign-up (EMAIL=ses)', () => {
   test('SES not working (domain not verified, bad key): the run FAILS and Logto is left exactly as it was', async () => {
     const f = new FakeLogto();
     f.sesWorks = false;
-    await expect(run(f)).rejects.toThrow(/SES test send failed .*Logto left unchanged/);
+    await expect(run(f)).rejects.toThrow(/SES test send failed .*were NOT changed/);
     expect(f.connectors).toEqual([]);
     expect(f.writes().filter((x) => x.path === '/sign-in-exp')).toEqual([]);
   });

@@ -430,6 +430,18 @@ run "email_unknown_env_fails" {
   expect_failures = [var.email_envs]
 }
 
+run "dkim_zone_cell_prefixed_ok" {
+  command = plan
+  variables {
+    allow_new_generated_secrets = true
+    ses_dkim_signing_zone       = "a31d.dkim.ap-southeast-1.amazonses.com"
+  }
+  assert {
+    condition     = length(cloudflare_dns_record.ses_dkim) == 3
+    error_message = "a cell-prefixed SES signing zone is accepted"
+  }
+}
+
 run "dkim_zone_must_be_ses" {
   command = plan
   variables {
