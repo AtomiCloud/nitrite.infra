@@ -353,3 +353,12 @@ pods that tolerate `system`) is pinned to 1b. Saves cross-AZ transfer (≈$1–2
 today). Trade-off: an outage of 1b takes the whole app down (already true for the
 single-instance databases). Details, the volume-move procedure and the rollout:
 docs/plans/single-az.md.
+
+## D21 Prod Postgres: primary + 1 standby, same AZ — DECIDED (owner !A155, 2026-12-18)
+
+Prod `zinc-maindb` and `lithium-maindb` run `instances: 2` (streaming standby,
+`primaryUpdateMethod: switchover`, preferred anti-affinity on hostname), both in
+ap-southeast-1b (D20). A Karpenter drain (CNPG watches `karpenter.sh/disrupted`) or a
+rolling update switches over in ≈5 s instead of a minutes-long restart; base backups
+stay on the primary (`target: primary`). Staging stays at 1 instance. Cost ≈ +$1.44/month
+(15 GiB gp3), nodes usually unchanged. Details and rehearsal: docs/plans/cnpg-standby.md.

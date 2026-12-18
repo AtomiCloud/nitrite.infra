@@ -4,6 +4,7 @@
 # Differences from prod:
 #   - NO backups: staging data is disposable (no ObjectStore, ScheduledBackup or
 #     WAL archiving, and no backup IAM role in terraform).
+#   - ONE Postgres instance (prod has a standby, !A155): staging downtime is fine.
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 namespace: nitrite-staging
@@ -29,3 +30,10 @@ patches:
     patch: |-
       - op: remove
         path: /spec/plugins
+      - op: replace
+        path: /spec/instances
+        value: 1
+      # a switchover needs a standby; with one instance, restart in place
+      - op: replace
+        path: /spec/primaryUpdateMethod
+        value: restart
