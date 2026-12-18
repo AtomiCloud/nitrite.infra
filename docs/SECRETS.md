@@ -1,3 +1,4 @@
+| the same 5 under `/nitrite-staging/raichu/` || `staging_zinc.encryption_secret`, `staging_zinc.email_token_key`, `staging_zinc.pii_reference_key`, `staging_tin| `zinc.pii_reference_key` | `zinc/ATOMI_Pii__ReferenceKey` | PII reveal audit subject-reference HMAC (zinc PR 36, 64 chars). Must stay the same across replicas and restarts; rotating it only breaks correlation with older audit rows |
 # Secrets — names only, never values
 
 SOPS, DurianCloud convention: the same layout as primordial `secrets/`
@@ -200,7 +201,8 @@ To add a secret, make a data change in three places:
 
 - **zinc** (Secret `zinc`): `ATOMI_Database__MAIN__Password`, `ATOMI_Cache__MAIN__Password`,
   `ATOMI_CACHE__STREAM__PASSWORD`, `ATOMI_Encryption__Secret`,
-  `ATOMI_Payment__Card__EmailTokenKey`, `ATOMI_Payment__Airwallex__ClientId`,
+  `ATOMI_Payment__Card__EmailTokenKey`, `ATOMI_Pii__ReferenceKey`,
+  `ATOMI_Payment__Airwallex__ClientId`,
   `ATOMI_Payment__Airwallex__ApiKey`, `ATOMI_Payment__Airwallex__WebhookKey`,
   `ATOMI_Auth__Settings__UserAudience`.
 - **tin** (Secret `tin`): `ATOMI_CACHE__MAIN__PASSWORD`, `ATOMI_CACHE__STREAM__PASSWORD`,

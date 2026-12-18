@@ -26,6 +26,11 @@ output "public_subnet_ids" {
   value = aws_subnet.public[*].id
 }
 
+output "alb_subnet_cidrs" {
+  description = "CIDRs of the public subnets, where the internet-facing ALB (and so zinc's direct peer) lives. Must equal Pii:KnownNetworks in gitops/nitrite/values/zinc.yaml (trusted X-Forwarded-For sources)."
+  value       = local.public_subnet_cidrs
+}
+
 output "nat_public_ip" {
   description = "All cluster egress leaves from this IP (allow-list it at KTMB/Airwallex/SMTP if ever needed)."
   value       = aws_eip.nat.public_ip

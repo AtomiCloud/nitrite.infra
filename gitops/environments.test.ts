@@ -143,6 +143,81 @@ describe('secret plumbing: one tree per env', () => {
   });
 });
 
+// zinc PR 36 (PII reveal audit): Pii:ReferenceKey + Pii:KnownNetworks, both envs.
+// zinc parses KnownNetworks as IPAddress.Parse(addr) + int.Parse(prefix): a value
+// without "/nn" or with a bad address fails API startup.
+const ipv4 = (s: string) => {
+  const p = s.split('.');
+  if (p.length !== 4 || !p.every((o) => /^(0|[1-9]\d{0,2})$/.test(o) && Number(o) <= 255)) return undefined;
+  return p.reduce((a, o) => a * 256 + Number(o), 0);
+};
+const fmtIp = (n: number) => [24, 16, 8, 0].map((s) => Math.floor(n / 2 ** s) % 256).join('.');
+const validCidr = (c: unknown) => {
+  if (typeof c !== 'string') return false;
+  const m = c.match(/^([0-9.]+)\/(\d{1,2})$/);
+  if (!m) return false;
+  const ip = ipv4(m[1]!);
+  const bits = Number(m[2]);
+  return ip !== undefined && bits <= 32 && ip % 2 ** (32 - bits) === 0; // network address, no host bits
+};
+// terraform cidrsubnet(prefix, newbits, netnum) for IPv4
+const cidrsubnet = (prefix: string, newbits: number, netnum: number) => {
+  const [a, b] = prefix.split('/');
+  const bits = Number(b) + newbits;
+  return `${fmtIp(ipv4(a!)! + netnum * 2 ** (32 - bits))}/${bits}`;
+};
+const tfDefault = (name: string) => {
+  const m = read('terraform/cluster/variables.tf').match(new RegExp(`variable "${name}" \\{[\\s\\S]*?default\\s*=\\s*("?)([^"\\n]+)\\1\\n`));
+  if (!m) throw new Error(`no default for var.${name}`);
+  return m[2]!.trim();
+};
+// The ALB (zinc's direct peer, target-type ip) lives in the public subnets:
+// terraform locals.tf public_subnet_cidrs = cidrsubnet(var.vpc_cidr, 8, i).
+const ALB_CIDRS = Array.from({ length: Number(tfDefault('az_count')) }, (_, i) => cidrsubnet(tfDefault('vpc_cidr'), 8, i));
+
+describe('zinc PII config (PR 36): reference key + trusted proxies', () => {
+  test('helpers: cidrsubnet matches terraform, bad CIDRs are refused', () => {
+    expect(cidrsubnet('10.80.0.0/16', 8, 1)).toBe('10.80.1.0/24');
+    expect(cidrsubnet('10.80.0.0/16', 4, 2)).toBe('10.80.32.0/20');
+    expect(read('terraform/cluster/locals.tf')).toContain('public_subnet_cidrs  = [for i in range(var.az_count) : cidrsubnet(var.vpc_cidr, 8, i)]');
+    for (const bad of ['10.80.0.0', '10.80.0.0/33', '10.80.0.1/24', '10.80.0/24', '10.80.0.256/24', ' 10.80.0.0/24', 'vpc'])
+      expect({ bad, ok: validCidr(bad) }).toEqual({ bad, ok: false });
+    expect(validCidr('10.80.0.0/16')).toBe(true);
+  });
+
+  test('Pii:KnownNetworks = the ALB subnets from terraform, valid CIDRs, set once in the base', () => {
+    const base = Bun.YAML.parse(read('gitops/nitrite/values/zinc.yaml')) as any;
+    const nets = base.appSettings?.Pii?.KnownNetworks;
+    expect(nets).toEqual(ALB_CIDRS);
+    expect(nets.every(validCidr)).toBe(true);
+    expect(base.api.appSettings.Pii).toEqual(base.appSettings.Pii);
+    // staging shares the VPC: it must not carry its own list
+    expect((Bun.YAML.parse(read('gitops/nitrite-staging/values/zinc.yaml')) as any).appSettings?.Pii).toBeUndefined();
+  });
+
+  test('Pii:ReferenceKey: a generated per-env secret (>= 32 bytes) wired SSM -> ExternalSecret -> env', () => {
+    const ssm = read('terraform/cluster/ssm.tf');
+    for (const k of ['"zinc/ATOMI_Pii__ReferenceKey"', '"staging:zinc/ATOMI_Pii__ReferenceKey"']) {
+      const m = ssm.match(new RegExp(`${k}\\s*=\\s*\\{ length = (\\d+), derived = \\["(\\w+)", "(\\w+)"\\] \\}`));
+      expect({ k, found: !!m }).toEqual({ k, found: true });
+      expect(Number(m![1])).toBeGreaterThanOrEqual(64); // alphanumerics: ~5.95 bits each
+      expect(m![3]).toBe('pii_reference_key');
+    }
+    const derived = Bun.YAML.parse(read('secrets/derived.dec.yaml.example')) as any;
+    expect(Object.keys(derived.zinc)).toContain('pii_reference_key');
+    expect(Object.keys(derived.staging_zinc)).toContain('pii_reference_key');
+    const es = find('gitops/nitrite/secrets/zinc/externalsecret.yaml', 'ExternalSecret', 'zinc');
+    expect(es.spec.data).toContainEqual({ secretKey: 'ATOMI_Pii__ReferenceKey', remoteRef: { key: 'zinc/ATOMI_Pii__ReferenceKey' } });
+  });
+
+  test('nothing overrides them: no NITRITE_Pii__* env, no ASPNETCORE_FORWARDEDHEADERS_ENABLED', () => {
+    const files = new Bun.Glob('gitops/**/*.{yaml,yml}').scanSync({ cwd: root });
+    for (const f of files) {
+      const t = read(f).split('\n').filter((l) => !/^\s*#/.test(l)).join('\n'); // comments may name them
+      expect({ f, hit: t.match(/NITRITE_Pii__|ASPNETCORE_FORWARDEDHEADERS_ENABLED/i)?.[0] }).toEqual({ f, hit: undefined });
+    }
+  });
+});
 describe('staging tin', () => {
   const v = Bun.YAML.parse(read('gitops/nitrite-staging/values/tin.yaml')) as any;
   const base = Bun.YAML.parse(read('gitops/nitrite/values/tin.yaml')) as any;
@@ -273,6 +348,29 @@ describe.skipIf(!R || !existsSync(join(R ?? '', 'staging')))('rendered envs', ()
       expect({ env, values: [...vals] }).toEqual({ env, values: [...vals].slice(0, 1) });
     }
     expect(zincFlags('staging').require3ds.every(truthy)).toBe(true);
+  });
+
+  test('zinc PII config lands in both envs: KnownNetworks in the api settings, ReferenceKey from the env\'s own SSM tree', () => {
+    for (const env of ['prod', 'staging'] as const) {
+      const all = rendered(env).filter((r) => r.app.endsWith('-zinc.yaml')).flatMap((r) => docsOf(r.text));
+      const nets: Record<string, unknown> = {};
+      for (const d of all) {
+        if (d?.kind !== 'ConfigMap' || !/^zinc-.*-config$/.test(d.metadata.name)) continue;
+        for (const [k, v] of Object.entries(d.data ?? {})) {
+          const s = Bun.YAML.parse(String(v)) as any;
+          if (s?.Pii) nets[`${d.metadata.name}/${k}`] = s.Pii.KnownNetworks;
+        }
+      }
+      const api = Object.entries(nets).filter(([k]) => k.startsWith('zinc-api-config/'));
+      expect({ env, api: api.length > 0 }).toEqual({ env, api: true });
+      for (const [where, v] of Object.entries(nets)) {
+        expect({ env, where, v }).toEqual({ env, where, v: ALB_CIDRS });
+        expect((v as unknown[]).every(validCidr)).toBe(true);
+      }
+      const es = all.find((d: any) => d?.kind === 'ExternalSecret' && d.metadata.name === 'zinc');
+      expect(es.spec.secretStoreRef.name).toBe(env === 'prod' ? 'aws-ssm' : 'aws-ssm-staging');
+      expect(es.spec.data).toContainEqual({ secretKey: 'ATOMI_Pii__ReferenceKey', remoteRef: { key: 'zinc/ATOMI_Pii__ReferenceKey' } });
+    }
   });
 
   // Owner decision 2026-12-17: sign-up OPEN on prod, CLOSED on staging; argon

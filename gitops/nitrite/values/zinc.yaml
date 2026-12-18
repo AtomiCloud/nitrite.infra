@@ -114,6 +114,18 @@ appSettings: &appSettings
   Notification:
     Enabled: false
     AllowAnyRecipient: false
+  # PII reveal audit (zinc >= PR 36): X-Forwarded-For is trusted ONLY from these
+  # peers, so the audit records the real client IP. zinc's direct peer is the
+  # internet-facing ALB (target-type ip), which lives in the two PUBLIC subnets
+  # (terraform output alb_subnet_cidrs; Cloudflare DNS-only, no proxy in front).
+  # Narrower than the VPC: a pod in the private subnets cannot forge a client IP.
+  # Format: a.b.c.d/nn (zinc parses with IPAddress.Parse + int.Parse: a bad
+  # value fails startup; gitops/environments.test.ts checks it).
+  # Do NOT set ASPNETCORE_FORWARDEDHEADERS_ENABLED (it clears these lists).
+  Pii:
+    KnownNetworks:
+      - 10.80.0.0/24
+      - 10.80.1.0/24
 
 api:
   enabled: true
