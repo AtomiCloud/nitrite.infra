@@ -1,6 +1,6 @@
 # Cost — minimum size, ap-southeast-1, per month (730 h)
 
-**≈ US$327 / month** (≈ $0.45/h; +$1.54 for the prod Postgres standbys, D21), paid from the owner's AWS credits.
+**≈ US$327 / month** (≈ $0.45/h; +$1.44 for the prod Postgres standbys (D21) and +$0.10 for a Dragonfly volume the table had missed), paid from the owner's AWS credits.
 
 Prices are on-demand list prices for Asia Pacific (Singapore). EC2 prices were
 read from AWS's public price list on 2026-12-15. The other prices are AWS list
@@ -43,8 +43,8 @@ time, AWS adds surplus CPU-credit charges. Our load is far below that.
 ## Staging environment (D19): what it adds
 
 Staging (namespace `nitrite-staging`) is a full copy of the app stack. Its pod requests,
-summed from the rendered manifests (`bun scripts/render-envs.ts`), are the same as prod's
-app stack: **≈ 0.92 vCPU / 3.3 GiB** (2 Postgres, 4 Dragonfly, Logto + its cache, zinc,
+summed from the rendered manifests (`bun scripts/render-envs.ts`), are those of prod's
+app stack without the prod Postgres standbys (D21): **≈ 0.92 vCPU / 3.3 GiB** (2 Postgres, 4 Dragonfly, Logto + its cache, zinc,
 argon, 5 tin workers; plus helium cron and pollee jobs while they run). Shared, so NOT
 doubled: EKS control plane, NAT, ALB (one ALB, staging hosts are more rules on it), Argo CD,
 operators.
@@ -52,7 +52,7 @@ operators.
 | Line | Size | $/month |
 |---|---|---|
 | Nodes | best case: fits on the 2 × t3a.large (≈2.6 of ≈3.8 allocatable vCPU, ≈8 of ≈14 GiB); worst case: Karpenter adds 1 × t3a.large ($68.91 + ≈12% Auto Mode fee + 80 GiB root volume $7.68) | **0 – ≈85** |
-| EBS PVCs | 10 + 5 GiB Postgres, 2 × 1 GiB Dragonfly | ≈1.63 |
+| EBS PVCs | 10 + 5 GiB Postgres, 3 × 1 GiB Dragonfly | ≈1.73 |
 | S3 | staging ticket bucket (no Postgres backups for staging) | pennies |
 | ACM cert, SSM standard params, IAM, extra ALB rules / LCU | | ≈0 |
 | **Delta** | | **≈ +$2 (packs) to ≈ +$87 (one more node)** |

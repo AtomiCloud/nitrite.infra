@@ -61,7 +61,7 @@ returns) today.
 ## Limits (honest)
 
 - **Asynchronous standby** (the CNPG default):
-  - A planned switchover loses nothing.
+  - A planned switchover normally loses nothing: the old primary shuts down cleanly and its last WAL reaches the standby first. CNPG documents that it can still lose data if that final position is not published (timeout or very slow storage).
   - An unplanned failover can lose the commits the standby had not received
     yet. How much depends on the replication lag at that moment; there is no
     fixed bound.
@@ -96,17 +96,17 @@ returns) today.
 
    ```bash
    scripts/ss kubectl -n nitrite get cluster                       # READY 2, "Cluster in healthy state"
-   scripts/ss kubectl -n nitrite get pods -l cnpg.io/podRole=instance -o wide   # primary and standby on different nodes
+   scripts/ss kubectl -n nitrite get pods -l cnpg.io/podRole=instance -L cnpg.io/instanceRole -o wide   # primary and standby on different nodes
    scripts/ss kubectl -n nitrite get pdb                           # only <db>-primary
    scripts/ss kubectl -n nitrite get cluster zinc-maindb -o jsonpath='{.status.conditions}'   # ContinuousArchiving True
    scripts/ss kubectl -n nitrite get cluster lithium-maindb -o jsonpath='{.status.conditions}'
    ```
 
-   - If both instances of a DB share one node, delete the standby pod once (CNPG
+   - If both instances of a DB share one node, delete the pod whose `instanceRole` is `replica` (never the primary) once (CNPG
      recreates it, and the scheduler then prefers another node).
    - Check that the apps are healthy: zinc-api `/health/ready`, and a Logto
      sign-in works.
-     After the next 03:00 SGT backup (11:00 PST), check that it ran on the primary:
+   - After the next backups (zinc 03:00 SGT = 11:00 PST, lithium 03:15 SGT = 11:15 PST), check that each is `completed` and ran on the pod that was primary then (`.status.currentPrimary`):
      `scripts/ss kubectl -n nitrite get backups.postgresql.cnpg.io -o custom-columns=N:.metadata.name,P:.status.phase,POD:.status.instanceID.podName`.
 
 4. **Rollback:** revert the PR (`instances: 1`). CNPG removes the standby and its
