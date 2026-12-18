@@ -43,6 +43,9 @@ spec:
     enablePodAntiAffinity: true
     topologyKey: kubernetes.io/hostname
     podAntiAffinityType: preferred # Karpenter tries a separate node first; 1 node still works
+  # Every base backup from the primary, manual ones too (CNPG default: prefer-standby).
+  backup:
+    target: primary
   imageName: ghcr.io/cloudnative-pg/postgresql:17
   inheritedMetadata:
     labels: *labels
@@ -116,6 +119,9 @@ spec:
     enablePodAntiAffinity: true
     topologyKey: kubernetes.io/hostname
     podAntiAffinityType: preferred # Karpenter tries a separate node first; 1 node still works
+  # Every base backup from the primary, manual ones too (CNPG default: prefer-standby).
+  backup:
+    target: primary
   imageName: ghcr.io/cloudnative-pg/postgresql:17
   inheritedMetadata:
     labels: *labels

@@ -1,6 +1,6 @@
 # Cost — minimum size, ap-southeast-1, per month (730 h)
 
-**≈ US$325 / month** (≈ $0.45/h), paid from the owner's AWS credits.
+**≈ US$327 / month** (≈ $0.45/h; +$1.54 for the prod Postgres standbys, D21), paid from the owner's AWS credits.
 
 Prices are on-demand list prices for Asia Pacific (Singapore). EC2 prices were
 read from AWS's public price list on 2026-12-15. The other prices are AWS list
@@ -19,7 +19,7 @@ prices as known; check them in the AWS Pricing Calculator before relying on them
 | S3 (tickets + backups + state) | < 20 GB | $0.025/GB-mo + requests | ~1.00 |
 | DynamoDB lock, SSM standard params, ACM, aws/ssm KMS key, IAM | — | free / pennies | ~0.10 |
 | CloudWatch | control-plane logs off | — | 0 |
-| **Total** | | | **≈ 325** |
+| **Total** | | | **≈ 327** |
 
 No SOPS KMS key: SOPS is age only (D-SOPS-KMS), so the optional bootstrap key is off (saves ~$1/month).
 
@@ -27,10 +27,10 @@ Fixed floor, even with zero nodes: control plane + NAT + ALB + IPv4 ≈ **$152**
 
 ## How the 2 nodes are sized
 
-Sum of pod requests ≈ 1.7 vCPU / 4.6 GiB. The pods are:
+Sum of pod requests ≈ 1.85 vCPU / 5.2 GiB (with the prod Postgres standbys, D21). The pods are:
 - Argo CD, about 0.2 vCPU / 0.8 GiB.
 - Operators (cert-manager, CNPG + barman, ESO, Dragonfly, metrics-server), about 0.2 / 0.7.
-- Data (2 Postgres, 3 Dragonfly), about 0.4 / 1.6.
+- Data (2 Postgres, each primary + standby (D21), 3 Dragonfly), about 0.55 / 2.2.
 - Apps (zinc, Logto, argon, 5 tin workers, helium cron + pollee jobs), about 0.9 / 1.5.
 
 Karpenter (Auto Mode) packs these onto about 2 × t3a.large, or 1 × t3a.xlarge,
@@ -57,7 +57,7 @@ operators.
 | ACM cert, SSM standard params, IAM, extra ALB rules / LCU | | ≈0 |
 | **Delta** | | **≈ +$2 (packs) to ≈ +$87 (one more node)** |
 
-So the cluster goes from ≈ $325 to ≈ $327–412 / month. The NodePool cap (12 vCPU / 48 GiB)
+So the cluster goes from ≈ $327 to ≈ $329–414 / month. The NodePool cap (12 vCPU / 48 GiB)
 is unchanged. To keep staging cheap, lower replicas in `gitops/nitrite-staging/values/*.yaml`
 (in git: Argo self-heals a hand scale-down) between test windows; Karpenter then removes an
 emptied node within ~10 min.

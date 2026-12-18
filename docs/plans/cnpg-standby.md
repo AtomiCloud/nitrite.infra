@@ -10,23 +10,23 @@ Staging stays at 1 instance.
 
 ## What changes (this PR, on top of the single-AZ PR)
 
-| File                                                        | Change                                                                                                                                                                                                        |
-| ----------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `gitops/nitrite/data/postgres.yaml` (both Clusters)         | `instances: 2`, `primaryUpdateStrategy: unsupervised`, `primaryUpdateMethod: switchover`, `affinity` (`enablePodAntiAffinity: true`, `topologyKey: kubernetes.io/hostname`, `podAntiAffinityType: preferred`) |
-| `gitops/nitrite/data/postgres.yaml` (both ScheduledBackups) | `target: primary`. CNPG's default is `prefer-standby`, which would take base backups from the standby.                                                                                                        |
-| `gitops/nitrite-staging/data/kustomization.yaml`            | Staging patch: `instances: 1` and `primaryUpdateMethod: restart` (a switchover needs a standby).                                                                                                              |
+| File                                                        | Change                                                                                                                                                                                                                                                       |
+| ----------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `gitops/nitrite/data/postgres.yaml` (both Clusters)         | `instances: 2`, `primaryUpdateStrategy: unsupervised`, `primaryUpdateMethod: switchover`, `affinity` (`enablePodAntiAffinity: true`, `topologyKey: kubernetes.io/hostname`, `podAntiAffinityType: preferred`), `backup.target: primary` (manual backups too) |
+| `gitops/nitrite/data/postgres.yaml` (both ScheduledBackups) | `target: primary`. CNPG's default is `prefer-standby`, which would take base backups from the standby.                                                                                                                                                       |
+| `gitops/nitrite-staging/data/kustomization.yaml`            | Staging patch: `instances: 1`, `primaryUpdateMethod: restart` (a switchover needs a standby), `enablePDB: false` (a lone staging primary would otherwise hold a draining node for up to 24h).                                                                |
 
 ## The checks the lead asked for
 
-| Check                                           | Finding                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
-| ----------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Apps follow the primary?**                    | Yes. zinc uses `Host: zinc-maindb-rw`. Logto uses the CNPG `uri` of `lithium-maindb-app` (host `lithium-maindb-rw`). The `-rw` Service always points at the current primary.                                                                                                                                                                                                                                                                                                |
-| **Backups and WAL from the primary only?**      | WAL: `archive_mode=on` (checked live in prod), and only the primary archives (`always` would make standbys archive too). Base backups: `target: primary` added. The last two prod backups ran on `zinc-maindb-1`, the primary.                                                                                                                                                                                                                                              |
-| **PDB with 2 instances**                        | CNPG keeps one PDB, `<db>-primary` (minAvailable 1, on the primary only). The standby has **no** PDB (seen on staging with 2 instances). So a drain evicts the standby at once, and the primary is moved by a switchover, not by eviction.                                                                                                                                                                                                                                  |
-| **Does Karpenter trigger the switchover?**      | Yes. Karpenter v1 taints nodes `karpenter.sh/disrupted` (it does not cordon them). The CNPG 1.31 operator here has `drainTaints: [node.kubernetes.io/unschedulable, ToBeDeletedByClusterAutoscaler, karpenter.sh/disrupted, karpenter.sh/disruption]` (from its startup log). When the primary's node gets that taint, CNPG switches over first. Then the old primary is a standby with no PDB, and it drains. The NodePool budget (1 node) keeps it to one node at a time. |
-| **Rolling updates**                             | `unsupervised` + `switchover`: the standby is updated first, then CNPG switches over and updates the old primary. Limitation (CNPG docs): an image change and a PostgreSQL parameter change cannot go in the same update.                                                                                                                                                                                                                                                   |
-| **Does the change restart the prod primaries?** | No (rehearsed on staging, below). Adding instances creates the standby with `pg_basebackup` streamed from the primary. The affinity values are CNPG's defaults, so the pod spec does not change.                                                                                                                                                                                                                                                                            |
-| **Same AZ**                                     | The StorageClass (single-AZ PR) only makes 1b volumes, and the NodePool only makes 1b nodes.                                                                                                                                                                                                                                                                                                                                                                                |
+| Check                                           | Finding                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| ----------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Apps follow the primary?**                    | Yes. zinc uses `Host: zinc-maindb-rw`. Logto uses the CNPG `uri` of `lithium-maindb-app` (host `lithium-maindb-rw`). The `-rw` Service always points at the current primary.                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| **Backups and WAL from the primary only?**      | WAL: `archive_mode=on` (checked live in prod), and only the primary archives (`always` would make standbys archive too). Base backups: `target: primary` on the ScheduledBackups **and** `backup.target: primary` on the Clusters (so a manual `Backup` without a target also uses the primary). The last two prod backups ran on `zinc-maindb-1`, the primary.                                                                                                                                                                                                                                                |
+| **PDB with 2 instances**                        | CNPG keeps one PDB, `<db>-primary` (minAvailable 1, on the primary only; seen on staging with 2 instances). The standby has **no** PDB, so a drain evicts it at once. **Consolidation** still skips the primary's node (its PDB blocks eviction). **Drift and expiry** taint the node, and CNPG switches over before the drain (next row).                                                                                                                                                                                                                                                                     |
+| **Does Karpenter trigger the switchover?**      | Yes. Karpenter v1 taints nodes `karpenter.sh/disrupted` (it does not cordon them). The CNPG 1.31 operator here has `drainTaints: [node.kubernetes.io/unschedulable, ToBeDeletedByClusterAutoscaler, karpenter.sh/disrupted, karpenter.sh/disruption]` (from its startup log). When the primary's node gets that taint, CNPG switches over first. The old primary is then a standby with no PDB, and it drains. The NodePool budget (1 node) limits **voluntary** disruption to one node at a time. Expiry and Auto Mode node repair are forceful and ignore budgets, so two nodes can go at once (see Limits). |
+| **Rolling updates**                             | `unsupervised` + `switchover`: the standby is updated first, then CNPG switches over and updates the old primary. Limitation (CNPG docs): an image change and a PostgreSQL parameter change cannot go in the same update.                                                                                                                                                                                                                                                                                                                                                                                      |
+| **Does the change restart the prod primaries?** | No (rehearsed on staging, below). Adding instances creates the standby with `pg_basebackup` streamed from the primary. The affinity values are CNPG's defaults, so the pod spec does not change. `backup.target` and `enablePDB` were also patched onto staging: same pod, no restart.                                                                                                                                                                                                                                                                                                                         |
+| **Same AZ**                                     | The StorageClass (single-AZ PR) only makes 1b volumes, and the NodePool only makes 1b nodes.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 
 ## Staging rehearsal (2026-12-18, staging zinc-maindb, then reverted)
 
@@ -62,14 +62,26 @@ returns) today.
 
 - **Asynchronous standby** (the CNPG default):
   - A planned switchover loses nothing.
-  - An unplanned failover can lose the last few hundred ms of commits.
+  - An unplanned failover can lose the commits the standby had not received
+    yet. How much depends on the replication lag at that moment; there is no
+    fixed bound.
+  - A planned switchover needs a clean shutdown of the old primary and working
+    WAL archiving. If archiving is broken, a switchover can stall. Rollout step 3
+    checks `ContinuousArchiving`.
   - Synchronous replication would close that gap, but with only one standby,
     writes would stop whenever that standby is down. Not worth it here.
-- **Preferred anti-affinity:**
-  - If Karpenter can only fit both instances on one node, they share it, and a
-    loss of that node takes both down (the same as today).
-  - Karpenter treats preferred anti-affinity as required when it plans new
-    nodes, so this should be rare.
+- **Preferred anti-affinity** (the lead's call: "preferred is fine if 1 node"):
+  - The Kubernetes scheduler may still put both instances on one node when
+    another node is full. A loss of that node then takes both down, which is the
+    same as today. Karpenter tries a separate node first when it plans new ones.
+  - Rollout step 3 checks placement.
+  - To make it strict later, set `podAntiAffinityType: required`. That changes
+    the pod spec, so CNPG rolls the pods: the standby first, then a switchover
+    (≈ 5 s). With required, Karpenter adds a node when needed (up to ≈ $46/month).
+- **Two nodes at once:** expiry (480h) and Auto Mode node repair ignore the
+  1-node budget. If the primary's node and the standby's node expire or fail
+  together, both instances restart. Nodes created at different times expire at
+  different times, so this is unlikely but possible.
 - **Single AZ** (D20): an outage of ap-southeast-1b still takes both instances down.
 
 ## Prod rollout (owner)
@@ -81,13 +93,21 @@ returns) today.
    and `lithium-maindb-2` by streaming from the primaries. The DBs are small, so
    this takes about 1 min. The primaries are not restarted.
 3. **Verify:**
+
    ```bash
    scripts/ss kubectl -n nitrite get cluster                       # READY 2, "Cluster in healthy state"
    scripts/ss kubectl -n nitrite get pods -l cnpg.io/podRole=instance -o wide   # primary and standby on different nodes
    scripts/ss kubectl -n nitrite get pdb                           # only <db>-primary
    scripts/ss kubectl -n nitrite get cluster zinc-maindb -o jsonpath='{.status.conditions}'   # ContinuousArchiving True
+   scripts/ss kubectl -n nitrite get cluster lithium-maindb -o jsonpath='{.status.conditions}'
    ```
-   After the next 03:00 SGT backup (11:00 PST), check that it ran on the primary:
-   `scripts/ss kubectl -n nitrite get backups.postgresql.cnpg.io -o custom-columns=N:.metadata.name,P:.status.phase,POD:.status.instanceID.podName`.
+
+   - If both instances of a DB share one node, delete the standby pod once (CNPG
+     recreates it, and the scheduler then prefers another node).
+   - Check that the apps are healthy: zinc-api `/health/ready`, and a Logto
+     sign-in works.
+     After the next 03:00 SGT backup (11:00 PST), check that it ran on the primary:
+     `scripts/ss kubectl -n nitrite get backups.postgresql.cnpg.io -o custom-columns=N:.metadata.name,P:.status.phase,POD:.status.instanceID.podName`.
+
 4. **Rollback:** revert the PR (`instances: 1`). CNPG removes the standby and its
    volume. The primary is not touched.
