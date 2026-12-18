@@ -392,8 +392,8 @@ describe.skipIf(!R || !existsSync(join(R ?? '', 'staging')))('rendered envs', ()
     }
   });
 
-  // Email sign-up (RUNBOOK "Email (SES)"): staging first (connector only), prod off.
-  test('email sign-up: staging EMAIL=connector from the staging SSM tree; prod renders NO email bits', () => {
+  // Email sign-up (RUNBOOK "Email (SES)"): staging first (email required), prod off.
+  test('email sign-up: staging EMAIL=ses from the staging SSM tree; prod renders NO email bits', () => {
     const docs = (env: 'prod' | 'staging') => rendered(env).filter((r) => r.app.endsWith('-lithium.yaml')).flatMap((r) => docsOf(r.text));
     const env_ = (env: 'prod' | 'staging') => {
       const job = docs(env).find((d: any) => d?.kind === 'Job' && d.metadata.name === 'lithium-provisioner');
@@ -401,7 +401,7 @@ describe.skipIf(!R || !existsSync(join(R ?? '', 'staging')))('rendered envs', ()
     };
     const p = env_('prod');
     const s = env_('staging');
-    expect({ prod: p.EMAIL, staging: s.EMAIL }).toEqual({ prod: undefined, staging: 'connector' });
+    expect({ prod: p.EMAIL, staging: s.EMAIL }).toEqual({ prod: undefined, staging: 'ses' });
     expect([p.SES_ACCESS_KEY_ID, p.SES_SECRET_ACCESS_KEY, p.EMAIL_FROM]).toEqual([undefined, undefined, undefined]);
     expect(s.EMAIL_FROM).toBe('noreply@snatcherseal.com'); // the only From IAM allows (terraform ses.tf)
     expect(s.SES_ACCESS_KEY_ID.secretKeyRef).toEqual({ name: 'lithium-email', key: 'SES_ACCESS_KEY_ID', optional: true });
