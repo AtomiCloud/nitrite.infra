@@ -27,7 +27,7 @@ appSettings: &settings
 api:
   appSettings: *settings
   image:
-    tag: 1.82.0 # image-tag:zinc (scripts/set-image-tags --env staging)
+    tag: 1.83.0 # image-tag:zinc (scripts/set-image-tags --env staging)
   ingress:
     hosts:
       - host: api.staging.snatcherseal.com
@@ -38,4 +38,4 @@ api:
 migration:
   appSettings: *settings
   image:
-    tag: 1.82.0 # image-tag:zinc (scripts/set-image-tags --env staging)
+    tag: 1.83.0 # image-tag:zinc (scripts/set-image-tags --env staging)
