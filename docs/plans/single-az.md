@@ -97,8 +97,18 @@ from, but it must move: once the 1a node is gone, it cannot start anywhere else.
 **Dragonfly** (`scripts/move-dragonfly-az <ns> <dragonfly> <argo-app>`), in order:
 
 1. Pauses the Argo app.
-2. Follows the pod log, sets `replicas: 0`, and **requires the shutdown save**
-   (`Saving "…-summary.dfs" finished`).
+2. Follows the pod log, sets `replicas: 0`, and **requires the shutdown save**:
+
+   - the stop is timed between :10 and :45 past the minute, so no periodic
+     (cron, :00) save is running;
+   - the accepted save must come **after** `Exiting on signal` and `Listener
+stopped for port 6379` (no client can write any more);
+   - it must have started at or after the signal, it must be the only save
+     there, and no failure may be logged.
+
+   A periodic save prints the same `Saving … finished` line, so a save alone
+   is not proof. Fixture tests in CI: `scripts/move-dragonfly-az.test.ts`.
+
 3. Moves the volume.
 4. **Before restarting**, mounts the clone in a throwaway pod and requires that
    snapshot to be the newest one on it.
@@ -121,7 +131,10 @@ If anything fails before the restart, Dragonfly stays at 0 and Argo stays paused
   - moved to 1a and back to 1b;
   - a key written while in 1a was still there after the move back (`num keys read: 1`);
   - the first run stopped safely (Dragonfly at 0) when its clone check could not
-    read the volume (SELinux on Bottlerocket; fixed), and the re-run resumed.
+    read the volume (SELinux on Bottlerocket; fixed), and the re-run resumed;
+  - after the third review (shutdown-save markers), it ran 1b → 1a → 1b again
+    with a new marker key: both runs found the shutdown save
+    (`dump-…T20:03:39`, `dump-…T20:06:32`), loaded it, and the key survived.
 - **Fresh volumes and `allowedTopologies`** (a temporary StorageClass with the
   same spec):
   - a new claim was provisioned in 1b (EC2 confirmed);

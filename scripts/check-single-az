@@ -30,16 +30,21 @@ PVS="$(kubectl get pv -o json)"
 UNBOUND="$(jq -r '.items[] | select(.status.phase != "Bound") | "\(.metadata.namespace)/\(.metadata.name) is \(.status.phase)"' <<<"$PVCS")"
 if [[ -n "$UNBOUND" ]]; then bad "claims not Bound:"$'\n'"$UNBOUND"; else ok "all $(jq '.items | length' <<<"$PVCS") claims Bound"; fi
 
-# k8s side: every zone constraint of every Bound PV must be exactly [AZ].
+# k8s side: EVERY nodeSelectorTerm (they are OR-ed) of every Bound PV must pin
+# the zone, and every zone expression in it must be exactly In [AZ].
 WRONG="$(jq -r --arg az "$AZ" '.items[] | select(.status.phase == "Bound")
   | . as $pv
-  | ([.spec.nodeAffinity.required.nodeSelectorTerms[]?.matchExpressions[]? | select(.key | test("zone$"))]) as $z
-  | select(($z | length) == 0 or any($z[]; .operator != "In" or .values != [$az]))
-  | "\($pv.spec.claimRef.namespace)/\($pv.spec.claimRef.name) (\($pv.metadata.name)): \($z | map(.key + " " + .operator + " " + (.values | join(","))) | join("; "))"' <<<"$PVS")"
+  | ([.spec.nodeAffinity.required.nodeSelectorTerms[]?]) as $terms
+  | select(($terms | length) == 0 or any($terms[];
+      ([.matchExpressions[]? | select(.key | test("zone$"))]) as $z
+      | ($z | length) == 0 or any($z[]; .operator != "In" or .values != [$az])))
+  | "\($pv.spec.claimRef.namespace)/\($pv.spec.claimRef.name) (\($pv.metadata.name)): \([$terms[] | [.matchExpressions[]? | select(.key | test("zone$")) | .key + " " + .operator + " " + (.values | join(","))] | join(" & ") | if . == "" then "(a term without a zone)" else . end] | join(" OR "))"' <<<"$PVS")"
 if [[ -n "$WRONG" ]]; then bad "PV zone constraints not exactly $AZ:"$'\n'"$WRONG"; else ok "every Bound PV is constrained to $AZ"; fi
 
 # EC2 side: the real AZ of every Bound EBS volume.
-mapfile -t VOLS < <(jq -r '.items[] | select(.status.phase == "Bound") | .spec.csi.volumeHandle // empty' <<<"$PVS")
+VOLTXT="$(jq -r '.items[] | select(.status.phase == "Bound") | .spec.csi.volumeHandle // empty' <<<"$PVS")"
+VOLS=()
+[[ -z "$VOLTXT" ]] || mapfile -t VOLS <<<"$VOLTXT"
 if ((${#VOLS[@]} > 0)); then
   EC2="$(aws ec2 describe-volumes --volume-ids "${VOLS[@]}" --query 'Volumes[].[VolumeId,AvailabilityZone]' --output text)"
   [[ "$(wc -l <<<"$EC2")" -eq "${#VOLS[@]}" ]] || { echo "EC2 returned $(wc -l <<<"$EC2") of ${#VOLS[@]} volumes" >&2; exit 3; }
@@ -54,7 +59,7 @@ if [[ "$MODE" == all ]]; then
   if [[ -n "$OFFN" ]]; then bad "nodes outside $AZ:"$'\n'"$OFFN"; else ok "all $(jq '.items | length' <<<"$NODES") nodes in $AZ"; fi
 
   VPC="$(aws eks describe-cluster --name raichu-emerald --query 'cluster.resourcesVpcConfig.vpcId' --output text)"
-  NATS="$(aws ec2 describe-nat-gateways --filter "Name=vpc-id,Values=$VPC" "Name=state,Values=available,pending" \
+  NATS="$(aws ec2 describe-nat-gateways --filter "Name=vpc-id,Values=$VPC" "Name=state,Values=available" \
     --query 'NatGateways[].SubnetId' --output text)"
   [[ -n "$NATS" ]] || bad "no available NAT gateway in $VPC"
   for sn in $NATS; do

@@ -7,8 +7,13 @@
 #
 #  1. pause the Argo app (skip-reconcile; it owns the CR's replicas)
 #  2. follow the pod log, set replicas: 0, wait for the pod to go
-#  3. REQUIRE the shutdown save in that log ('Saving "...-summary.dfs" finished');
-#     no save = stop here (Dragonfly stays at 0, Argo stays paused)
+#  3. REQUIRE the SHUTDOWN save (parse_shutdown_save below): a save that the log
+#     shows AFTER "Exiting on signal" and "Listener stopped for port 6379" (no
+#     client can write any more), with no failure after that point. The stop is
+#     timed away from the minute boundary, so no periodic (cron) save is running.
+#     A periodic save, which prints the same "Saving ... finished" line, can
+#     therefore never pass. No shutdown save = stop here (Dragonfly at 0, Argo
+#     paused, old volume untouched; the message says how to back out).
 #  4. scripts/move-pv-az the claim df-<dragonfly>-0
 #  5. BEFORE restarting: mount the clone in a throwaway pod and REQUIRE that the
 #     newest complete snapshot on it is that shutdown save
@@ -20,6 +25,35 @@
 # the saved snapshot name is kept in .move-pv-az/<ns>-df-<dragonfly>-0/.
 set -euo pipefail
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+
+# parse_shutdown_save <log>: print the snapshot name of the shutdown save, or
+# fail with a reason. Pure text (tested by scripts/move-dragonfly-az.test.ts).
+parse_shutdown_save() {
+  local log="$1" exit_ln stop_ln from saves n dump exit_ts dump_ts
+  exit_ln="$(grep -n 'Exiting on signal' "$log" | head -n 1 | cut -d: -f1)"
+  stop_ln="$(grep -n 'Listener stopped for port 6379' "$log" | head -n 1 | cut -d: -f1)"
+  [[ -n "$exit_ln" && -n "$stop_ln" ]] || { echo "no shutdown in the log (Exiting on signal / Listener stopped for port 6379)" >&2; return 1; }
+  from=$((exit_ln > stop_ln ? exit_ln : stop_ln))
+  if tail -n "+$from" "$log" | grep -qiE 'fail|error'; then
+    echo "a failure was logged after the shutdown started: $(tail -n "+$from" "$log" | grep -iE 'fail|error' | head -n 1)" >&2
+    return 1
+  fi
+  saves="$(tail -n "+$from" "$log" | grep -oE 'Saving "[^"]*/dump-[^"/]*-summary\.dfs" finished' || true)"
+  n="$(grep -c . <<<"$saves" || true)"
+  [[ "$n" == 1 ]] || { echo "expected exactly 1 completed save after the shutdown started, found $n" >&2; return 1; }
+  dump="$(sed -E 's#.*/(dump-[^"/]*-summary\.dfs)".*#\1#' <<<"$saves")"
+  # The save must have STARTED at or after the signal (name = start time, UTC, to the second).
+  exit_ts="$(sed -n "${exit_ln}p" "$log" | sed -E 's/^I([0-9]{4})([0-9]{2})([0-9]{2}) ([0-9:]{8}).*/\1-\2-\3T\4/')"
+  dump_ts="$(sed -E 's/^dump-([0-9-]{10}T[0-9:]{8})-summary\.dfs$/\1/' <<<"$dump")"
+  [[ "$exit_ts" =~ ^[0-9-]{10}T[0-9:]{8}$ && "$dump_ts" =~ ^[0-9-]{10}T[0-9:]{8}$ ]] || { echo "cannot read the times ($exit_ts / $dump_ts)" >&2; return 1; }
+  [[ ! "$dump_ts" < "$exit_ts" ]] || { echo "$dump started at $dump_ts, before the signal at $exit_ts: not the shutdown save" >&2; return 1; }
+  echo "$dump"
+}
+if [[ "${1:-}" == "--parse-log" ]]; then
+  parse_shutdown_save "${2:?--parse-log <file>}"
+  exit $?
+fi
+
 if [[ "${SS_INNER:-}" != "1" ]]; then
   export SS_TIMEOUT_MS="${SS_TIMEOUT_MS:-3600000}"
   exec "$REPO_ROOT/scripts/ss" "$REPO_ROOT/scripts/move-dragonfly-az" "$@"
@@ -59,22 +93,27 @@ say "Argo app $APP paused"
 
 # 2 + 3. stop, and capture the shutdown save
 if [[ ! -f "$STATE/dump" ]]; then
+  BACKOUT="To back out (the old volume is untouched): scripts/ss kubectl -n $NS patch dragonfly $DF --type merge -p '{\"spec\":{\"replicas\":1}}' && scripts/ss kubectl -n argocd annotate application $APP argocd.argoproj.io/skip-reconcile-   (Dragonfly then loads its newest snapshot on that volume)."
   [[ "$(kubectl -n "$NS" get dragonfly "$DF" -o jsonpath='{.spec.replicas}')" == 1 ]] \
-    || die "$NS/$DF is not at replicas: 1 and no shutdown save is recorded; check by hand"
+    || die "$NS/$DF is not at replicas: 1 and no shutdown save is recorded, so it is not known to be safe to move. $BACKOUT"
   LOG="$STATE/shutdown.log"
-  kubectl -n "$NS" logs -f "$POD" -c dragonfly --since=5s >"$LOG" 2>&1 &
+  kubectl -n "$NS" logs -f "$POD" -c dragonfly --since=5s >"$LOG" 2>"$STATE/follow.err" &
   LP=$!
-  sleep 3
-  STOP="$(date -u +%Y-%m-%dT%H:%M:%S)"
+  # Stop between :10 and :45 past the minute: the cron saves run at :00, so none
+  # is in flight while Dragonfly shuts down (shutdown takes < 1 s).
+  while :; do
+    SEC=$((10#$(date -u +%S)))
+    ((SEC >= 10 && SEC <= 45)) && break
+    sleep 1
+  done
+  sleep 2 # the log follower is attached
   kubectl -n "$NS" patch dragonfly "$DF" --type merge -p '{"spec":{"replicas":0}}' >/dev/null
-  say "replicas: 0 at $STOP; waiting for $POD to stop"
-  kubectl -n "$NS" wait --for=delete "pod/$POD" --timeout=180s >/dev/null || die "$POD did not stop in 3 min"
+  say "replicas: 0 at $(date -u +%H:%M:%S); waiting for $POD to stop"
+  kubectl -n "$NS" wait --for=delete "pod/$POD" --timeout=180s >/dev/null || die "$POD did not stop in 3 min. $BACKOUT"
   sleep 2
   kill "$LP" 2>/dev/null || true
-  SAVE="$(grep -oE 'Saving "[^"]*-summary\.dfs" finished' "$LOG" | tail -n 1 || true)"
-  [[ -n "$SAVE" ]] || die "no shutdown save in the log ($LOG): NOT moving. Look at the log; the old volume is untouched."
-  DUMP="$(sed -E 's#.*/(dump-[^"/]*-summary\.dfs)".*#\1#' <<<"$SAVE")"
-  printf '%s\n' "$DUMP" >"$STATE/dump"
+  DUMP="$(parse_shutdown_save "$LOG")" || die "no clean shutdown save (log: $LOG): NOT moving. $BACKOUT"
+  printf '%s\n' "$DUMP" >"$STATE/.dump.tmp" && mv -f "$STATE/.dump.tmp" "$STATE/dump"
   say "shutdown save: $DUMP"
 fi
 DUMP="$(cat "$STATE/dump")"
