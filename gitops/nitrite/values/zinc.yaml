@@ -46,8 +46,13 @@ appSettings: &appSettings
   Brand:
     Domain: snatcherseal.com
     SiteUrl: https://snatcherseal.com
-    # Support/sender emails, logo URL and legal entity stay placeholders until
-    # the owner supplies them (email is off anyway).
+    # zinc sends every email FROM this address (it overrides Smtp FromEmail per
+    # message). It must be EXACTLY the SES sender IAM allows (terraform ses.tf:
+    # StringEquals ses:FromAddress noreply@snatcherseal.com), both envs.
+    SenderEmail: noreply@snatcherseal.com
+    SenderName: SnatcherSeal
+    # Support email, logo URL and legal entity stay placeholders until the
+    # owner supplies them (Notification is off anyway).
   # No collector on this cluster yet: log to stdout, no OTLP export.
   Logs:
     Exporter:

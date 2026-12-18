@@ -354,3 +354,99 @@ run "alb_subnet_cidrs_output" {
     error_message = "the ALB (public) subnets moved: update Pii:KnownNetworks in gitops/nitrite/values/zinc.yaml"
   }
 }
+
+# Email (ses.tf): staging first; prod only by adding it to email_envs.
+run "email_staging_only_by_default" {
+  command = plan
+  variables {
+    allow_new_generated_secrets = true
+  }
+  assert {
+    condition     = keys(aws_iam_user.logto_ses) == ["staging"] && aws_iam_user.logto_ses["staging"].name == "raichu-emerald-lithium-ses-staging"
+    error_message = "by default only STAGING Logto gets an SES key"
+  }
+  assert {
+    condition     = length(aws_ssm_parameter.logto_ses) == 4 && aws_ssm_parameter.logto_ses["prod:SES_ACCESS_KEY_ID"].value == "__UNSET__" && aws_ssm_parameter.logto_ses["prod:SES_SECRET_ACCESS_KEY"].name == "/nitrite/raichu/lithium/SES_SECRET_ACCESS_KEY" && aws_ssm_parameter.logto_ses["staging:SES_ACCESS_KEY_ID"].name == "/nitrite-staging/raichu/lithium/SES_ACCESS_KEY_ID"
+    error_message = "both envs always have the two lithium SES parameters; prod holds the placeholder until it is enabled"
+  }
+  assert {
+    condition     = aws_sesv2_email_identity.brand.email_identity == "snatcherseal.com" && length(cloudflare_dns_record.ses_dkim) == 3 && aws_sesv2_email_identity_mail_from_attributes.brand.mail_from_domain == "mail.snatcherseal.com"
+    error_message = "domain identity with 3 DKIM CNAMEs and the mail. MAIL FROM"
+  }
+  assert {
+    condition     = cloudflare_dns_record.dmarc.content == "\"v=DMARC1; p=none; adkim=r; aspf=r\"" && cloudflare_dns_record.ses_mail_from_spf.name == "mail.snatcherseal.com"
+    error_message = "DMARC monitor-only; SPF on the MAIL FROM name, never the apex (Lark's)"
+  }
+  assert {
+    condition     = length(aws_sesv2_email_identity.sandbox_recipient) == 0
+    error_message = "no sandbox recipients unless set in tfvars"
+  }
+  assert {
+    condition = (
+      toset(data.aws_iam_policy_document.logto_ses.statement[0].actions) == toset(["ses:SendEmail"])
+      && one(data.aws_iam_policy_document.logto_ses.statement[0].condition).test == "StringEquals"
+      && one(data.aws_iam_policy_document.logto_ses.statement[0].condition).variable == "ses:FromAddress"
+      && toset(one(data.aws_iam_policy_document.logto_ses.statement[0].condition).values) == toset(["noreply@snatcherseal.com"])
+    )
+    error_message = "Logto's key may only ses:SendEmail with From = noreply@snatcherseal.com"
+  }
+  assert {
+    condition = (
+      toset(data.aws_iam_policy_document.pod["zinc_api_staging"].statement[0].actions) == toset(["ses:SendEmail"])
+      && toset(one(data.aws_iam_policy_document.pod["zinc_api_staging"].statement[0].condition).values) == toset(["noreply@snatcherseal.com"])
+      && alltrue([for st in data.aws_iam_policy_document.pod["zinc_api"].statement : !contains(st.actions, "ses:SendEmail")])
+    )
+    error_message = "staging zinc may send (From-pinned); prod zinc may not while prod is not in email_envs"
+  }
+}
+
+run "email_prod_enabled" {
+  command = plan
+  variables {
+    allow_new_generated_secrets = true
+    email_envs                  = ["staging", "prod"]
+    dmarc_rua                   = "dmarc@snatcherseal.com"
+  }
+  assert {
+    condition     = toset(keys(aws_iam_user.logto_ses)) == toset(["prod", "staging"]) && aws_iam_user.logto_ses["prod"].name == "raichu-emerald-lithium-ses"
+    error_message = "prod gets its own Logto SES user"
+  }
+  assert {
+    condition     = cloudflare_dns_record.dmarc.content == "\"v=DMARC1; p=none; adkim=r; aspf=r; rua=mailto:dmarc@snatcherseal.com\""
+    error_message = "rua only when given"
+  }
+  assert {
+    condition     = contains(data.aws_iam_policy_document.pod["zinc_api"].statement[0].actions, "ses:SendEmail")
+    error_message = "prod zinc may send once prod is in email_envs"
+  }
+}
+
+run "email_unknown_env_fails" {
+  command = plan
+  variables {
+    allow_new_generated_secrets = true
+    email_envs                  = ["dev"]
+  }
+  expect_failures = [var.email_envs]
+}
+
+run "dkim_zone_cell_prefixed_ok" {
+  command = plan
+  variables {
+    allow_new_generated_secrets = true
+    ses_dkim_signing_zone       = "a31d.dkim.ap-southeast-1.amazonses.com"
+  }
+  assert {
+    condition     = length(cloudflare_dns_record.ses_dkim) == 3
+    error_message = "a cell-prefixed SES signing zone is accepted"
+  }
+}
+
+run "dkim_zone_must_be_ses" {
+  command = plan
+  variables {
+    allow_new_generated_secrets = true
+    ses_dkim_signing_zone       = "example.com"
+  }
+  expect_failures = [var.ses_dkim_signing_zone]
+}

@@ -101,6 +101,14 @@ describe('provisioner Job + RBAC', () => {
     expect(env.SIGN_IN_MODE).toBe('SignInAndRegister');
   });
 
+  test('email: PROD has none of it yet (EMAIL unset = off, no SES env, no lithium-email); staging has its own', () => {
+    for (const k of ['EMAIL', 'SES_ACCESS_KEY_ID', 'SES_SECRET_ACCESS_KEY', 'EMAIL_FROM']) expect(env[k]).toBeUndefined();
+    const es = find('gitops/nitrite-staging/lithium/email-externalsecret.yaml', 'ExternalSecret', 'lithium-email');
+    expect(es.metadata.namespace).toBe('nitrite-staging');
+    expect(es.spec.secretStoreRef).toEqual({ kind: 'ClusterSecretStore', name: 'aws-ssm-staging' });
+    expect(es.spec.data.map((d: any) => d.remoteRef.key).sort()).toEqual(['lithium/SES_ACCESS_KEY_ID', 'lithium/SES_SECRET_ACCESS_KEY']);
+  });
+
   test('may get/patch its Secret by name, create (pinned by admission policy), patch the consumer ExternalSecrets', () => {
     expect(role.rules).toEqual([
       { apiGroups: [''], resources: ['secrets'], resourceNames: [env.TARGET_SECRET], verbs: ['get', 'patch'] },

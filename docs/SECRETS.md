@@ -180,6 +180,7 @@ The cookie secret, the email token key and the tin encryptor key are safe to rot
 | k8s `lithium-bootstrap-m2m` (`LOGTO_M2M_APP_ID` fixed `nitriteprovisionerm2m`, `LOGTO_M2M_APP_SECRET`) | Logto bootstrap master M2M (Management API access) | ESO Password generator, created once; seeded into Logto by the chart Job `lithium-bootstrap-m2m` |
 | k8s `nitrite-logto-apps` (`SITE_APP_ID/SECRET`, `TIN_CLIENT_ID/SECRET`, `HELIUM_CLIENT_ID/SECRET`) | Logto app creds for argon + zinc audience, tin, helium | the `lithium-logto-apps-seed` hook creates it with `__UNSET__` if missing (Argo never renders it); the `lithium-provisioner` Job writes the real values (RUNBOOK 6). Read via the `local` store |
 | k8s `lithium-redis` | Logto's own cache URL | lithium chart |
+| SSM `<prefix>/lithium/SES_ACCESS_KEY_ID`, `SES_SECRET_ACCESS_KEY` → k8s `lithium-email` | Logto's SES send key (send-only IAM user per env, From pinned to `noreply@snatcherseal.com`). `__UNSET__` for an env not in `email_envs` | terraform `terraform/cluster/ses.tf` (`aws_iam_access_key.logto_ses`). **Not in SOPS** and not in `derived.sops.yaml`: it is not data, a rebuild mints a new key and the provisioner hands it to Logto. Rotate: RUNBOOK Day-2. Read only by the `lithium-provisioner` Job |
 | k8s `argocd-initial-admin-secret` | Argo CD admin | Argo CD |
 
 Terraform state also holds every SSM value: an encrypted, private, versioned S3 bucket.
@@ -195,7 +196,7 @@ To add a secret, make a data change in three places:
 
 | Need | Add |
 |---|---|
-| Email (zinc `Notification.Enabled: true`) | `smtp.username`, `smtp.password` → `zinc/ATOMI_Smtp__TRANSACTIONAL__Username/Password` (+ add `smtp` to `TF_NAMESPACES` in `scripts/secrets/lib.ts`), plus a verified sender domain (D-SMTP) |
+| Email (zinc `Notification.Enabled: true`) | **No secret**: zinc sends through SES with EKS Pod Identity (role `zinc_api[_staging]`, `ses:SendEmail`, terraform `ses.tf`; the domain is verified there). Needs the zinc SES transport release and `Smtp.TRANSACTIONAL.Transport: Ses` in the zinc values (RUNBOOK "Email (SES)") |
 
 ## 6. Env names per service (complete)
 
@@ -212,5 +213,5 @@ To add a secret, make a data change in three places:
   `NITRITE_AUTH__{TOKEN_ENDPOINT,CLIENT_ID,CLIENT_SECRET,RESOURCE,SCOPES,TIMEOUT_SECONDS}`.
 - **helium** (Secret `helium`): `ATOMI_KV__LIVE__PASSWORD`, `HELIUM_NITRITE_AUTH__*` (6).
 - **argon** (Secret `argon`): `LOGTO_APP_ID`, `LOGTO_APP_SECRET`, `LOGTO_COOKIE_SECRET`.
-- **lithium** (Secret `lithium`): `DB_URL`.
+- **lithium** (Secret `lithium`): `DB_URL`. Secret `lithium-email` (`SES_ACCESS_KEY_ID`, `SES_SECRET_ACCESS_KEY`): env of the `lithium-provisioner` Job only.
 - **external-dns** (Secret `cloudflare-dns`, namespace `external-dns`): `CF_API_TOKEN`.

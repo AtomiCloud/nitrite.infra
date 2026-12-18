@@ -3,16 +3,22 @@
 # staging Logto and hosts. The provisioner runs on its own: its own bootstrap
 # M2M, its own Logto, its own Secret nitrite-logto-apps. Sign-up stays CLOSED on
 # staging: SIGN_IN_MODE SignIn is pinned below (prod opened sign-up, 2026-12-17).
+# EMAIL: staging first, and ONLY here: prod renders no email settings and no
+# lithium-email ExternalSecret until its own PR (prod's provisioner then runs
+# with EMAIL unset = off). connector = the SES connector only (no user change);
+# the email becomes mandatory (EMAIL ses) by its own PR, after the SES domain is
+# verified and the staging users' addresses are verified in the SES sandbox.
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 namespace: nitrite-staging
 resources:
   - ../../nitrite/lithium
+  - email-externalsecret.yaml # staging only (Logto's SES key)
 labels:
   - pairs: { durian.cloud/environment: staging }
     includeSelectors: false
 patches:
-  # env is merged BY NAME (strategic merge): only these four change.
+  # env is merged BY NAME (strategic merge): only these change.
   - target: { kind: Job, name: lithium-provisioner }
     patch: |-
       apiVersion: batch/v1
@@ -28,3 +34,12 @@ patches:
                   - { name: API_RESOURCE, value: https://api.staging.snatcherseal.com }
                   - { name: SITE_URL, value: https://staging.snatcherseal.com }
                   - { name: SIGN_IN_MODE, value: SignIn } # staging: sign-up closed
+                  # EMAIL sign-up (RUNBOOK "Email (SES)"): off | connector | ses. Both
+                  # non-off modes test-send through SES first (EMAIL_TEST_TO, default the
+                  # SES mailbox simulator) and FAIL the run if SES or the key is not ready.
+                  - { name: EMAIL, value: connector } # staging: SES connector only (prod: unset = off)
+                  - { name: SES_REGION, value: ap-southeast-1 }
+                  - { name: EMAIL_FROM, value: noreply@snatcherseal.com } # IAM allows only this From (terraform ses.tf)
+                  - { name: EMAIL_FROM_NAME, value: SnatcherSeal Staging }
+                  - { name: SES_ACCESS_KEY_ID, valueFrom: { secretKeyRef: { name: lithium-email, key: SES_ACCESS_KEY_ID, optional: true } } }
+                  - { name: SES_SECRET_ACCESS_KEY, valueFrom: { secretKeyRef: { name: lithium-email, key: SES_SECRET_ACCESS_KEY, optional: true } } }
