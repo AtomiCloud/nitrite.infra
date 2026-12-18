@@ -10,7 +10,10 @@
 // 2. Upserts, matched BY NAME (indicator for the API resource), so a rerun
 //    never duplicates anything: the API resource + its `tin` scope, roles
 //    tin (M2M, grants the scope) / admin / owner (User), the apps nitrite-site
-//    (Traditional) + nitrite-tin / nitrite-helium (M2M, role tin), and the
+//    (Traditional) + nitrite-tin / nitrite-helium (M2M, role tin), the app
+//    nitrite-zinc (M2M, role zinc-user-delete: zinc deletes a user's Logto
+//    account when the SnatcherSeal account is erased; only with ZINC_APP=on,
+//    set per env by the overlay: off = no role, no app, no ZINC_CLIENT_* key), and the
 //    custom JWT `roles` claim for user and machine access tokens (the shape
 //    zinc authorises on; same scripts as zinc infra/local/logto/seed.ts), and
 //    the sign-in experience: SIGN_IN_MODE (default SignIn = no self-signup),
@@ -30,16 +33,24 @@
 // Secret nitrite-logto-apps is NOT rendered by Argo (an Argo sync re-applied
 // its placeholders over the real values, PR 22). The "seed" run, a Sync hook
 // at wave -1, creates it with "__UNSET__" in every key ONLY if it is missing,
-// so consumers never wait on Logto, and it never overwrites a value. It also
+// so consumers never wait on Logto, and it never overwrites a value. When a
+// release adds a key, the seed adds only that key as "__UNSET__" to an existing
+// Secret (an ExternalSecret that names a missing key would fail). It also
 // drops Argo's tracking annotation from a Secret that Argo rendered before, so
 // Argo forgets it (its live Prune=false annotation stops the prune).
+//
+// zinc-user-delete is NOT least privilege: Logto OSS's Management API has ONE
+// scope, `all`, so this role can do anything the Management API can. zinc only
+// ever calls DELETE /api/users/{id}, and only when its own flag
+// LogtoUserDeletion.Enabled is on. Rotate the nitrite-zinc secret in Logto if it
+// ever leaks.
 //
 // Never prints a secret, an app id or a token: names and counts only.
 import { readFileSync } from 'node:fs';
 
 export const UNSET = '__UNSET__';
 /** Keys of Secret nitrite-logto-apps (made by ensureSecret, never by Argo). */
-export const KEYS = [
+export const BASE_KEYS = [
   'SITE_APP_ID',
   'SITE_APP_SECRET',
   'TIN_CLIENT_ID',
@@ -47,7 +58,22 @@ export const KEYS = [
   'HELIUM_CLIENT_ID',
   'HELIUM_CLIENT_SECRET',
 ] as const;
-export type Creds = Record<(typeof KEYS)[number], string>;
+/** Only with ZINC_APP=on (the nitrite-zinc app). */
+export const ZINC_KEYS = ['ZINC_CLIENT_ID', 'ZINC_CLIENT_SECRET'] as const;
+/** Every key the Secret can hold. */
+export const KEYS = [...BASE_KEYS, ...ZINC_KEYS] as const;
+export type Key = (typeof KEYS)[number];
+/** The keys this run manages. */
+export const keysFor = (zincApp: boolean): readonly Key[] => (zincApp ? KEYS : BASE_KEYS);
+/** ZINC_APP=on|off (default off). */
+export const zincAppFromEnv = (env: Record<string, string | undefined>): boolean => {
+  const v = (env.ZINC_APP ?? 'off').trim();
+  if (v !== 'on' && v !== 'off') throw new Error('ZINC_APP must be on or off');
+  return v === 'on';
+};
+/** The Logto OSS Management API resource (its only scope is `all`). */
+export const DEFAULT_MGMT_RESOURCE = 'https://default.logto.app/api';
+export type Creds = Record<(typeof BASE_KEYS)[number], string> & Partial<Record<(typeof ZINC_KEYS)[number], string>>;
 
 type Fetch = (input: string, init?: RequestInit & { tls?: { ca?: string } }) => Promise<Response>;
 type Log = (msg: string) => void;
@@ -145,7 +171,7 @@ button[type=submit]:active { transform: translate(2px, 2px); box-shadow: 1px 1px
 html[data-theme=dark] button[class*="_primary"]:not(:disabled) { color: #0b1a3a; }`;
 
 export type AppSpec = {
-  key: 'SITE' | 'TIN' | 'HELIUM';
+  key: 'SITE' | 'TIN' | 'HELIUM' | 'ZINC';
   name: string;
   /** app-level sign-in experience display name (shown by Logto for this app) */
   displayName?: string;
@@ -154,6 +180,8 @@ export type AppSpec = {
   roles: string[];
   oidc?: { redirectUris: string[]; postLogoutRedirectUris: string[] };
   corsAllowedOrigins?: string[];
+  /** privileged: refuse an adopted app that holds roles beyond `roles` */
+  exclusive?: boolean;
 };
 /** Email sign-up (EMAIL=ses): the SES connector config and the sign-up/sign-in methods. */
 export type EmailSpec = {
@@ -167,14 +195,28 @@ export type EmailSpec = {
 };
 export type Desired = {
   resource: { name: string; indicator: string; scope: { name: string; description: string } };
-  roles: { name: string; type: 'User' | 'MachineToMachine'; description: string; scopes: string[] }[];
+  /** The Logto Management API resource (built into Logto: never created, only read). */
+  mgmtResource: string;
+  /** `scopes` = scope names of OUR API resource; `mgmtScopes` = scope names of the Management API resource. */
+  /** `exclusive`: privileged role, refuse an adopted one that holds scopes beyond these. */
+  roles: { name: string; type: 'User' | 'MachineToMachine'; description: string; scopes: string[]; mgmtScopes?: string[]; exclusive?: boolean }[];
   apps: AppSpec[];
   experience: { signInMode: SignInMode; color: typeof BRAND_COLOR; terms: Terms; branding: Branding; customCss: string };
   /** null = email is off: connectors and sign-up/sign-in methods are left as they are. */
   email: EmailSpec | null;
 };
 
-export function desired(apiResource: string, siteUrl: string, signInMode: string = 'SignIn', email: EmailInput | null = null): Desired {
+export function desired(
+  apiResource: string,
+  siteUrl: string,
+  signInMode: string = 'SignIn',
+  email: EmailInput | null = null,
+  opts: { mgmtResource?: string; zincApp?: boolean } = {},
+): Desired {
+  const mgmtResource = opts.mgmtResource ?? DEFAULT_MGMT_RESOURCE;
+  // ZINC_APP=on: the zinc-user-delete role + nitrite-zinc app. Off (the default, prod for now):
+  // neither is touched and ZINC_CLIENT_* never appear in the Secret, so the run is a no-op.
+  const zinc = opts.zincApp === true;
   const site = siteUrl.replace(/\/+$/, '');
   if (!(SIGN_IN_MODES as readonly string[]).includes(signInMode)) {
     throw new Error(`SIGN_IN_MODE must be one of ${SIGN_IN_MODES.join(', ')}`);
@@ -199,10 +241,12 @@ export function desired(apiResource: string, siteUrl: string, signInMode: string
       indicator: apiResource,
       scope: { name: 'tin', description: 'machine access for tin/helium' },
     },
+    mgmtResource,
     roles: [
       { name: 'tin', type: 'MachineToMachine', description: 'machine role for tin/helium (AdminOrTin policy)', scopes: ['tin'] },
       { name: 'admin', type: 'User', description: 'SnatcherSeal admin (OnlyAdmin / AdminOrTin policies)', scopes: [] },
       { name: 'owner', type: 'User', description: 'SnatcherSeal owner: full analysis/P&L history', scopes: [] },
+      ...ZINC_ROLES.filter(() => zinc),
     ],
     apps: [
       {
@@ -217,9 +261,33 @@ export function desired(apiResource: string, siteUrl: string, signInMode: string
       },
       { key: 'TIN', name: 'nitrite-tin', type: 'MachineToMachine', description: 'tin ticket robot', roles: ['tin'] },
       { key: 'HELIUM', name: 'nitrite-helium', type: 'MachineToMachine', description: 'helium scraper', roles: ['tin'] },
+      ...ZINC_APPS.filter(() => zinc),
     ],
   };
 }
+
+/** zinc deletes the Logto user of an erased account (ZINC_APP=on). Privileged: see the header. */
+const ZINC_ROLES: Desired['roles'] = [
+  {
+    name: 'zinc-user-delete',
+    type: 'MachineToMachine',
+    // Logto OSS has no narrower Management API scope than `all` (see the header)
+    description: 'zinc: delete the Logto user of an erased SnatcherSeal account (Management API `all`; zinc only calls DELETE /api/users/{id})',
+    scopes: [],
+    mgmtScopes: ['all'],
+    exclusive: true,
+  },
+];
+const ZINC_APPS: AppSpec[] = [
+  {
+    key: 'ZINC',
+    name: 'nitrite-zinc',
+    type: 'MachineToMachine',
+    description: 'zinc API: deletes the Logto user when an account is erased',
+    roles: ['zinc-user-delete'],
+    exclusive: true,
+  },
+];
 
 // ------------------------------------------------------------------ email (SES)
 // Logto's "AWS Direct Mail" connector (packages/connectors/connector-aws-ses,
@@ -434,6 +502,29 @@ export async function reconcile(api: Logto, want: Desired, log: Log, now = Date.
   }
   const scopeIds: Record<string, string> = { [scope.name]: scope.id };
 
+  // 1b. Management API scopes a role needs (the resource is Logto's own: read it, never create it)
+  const mgmtScopeIds: Record<string, string> = {};
+  if (want.roles.some((r) => (r.mgmtScopes ?? []).length > 0)) {
+    const mgmt = one(resources, 'indicator', want.mgmtResource, 'API resources');
+    if (!mgmt) throw new Error(`Management API resource ${want.mgmtResource} not found in Logto (check MGMT_RESOURCE)`);
+    for (const s of await api.list(`/resources/${mgmt.id}/scopes`)) mgmtScopeIds[s.name] = s.id;
+    for (const r of want.roles) {
+      for (const n of r.mgmtScopes ?? []) {
+        if (!mgmtScopeIds[n]) throw new Error(`Management API scope "${n}" (role ${r.name}) not found in Logto`);
+      }
+    }
+  }
+
+  // Applications are read once, up front: an exclusive role's members are checked against them
+  // BEFORE the role gets any scope.
+  const allApps = await api.list('/applications');
+  /** A privileged (exclusive) app is adopted only if this provisioner made it (same description). */
+  const refuseForeign = (a: AppSpec, app: Json) => {
+    if (a.exclusive && app && app.description !== a.description) {
+      throw new Error(`application "${a.name}" exists but was not made by this provisioner (description differs): fix by hand`);
+    }
+  };
+
   // 2. roles
   const allRoles = await api.list('/roles');
   const roleIds: Record<string, string> = {};
@@ -445,9 +536,40 @@ export async function reconcile(api: Logto, want: Desired, log: Log, now = Date.
       log(`created role ${r.name} (${r.type})`);
     }
     roleIds[r.name] = role.id;
-    if (r.scopes.length > 0) {
+    const wantScopes = [...r.scopes.map((s) => scopeIds[s]), ...(r.mgmtScopes ?? []).map((s) => mgmtScopeIds[s])];
+    if (wantScopes.length > 0 || r.exclusive) {
       const have = (await api.list(`/roles/${role.id}/scopes`)).map((s: Json) => s.id);
-      const need = r.scopes.map((s) => scopeIds[s]).filter((id) => !have.includes(id));
+      // a privileged role must hold EXACTLY what we grant: an adopted one with extra scopes is refused
+      const extra = have.filter((id: string) => !wantScopes.includes(id));
+      if (r.exclusive && extra.length > 0) {
+        throw new Error(`role "${r.name}" holds ${extra.length} scope(s) we do not grant: remove them by hand, then rerun`);
+      }
+      if (r.exclusive) {
+        // ...and only the apps we assign it to may hold it: granting a scope to a role that an
+        // unrelated app already holds would hand that app the scope too
+        const owners = want.apps.filter((a) => a.roles.includes(r.name));
+        const allowed: string[] = [];
+        for (const a of owners) {
+          const app = one(allApps, 'name', a.name, 'applications');
+          refuseForeign(a, app);
+          if (!app) continue;
+          // the owner itself must be clean BEFORE the scope lands: its existing secret would get it at once
+          if (app.type !== a.type) throw new Error(`application "${a.name}" exists as ${app.type}, expected ${a.type}: fix by hand`);
+          const ownRoles = a.roles.map((n) => (n === r.name ? role.id : one(allRoles, 'name', n, 'roles')?.id)).filter(Boolean);
+          const held = (await api.list(`/applications/${app.id}/roles`)).map((x: Json) => x.id);
+          const extraRoles = held.filter((id: string) => !ownRoles.includes(id));
+          if (a.exclusive && extraRoles.length > 0) {
+            throw new Error(`application "${a.name}" holds ${extraRoles.length} role(s) we do not assign: remove them by hand, then rerun`);
+          }
+          allowed.push(app.id);
+        }
+        const members = (await api.list(`/roles/${role.id}/applications`)).map((m: Json) => m.id);
+        const strangers = members.filter((id: string) => !allowed.includes(id));
+        if (strangers.length > 0) {
+          throw new Error(`role "${r.name}" is held by ${strangers.length} application(s) we do not assign it to: remove them by hand, then rerun`);
+        }
+      }
+      const need = wantScopes.filter((id) => !have.includes(id));
       if (need.length > 0) {
         await api.req('POST', `/roles/${role.id}/scopes`, { scopeIds: need });
         log(`role ${r.name}: granted ${need.length} scope(s)`);
@@ -456,10 +578,10 @@ export async function reconcile(api: Logto, want: Desired, log: Log, now = Date.
   }
 
   // 3. applications
-  const allApps = await api.list('/applications');
   const creds: Partial<Creds> = {};
   for (const a of want.apps) {
     let app = one(allApps, 'name', a.name, 'applications');
+    refuseForeign(a, app);
     if (app && app.type !== a.type) throw new Error(`application "${a.name}" exists as ${app.type}, expected ${a.type}: fix by hand`);
     if (!app) {
       app = await api.req('POST', '/applications', {
@@ -485,9 +607,14 @@ export async function reconcile(api: Logto, want: Desired, log: Log, now = Date.
         log(`updated application ${a.name}: ${Object.keys(patch).join(', ')}`);
       }
     }
-    if (a.roles.length > 0) {
+    if (a.roles.length > 0 || a.exclusive) {
       const have = (await api.list(`/applications/${app.id}/roles`)).map((r: Json) => r.id);
-      const need = a.roles.map((n) => roleIds[n]).filter((id) => !have.includes(id));
+      const wantRoles = a.roles.map((n) => roleIds[n]);
+      const extra = have.filter((id: string) => !wantRoles.includes(id));
+      if (a.exclusive && extra.length > 0) {
+        throw new Error(`application "${a.name}" holds ${extra.length} role(s) we do not assign: remove them by hand, then rerun`);
+      }
+      const need = wantRoles.filter((id) => !have.includes(id));
       if (need.length > 0) {
         await api.req('POST', `/applications/${app.id}/roles`, { roleIds: need });
         log(`application ${a.name}: assigned ${need.length} role(s)`);
@@ -574,7 +701,7 @@ export async function reconcile(api: Logto, want: Desired, log: Log, now = Date.
     log(`sign-in experience: set ${Object.keys(sPatch).join(', ')}${sPatch.signInMode ? ` (mode ${sPatch.signInMode})` : ''}`);
   }
 
-  for (const k of KEYS) if (!creds[k]) throw new Error(`internal: ${k} not resolved`);
+  for (const k of keysFor(want.apps.some((a) => a.key === 'ZINC'))) if (!creds[k]) throw new Error(`internal: ${k} not resolved`);
   return creds as Creds;
 }
 
@@ -634,6 +761,8 @@ export async function mgmtToken(
 
 // ------------------------------------------------------------------ Kubernetes
 export class NotFound extends Error {}
+/** 409 on a write guarded by resourceVersion: someone changed the object since we read it. */
+export class Conflict extends Error {}
 
 /** Minimal in-cluster Kubernetes API client (service account token). */
 export class Kube {
@@ -656,14 +785,14 @@ export class Kube {
   }
 
   /** Decoded data + annotations of a Secret. */
-  async getSecret(name: string): Promise<{ data: Record<string, string>; annotations: Record<string, string> }> {
+  async getSecret(name: string): Promise<{ data: Record<string, string>; annotations: Record<string, string>; resourceVersion?: string }> {
     const r = await this.call('GET', `/api/v1/namespaces/${this.ns}/secrets/${name}`);
     if (r.status === 404) throw new NotFound(`Secret ${name} not found`);
     if (!r.ok) throw new Error(`GET secret ${name} -> ${r.status}`);
     const s = (await r.json()) as Json;
     const out: Record<string, string> = {};
     for (const [k, v] of Object.entries((s.data ?? {}) as Record<string, string>)) out[k] = Buffer.from(v, 'base64').toString('utf8');
-    return { data: out, annotations: (s.metadata?.annotations ?? {}) as Record<string, string> };
+    return { data: out, annotations: (s.metadata?.annotations ?? {}) as Record<string, string>, resourceVersion: s.metadata?.resourceVersion };
   }
 
   /** Create an Opaque Secret (409 = someone made it meanwhile: fine). Returns false on 409. */
@@ -681,15 +810,22 @@ export class Kube {
     return true;
   }
 
-  /** Merge-patch data and/or annotations (an annotation value null removes it). */
-  async patchSecret(name: string, values?: Record<string, string>, annotations?: Record<string, string | null>): Promise<void> {
+  /** Merge-patch data and/or annotations (an annotation value null removes it). With
+   *  `resourceVersion` the patch only applies to that exact version (else Conflict). */
+  async patchSecret(
+    name: string,
+    values?: Record<string, string>,
+    annotations?: Record<string, string | null>,
+    resourceVersion?: string,
+  ): Promise<void> {
     const body: Json = {};
     if (values) {
       body.data = {};
       for (const [k, v] of Object.entries(values)) body.data[k] = Buffer.from(v, 'utf8').toString('base64');
     }
-    if (annotations) body.metadata = { annotations };
+    if (annotations || resourceVersion) body.metadata = { ...(annotations ? { annotations } : {}), ...(resourceVersion ? { resourceVersion } : {}) };
     const r = await this.call('PATCH', `/api/v1/namespaces/${this.ns}/secrets/${name}?fieldManager=lithium-provisioner`, body);
+    if (r.status === 409 && resourceVersion) throw new Conflict(`Secret ${name} changed since it was read`);
     if (!r.ok) throw new Error(`PATCH secret ${name} -> ${r.status}`);
   }
 
@@ -716,24 +852,54 @@ export const SECRET_LABELS = {
 };
 
 /** The Secret exists afterwards. Missing: create it with "__UNSET__" everywhere.
- *  Present: NEVER touch its data; only drop Argo's tracking if it is still there. */
-export async function ensureSecret(kube: Kube, name: string, log: Log): Promise<'created' | 'untracked' | 'present'> {
-  let cur;
-  try {
-    cur = await kube.getSecret(name);
-  } catch (e) {
-    if (!(e instanceof NotFound)) throw e;
-    const made = await kube.createSecret(name, Object.fromEntries(KEYS.map((k) => [k, UNSET])), SECRET_LABELS);
-    log(made ? `Secret ${name} created with "__UNSET__" placeholders` : `Secret ${name} appeared meanwhile; left as is`);
-    return made ? 'created' : 'present';
+ *  Present: NEVER change a value it holds. Only a KEY it lacks (added by a newer release,
+ *  e.g. ZINC_CLIENT_*) is added as "__UNSET__", so a consumer ExternalSecret that names it
+ *  does not fail; and Argo's tracking is dropped if it is still there. */
+export async function ensureSecret(
+  kube: Kube,
+  name: string,
+  log: Log,
+  keys: readonly Key[] = BASE_KEYS,
+): Promise<'created' | 'untracked' | 'filled' | 'present'> {
+  // Every write is guarded by the resourceVersion just read (a 409 = someone wrote in between:
+  // re-read and recompute), so a key the provisioner filled meanwhile is never reset to "__UNSET__".
+  for (let attempt = 1; attempt <= 5; attempt++) {
+    let cur;
+    try {
+      cur = await kube.getSecret(name);
+    } catch (e) {
+      if (!(e instanceof NotFound)) throw e;
+      const made = await kube.createSecret(name, Object.fromEntries(keys.map((k) => [k, UNSET])), SECRET_LABELS);
+      if (made) {
+        log(`Secret ${name} created with "__UNSET__" placeholders`);
+        return 'created';
+      }
+      log(`Secret ${name} appeared meanwhile; re-reading it`);
+      continue;
+    }
+    const argo = ARGO_ANNOTATIONS.filter((a) => a in cur.annotations);
+    const missing = keys.filter((k) => !(k in cur.data));
+    if (argo.length === 0 && missing.length === 0) return 'present';
+    try {
+      await kube.patchSecret(
+        name,
+        missing.length > 0 ? Object.fromEntries(missing.map((k) => [k, UNSET])) : undefined,
+        argo.length > 0 ? Object.fromEntries(argo.map((a) => [a, null])) : undefined,
+        cur.resourceVersion,
+      );
+    } catch (e) {
+      if (!(e instanceof Conflict)) throw e;
+      log(`Secret ${name} changed meanwhile; re-reading it`);
+      continue;
+    }
+    if (missing.length > 0) log(`Secret ${name}: added missing key(s) ${missing.join(', ')} as "__UNSET__"; existing values untouched`);
+    if (argo.length > 0) {
+      log(`Secret ${name}: dropped Argo CD tracking (${argo.join(', ')}); its data is untouched`);
+      return 'untracked';
+    }
+    return 'filled';
   }
-  const argo = ARGO_ANNOTATIONS.filter((a) => a in cur.annotations);
-  if (argo.length > 0) {
-    await kube.patchSecret(name, undefined, Object.fromEntries(argo.map((a) => [a, null])));
-    log(`Secret ${name}: dropped Argo CD tracking (${argo.join(', ')}); its data is untouched`);
-    return 'untracked';
-  }
-  return 'present';
+  throw new Error(`Secret ${name} kept changing while being seeded (5 tries); rerun`);
 }
 
 /** Annotation on the creds Secret: consumers whose force-sync is still owed. Written in
@@ -751,7 +917,8 @@ export async function deliver(
   stamp = String(Math.floor(Date.now() / 1000)),
 ): Promise<{ changed: string[]; synced: string[] }> {
   const cur = await kube.getSecret(secretName);
-  const changed = KEYS.filter((k) => cur.data[k] !== creds[k]);
+  // only the keys this run manages (ZINC_CLIENT_* only with ZINC_APP=on)
+  const changed = (Object.keys(creds) as Key[]).filter((k) => cur.data[k] !== creds[k]);
   let pending = (cur.annotations[PENDING] ?? '').split(',').filter(Boolean);
   if (changed.length > 0) {
     pending = [...new Set([...pending, ...consumers])];
@@ -807,19 +974,24 @@ export async function main(
 ): Promise<void> {
   const target = env.TARGET_SECRET || 'nitrite-logto-apps';
   if (mode === 'seed') {
-    await ensureSecret(kubeFromEnv(env, fetchFn), target, log);
+    await ensureSecret(kubeFromEnv(env, fetchFn), target, log, keysFor(zincAppFromEnv(env)));
     log('done (seed)');
     return;
   }
   if (mode !== 'provision') throw new Error(`unknown mode "${mode}" (seed | provision)`);
   const endpoint = (env.LOGTO_ENDPOINT || 'http://lithium').replace(/\/+$/, '');
-  const want = desired(need(env, 'API_RESOURCE'), need(env, 'SITE_URL'), env.SIGN_IN_MODE || 'SignIn', emailFromEnv(env));
+  const mgmtResource = env.MGMT_RESOURCE || DEFAULT_MGMT_RESOURCE;
+  const zincApp = zincAppFromEnv(env);
+  const want = desired(need(env, 'API_RESOURCE'), need(env, 'SITE_URL'), env.SIGN_IN_MODE || 'SignIn', emailFromEnv(env), {
+    mgmtResource,
+    zincApp,
+  });
   await waitForLogto(endpoint, fetchFn, log);
   const token = await mgmtToken(
     endpoint,
     need(env, 'LOGTO_M2M_APP_ID'),
     need(env, 'LOGTO_M2M_APP_SECRET'),
-    env.MGMT_RESOURCE || 'https://default.logto.app/api',
+    mgmtResource,
     fetchFn,
     log,
   );
@@ -828,7 +1000,7 @@ export async function main(
   log(`Logto reconciled (${api.writes} write(s))`);
 
   const kube = kubeFromEnv(env, fetchFn);
-  await ensureSecret(kube, target, log); // normally made by the seed hook already
+  await ensureSecret(kube, target, log, keysFor(zincApp)); // normally made by the seed hook already
   await deliver(kube, target, creds, (env.CONSUMERS || 'zinc,argon,tin,helium').split(',').filter(Boolean), log);
   log('done');
 }

@@ -211,7 +211,7 @@ git commit -am "prod: pin image tags" && git push
 | Order | What | Where |
 |---|---|---|
 | nitrite-data, wave −5 | Secret `lithium-bootstrap-m2m`: fixed app id `nitriteprovisionerm2m` + a secret **generated in-cluster once** (ESO Password, `CreatedOnce`) | `gitops/nitrite/data/secrets.yaml` |
-| lithium, wave −1 | Sync hook Job `lithium-logto-apps-seed` creates Secret `nitrite-logto-apps` with every key `__UNSET__` **only if it is missing**. Argo never renders that Secret, so no sync can reset it | `gitops/nitrite/lithium/provisioner/seed-job.yaml` |
+| lithium, wave −1 | Sync hook Job `lithium-logto-apps-seed` creates Secret `nitrite-logto-apps` with every key `__UNSET__` **only if it is missing**; on an existing Secret it only adds a key a newer release introduced (as `__UNSET__`), never changing a value. Argo never renders that Secret, so no sync can reset it | `gitops/nitrite/lithium/provisioner/seed-job.yaml` |
 | lithium, wave 5 | chart Job `lithium-bootstrap-m2m` DB-seeds that M2M app with Logto's **"Logto Management API access"** role | `values/lithium.yaml` `bootstrap` |
 | lithium, PostSync | Job `lithium-provisioner` (bun, pinned) upserts the objects below **by name**, then writes the ids/secrets into `nitrite-logto-apps` | `gitops/nitrite/lithium/provisioner/` |
 
@@ -224,6 +224,8 @@ What the provisioner makes (same names and shapes as zinc `infra/local/logto/see
 | Roles `admin`, `owner` | User | zinc policies: `admin` (OnlyAdmin/AdminOrTin), `owner` (full P&L history) |
 | `nitrite-site` | Traditional web | redirect URI `https://snatcherseal.com/callback`; post sign-out `https://snatcherseal.com`; CORS allowed origin `https://snatcherseal.com` |
 | `nitrite-tin`, `nitrite-helium` | Machine-to-machine | role `tin` |
+| Role `zinc-user-delete` (only with `ZINC_APP=on`: staging now, prod after the owner approves the staging batch) | Machine-to-machine | grants the **Logto Management API** scope `all` (Logto OSS has no narrower scope, so this is NOT least privilege; zinc only calls `DELETE /api/users/{id}`) |
+| `nitrite-zinc` (only with `ZINC_APP=on`) | Machine-to-machine | role `zinc-user-delete`: zinc deletes the Logto user when an account is erased (flag below) |
 | Custom JWT claim `roles` | access token + client credentials | users: their role names; machines: `["tin"]` when the `tin` scope is granted |
 | Sign-in experience | tenant-wide | **PROD: `signInMode: SignInAndRegister`, sign-up OPEN** (owner decision 2026-12-17; username + password, new users must tick the Terms/Privacy). **STAGING: `SignIn`, sign-up closed.** Brand colour `#15295A` (argon palette "seal"). `nitrite-site` shows the name "SnatcherSeal" |
 | Email connector + sign-up methods | tenant-wide | `EMAIL=connector`: only the Amazon SES connector (**STAGING now**). `EMAIL=ses` (staging, then prod, each by its own PR): the Amazon SES connector (`aws-ses-mail`, branded code emails) and sign-up = username + password + a **verified email** (code); sign-in by username or email; "forgot password" by email code. Section "Email (SES)" |
@@ -238,7 +240,8 @@ CI (`gitops/environments.test.ts`) checks prod open, staging closed, onboarding 
 
 Delivery (no SSM, no SOPS, no human): the creds never leave the cluster.
 
-1. `nitrite-logto-apps` keys `SITE_APP_ID/SECRET`, `TIN_CLIENT_ID/SECRET`, `HELIUM_CLIENT_ID/SECRET`
+1. `nitrite-logto-apps` keys `SITE_APP_ID/SECRET`, `TIN_CLIENT_ID/SECRET`, `HELIUM_CLIENT_ID/SECRET` (and, with `ZINC_APP=on` (staging for now), `ZINC_CLIENT_ID/SECRET`,
+   read by zinc only once the step-2 wiring PR is merged)
    are read by the zinc, argon, tin and helium ExternalSecrets through the `local` store.
    Their templates still turn `__UNSET__` into EMPTY, so before the first provisioning argon
    serves with sign-in off and zinc has no user audience. Nothing waits on Logto.

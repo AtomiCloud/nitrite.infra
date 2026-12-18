@@ -6,7 +6,10 @@ import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
+  BASE_KEYS,
   KEYS,
+  keysFor,
+  zincAppFromEnv,
   Kube,
   Logto,
   M2M_JWT_SCRIPT,
@@ -23,7 +26,9 @@ import {
   reconcile,
 } from './provision';
 
-const WANT = desired('https://api.snatcherseal.com', 'https://snatcherseal.com/');
+// zinc's app ON (staging); the ZINC_APP=off tests use WANT_NO_ZINC
+const WANT = desired('https://api.snatcherseal.com', 'https://snatcherseal.com/', 'SignIn', null, { zincApp: true });
+const WANT_NO_ZINC = desired('https://api.snatcherseal.com', 'https://snatcherseal.com/');
 let seq = 0;
 const nid = () => `id${String(++seq).padStart(19, '0')}`;
 
@@ -31,8 +36,9 @@ type Call = { method: string; path: string; body?: any };
 
 /** In-memory Logto Management API (only what the provisioner uses). */
 class FakeLogto {
-  resources: any[] = [];
-  scopes: Record<string, any[]> = {};
+  // Logto ships its own Management API resource; its only scope is `all`
+  resources: any[] = [{ id: 'mgmt-res', name: 'Logto Management API', indicator: 'https://default.logto.app/api', isDefault: false }];
+  scopes: Record<string, any[]> = { 'mgmt-res': [{ id: 'mgmt-all', name: 'all' }] };
   roles: any[] = [{ id: 'mgmt-role', name: 'Logto Management API access', type: 'MachineToMachine' }];
   roleScopes: Record<string, string[]> = {};
   apps: any[] = [{ id: 'bootstrapm2m', name: 'Bootstrap M2M', type: 'MachineToMachine' }];
@@ -128,6 +134,10 @@ class FakeLogto {
       Object.assign(a, body);
       return json(a);
     }
+    if ((m = path.match(/^\/roles\/([^/]+)\/applications$/)) && method === 'GET') {
+      const roleId = m[1];
+      return paged(this.apps.filter((a) => (this.appRoles[a.id] ?? []).includes(roleId)).map((a) => ({ id: a.id, name: a.name })));
+    }
     if ((m = path.match(/^\/applications\/([^/]+)\/roles$/))) {
       const have = (this.appRoles[m[1]] ??= []);
       if (method === 'GET') return paged(have.map((id) => ({ id })));
@@ -185,6 +195,8 @@ class FakeKube {
   annotations: Record<string, string> = {};
   createdLabels: Record<string, string> | undefined;
   failing = new Set<string>(); // ExternalSecrets whose PATCH answers 500
+  rv = 1; // the Secret's resourceVersion: bumped on every write, checked when a PATCH names one
+  beforePatch?: () => void; // test seam: another writer acting between our GET and our PATCH
   externalSecrets: Record<string, Record<string, string>> = {};
   calls: Call[] = [];
   constructor(initial?: Record<string, string>, es: string[] = ['zinc', 'argon', 'helium']) {
@@ -206,12 +218,20 @@ class FakeKube {
       expect(body.type).toBe('Opaque');
       expect(body.metadata.name).toBe('nitrite-logto-apps');
       this.secret = { ...body.data };
+      this.rv = 1;
       this.createdLabels = body.metadata.labels;
       return json(body, 201);
     }
     if (u.pathname === '/api/v1/namespaces/nitrite/secrets/nitrite-logto-apps') {
       if (!this.secret) return json({}, 404);
-      if (method === 'GET') return json({ data: this.secret, metadata: { annotations: { ...this.annotations } } });
+      if (method === 'GET') return json({ data: this.secret, metadata: { annotations: { ...this.annotations }, resourceVersion: String(this.rv) } });
+      if (this.beforePatch) {
+        const hook = this.beforePatch;
+        this.beforePatch = undefined;
+        hook();
+      }
+      if (body.metadata?.resourceVersion && body.metadata.resourceVersion !== String(this.rv)) return json({ reason: 'Conflict' }, 409);
+      this.rv++;
       expect(init.headers['content-type']).toBe('application/merge-patch+json');
       if (body.data) Object.assign(this.secret, body.data);
       for (const [k, v] of Object.entries((body.metadata?.annotations ?? {}) as Record<string, string | null>)) {
@@ -264,6 +284,16 @@ describe('reconcile (Logto)', () => {
       expect(f.appRoles[app(n).id]).toEqual([role('tin').id]);
     }
     expect(f.appRoles[app('nitrite-site').id]).toBeUndefined();
+    // zinc: M2M app whose only role grants the Management API scope (Logto OSS has only `all`), nothing of ours
+    expect(role('zinc-user-delete').type).toBe('MachineToMachine');
+    expect(f.roleScopes[role('zinc-user-delete').id]).toEqual(['mgmt-all']);
+    expect(app('nitrite-zinc').type).toBe('MachineToMachine');
+    expect(f.appRoles[app('nitrite-zinc').id]).toEqual([role('zinc-user-delete').id]);
+    expect(f.roleScopes[role('tin').id]).not.toContain('mgmt-all');
+    // the built-in Management API resource is never created, renamed or made default
+    expect(f.resources.filter((r) => r.indicator === 'https://default.logto.app/api')).toEqual([
+      { id: 'mgmt-res', name: 'Logto Management API', indicator: 'https://default.logto.app/api', isDefault: false },
+    ]);
     expect(f.jwt['access-token']).toEqual({ script: USER_JWT_SCRIPT });
     expect(f.jwt['client-credentials']).toEqual({ script: M2M_JWT_SCRIPT });
     expect(f.sie.signInMode).toBe('SignIn'); // no self-registration by default
@@ -290,7 +320,92 @@ describe('reconcile (Logto)', () => {
       TIN_CLIENT_SECRET: f.secrets[app('nitrite-tin').id][0].value,
       HELIUM_CLIENT_ID: app('nitrite-helium').id,
       HELIUM_CLIENT_SECRET: f.secrets[app('nitrite-helium').id][0].value,
+      ZINC_CLIENT_ID: app('nitrite-zinc').id,
+      ZINC_CLIENT_SECRET: f.secrets[app('nitrite-zinc').id][0].value,
     });
+  });
+
+  test('zinc role: a Logto without the Management API resource (or its scope) is refused, nothing guessed', async () => {
+    const noRes = new FakeLogto();
+    noRes.resources = [];
+    await expect(reconcile(new Logto('http://l', 'mgmt-token', noRes.fetch as any), WANT, () => {})).rejects.toThrow(
+      /Management API resource https:\/\/default\.logto\.app\/api not found/,
+    );
+    const noScope = new FakeLogto();
+    noScope.scopes['mgmt-res'] = [];
+    await expect(reconcile(new Logto('http://l', 'mgmt-token', noScope.fetch as any), WANT, () => {})).rejects.toThrow(
+      /Management API scope "all" \(role zinc-user-delete\) not found/,
+    );
+    expect(noScope.roles.some((r) => r.name === 'zinc-user-delete')).toBe(false);
+  });
+
+  test('zinc role/app are privileged: an adopted one with extra grants is refused, no creds delivered', async () => {
+    // extra scope on an adopted zinc-user-delete role
+    const a = new FakeLogto();
+    a.resources.push({ id: 'ours', name: 'x', indicator: 'https://api.snatcherseal.com', isDefault: true });
+    a.scopes['ours'] = [{ id: 'tin-scope', name: 'tin' }];
+    a.roles.push({ id: 'zrole', name: 'zinc-user-delete', type: 'MachineToMachine' });
+    a.roleScopes['zrole'] = ['tin-scope'];
+    await expect(reconcile(new Logto('http://l', 'mgmt-token', a.fetch as any), WANT, () => {})).rejects.toThrow(
+      /role "zinc-user-delete" holds 1 scope\(s\) we do not grant/,
+    );
+    expect(a.roleScopes['zrole']).toEqual(['tin-scope']); // nothing granted on top
+    // extra role on an adopted nitrite-zinc app
+    const b = new FakeLogto();
+    const zapp = b.addApp({ name: 'nitrite-zinc', type: 'MachineToMachine', description: 'zinc API: deletes the Logto user when an account is erased' });
+    b.appRoles[zapp.id] = ['mgmt-role'];
+    await expect(reconcile(new Logto('http://l', 'mgmt-token', b.fetch as any), WANT, () => {})).rejects.toThrow(
+      /application "nitrite-zinc" holds 1 role\(s\) we do not assign/,
+    );
+    // an EMPTY pre-existing zinc-user-delete role already held by another app: refused before any scope is granted
+    const d = new FakeLogto();
+    d.roles.push({ id: 'zrole2', name: 'zinc-user-delete', type: 'MachineToMachine' });
+    const other = d.addApp({ name: 'unrelated-worker', type: 'MachineToMachine' });
+    d.appRoles[other.id] = ['zrole2'];
+    await expect(reconcile(new Logto('http://l', 'mgmt-token', d.fetch as any), WANT, () => {})).rejects.toThrow(
+      /role "zinc-user-delete" is held by 1 application\(s\) we do not assign it to/,
+    );
+    expect(d.roleScopes['zrole2'] ?? []).toEqual([]); // never escalated
+    // a pre-existing nitrite-zinc app we did not make (different description): refused, its role never escalated
+    const e = new FakeLogto();
+    e.roles.push({ id: 'zrole3', name: 'zinc-user-delete', type: 'MachineToMachine' });
+    const fake = e.addApp({ name: 'nitrite-zinc', type: 'MachineToMachine', description: 'made by hand' });
+    e.appRoles[fake.id] = ['zrole3'];
+    await expect(reconcile(new Logto('http://l', 'mgmt-token', e.fetch as any), WANT, () => {})).rejects.toThrow(
+      /application "nitrite-zinc" exists but was not made by this provisioner/,
+    );
+    expect(e.roleScopes['zrole3'] ?? []).toEqual([]);
+    // our own-looking nitrite-zinc (same description) holding an EMPTY zinc-user-delete AND another role:
+    // refused BEFORE the role gets the Management API scope (its existing secret would get `all` at once)
+    const h = new FakeLogto();
+    h.roles.push({ id: 'zrole4', name: 'zinc-user-delete', type: 'MachineToMachine' });
+    const ours = h.addApp({ name: 'nitrite-zinc', type: 'MachineToMachine', description: 'zinc API: deletes the Logto user when an account is erased' });
+    h.appRoles[ours.id] = ['zrole4', 'mgmt-role'];
+    await expect(reconcile(new Logto('http://l', 'mgmt-token', h.fetch as any), WANT, () => {})).rejects.toThrow(
+      /application "nitrite-zinc" holds 1 role\(s\) we do not assign/,
+    );
+    expect(h.roleScopes['zrole4'] ?? []).toEqual([]);
+    // our own app from an earlier run (same description) holding the role is fine: a rerun is a no-op
+    const g = new FakeLogto();
+    await reconcile(new Logto('http://l', 'mgmt-token', g.fetch as any), WANT, () => {});
+    g.calls = [];
+    await reconcile(new Logto('http://l', 'mgmt-token', g.fetch as any), WANT, () => {});
+    expect(g.writes()).toEqual([]);
+    // non-privileged objects keep the old, additive adoption (a hand-added extra scope on tin is left alone)
+    const c = new FakeLogto();
+    c.roles.push({ id: 'trole', name: 'tin', type: 'MachineToMachine' });
+    c.roleScopes['trole'] = ['mgmt-all'];
+    await reconcile(new Logto('http://l', 'mgmt-token', c.fetch as any), WANT, () => {});
+    expect(c.roleScopes['trole']).toContain('mgmt-all');
+  });
+
+  test('zinc role: MGMT_RESOURCE override is honoured', async () => {
+    const f = new FakeLogto();
+    f.resources[0].indicator = 'https://admin.example/api';
+    const want = desired('https://api.snatcherseal.com', 'https://snatcherseal.com', 'SignIn', null, { mgmtResource: 'https://admin.example/api', zincApp: true });
+    await reconcile(new Logto('http://l', 'mgmt-token', f.fetch as any), want, () => {});
+    const role = f.roles.find((r) => r.name === 'zinc-user-delete');
+    expect(f.roleScopes[role.id]).toEqual(['mgmt-all']);
   });
 
   test('rerun: no writes at all, no duplicates, same creds', async () => {
@@ -488,7 +603,7 @@ describe('ensureSecret (seed hook: Argo never renders the Secret)', () => {
 
   test('missing: created Opaque with "__UNSET__" in every key', async () => {
     const k = new FakeKube(undefined);
-    expect(await ensureSecret(kube(k), 'nitrite-logto-apps', () => {})).toBe('created');
+    expect(await ensureSecret(kube(k), 'nitrite-logto-apps', () => {}, KEYS)).toBe('created');
     expect(k.plain()).toEqual(placeholder());
     expect(k.createdLabels?.['durian.cloud/service']).toBe('lithium');
   });
@@ -496,9 +611,26 @@ describe('ensureSecret (seed hook: Argo never renders the Secret)', () => {
   test('present with real values: NOTHING written (every sync is a no-op)', async () => {
     const real = Object.fromEntries(KEYS.map((x) => [x, `real-${x}`]));
     const k = new FakeKube(real);
-    expect(await ensureSecret(kube(k), 'nitrite-logto-apps', () => {})).toBe('present');
+    expect(await ensureSecret(kube(k), 'nitrite-logto-apps', () => {}, KEYS)).toBe('present');
     expect(k.calls.map((c) => c.method)).toEqual(['GET']);
     expect(k.plain()).toEqual(real);
+  });
+
+  test('present from an older release (no ZINC_* keys): adds ONLY the missing keys as "__UNSET__", values untouched', async () => {
+    const old = Object.fromEntries(KEYS.filter((x) => !x.startsWith('ZINC_')).map((x) => [x, `real-${x}`]));
+    const k = new FakeKube(old);
+    const { lines, log } = quiet();
+    expect(await ensureSecret(kube(k), 'nitrite-logto-apps', log, KEYS)).toBe('filled');
+    expect(k.plain()).toEqual({ ...old, ZINC_CLIENT_ID: UNSET, ZINC_CLIENT_SECRET: UNSET });
+    const patch = k.calls.find((c) => c.method === 'PATCH')!;
+    expect(Object.keys(patch.body.data).sort()).toEqual(['ZINC_CLIENT_ID', 'ZINC_CLIENT_SECRET']);
+    // guarded by the version it read, and no annotation touched
+    expect(patch.body.metadata).toEqual({ resourceVersion: '1' });
+    for (const v of Object.values(old)) expect(lines.join('\n')).not.toContain(v);
+    // the next sync is a pure read again
+    k.calls = [];
+    expect(await ensureSecret(kube(k), 'nitrite-logto-apps', () => {}, KEYS)).toBe('present');
+    expect(k.calls.map((c) => c.method)).toEqual(['GET']);
   });
 
   test('present but still Argo-tracked (the PR 22 Secret): drops ONLY the Argo annotations, data untouched', async () => {
@@ -510,14 +642,14 @@ describe('ensureSecret (seed hook: Argo never renders the Secret)', () => {
       'argocd.argoproj.io/sync-options': 'ServerSideApply=true,Prune=false',
       'keep.me/too': 'yes',
     };
-    expect(await ensureSecret(kube(k), 'nitrite-logto-apps', () => {})).toBe('untracked');
+    expect(await ensureSecret(kube(k), 'nitrite-logto-apps', () => {}, KEYS)).toBe('untracked');
     expect(k.annotations).toEqual({ 'keep.me/too': 'yes' });
     expect(k.plain()).toEqual(real);
     const patch = k.calls.find((c) => c.method === 'PATCH')!;
     expect(patch.body.data).toBeUndefined();
     // and the next sync is a pure read
     k.calls = [];
-    expect(await ensureSecret(kube(k), 'nitrite-logto-apps', () => {})).toBe('present');
+    expect(await ensureSecret(kube(k), 'nitrite-logto-apps', () => {}, KEYS)).toBe('present');
     expect(k.calls.map((c) => c.method)).toEqual(['GET']);
   });
 
@@ -533,7 +665,35 @@ describe('ensureSecret (seed hook: Argo never renders the Secret)', () => {
       }
       return orig(url, init);
     };
-    expect(await ensureSecret(new Kube('https://k', 'sa-token', 'nitrite', k.fetch as any), 'nitrite-logto-apps', () => {})).toBe('present');
+    // re-read after the 409: the other writer's value stays, only the keys it lacks are added
+    expect(await ensureSecret(new Kube('https://k', 'sa-token', 'nitrite', k.fetch as any), 'nitrite-logto-apps', () => {}, KEYS)).toBe('filled');
+    expect(k.plain()).toEqual({ ...placeholder(), SITE_APP_ID: 'x' });
+  });
+
+  test('race: the provisioner fills the new keys between our GET and PATCH: its values win, never "__UNSET__"', async () => {
+    const old = Object.fromEntries(KEYS.filter((x) => !x.startsWith('ZINC_')).map((x) => [x, `real-${x}`]));
+    const k = new FakeKube(old);
+    k.beforePatch = () => {
+      k.secret!.ZINC_CLIENT_ID = Buffer.from('zinc-id').toString('base64');
+      k.secret!.ZINC_CLIENT_SECRET = Buffer.from('zinc-secret').toString('base64');
+      k.rv++;
+    };
+    const { lines, log } = quiet();
+    expect(await ensureSecret(kube(k), 'nitrite-logto-apps', log, KEYS)).toBe('present');
+    expect(k.plain()).toEqual({ ...old, ZINC_CLIENT_ID: 'zinc-id', ZINC_CLIENT_SECRET: 'zinc-secret' });
+    expect(lines).toContain('Secret nitrite-logto-apps changed meanwhile; re-reading it');
+  });
+
+  test('a Secret that keeps changing under us: gives up after 5 tries with a clear error, writes nothing', async () => {
+    const k = new FakeKube({ SITE_APP_ID: 'x' });
+    const orig = k.fetch;
+    k.fetch = async (url: string, init: any = {}) => {
+      if ((init.method ?? 'GET') === 'PATCH') return new Response('{}', { status: 409 });
+      return orig(url, init);
+    };
+    await expect(ensureSecret(new Kube('https://k', 'sa-token', 'nitrite', k.fetch as any), 'nitrite-logto-apps', () => {}, KEYS)).rejects.toThrow(
+      /kept changing while being seeded \(5 tries\)/,
+    );
     expect(k.plain()).toEqual({ SITE_APP_ID: 'x' });
   });
 });
@@ -555,6 +715,7 @@ describe('main (end to end, fakes)', () => {
       LOGTO_M2M_APP_SECRET: 'boot-secret',
       KUBE_API: 'https://kube',
       SA_DIR: sa,
+      ZINC_APP: 'on',
     };
     const { lines, log } = quiet();
     await main(env, both as any, log, 'seed'); // sync 1, wave -1 (Secret exists already here)
@@ -716,5 +877,39 @@ describe('email sign-up (EMAIL=ses)', () => {
     expect(lines.join('\n')).toContain('created email connector aws-ses-mail');
     expect(lines.join('\n')).toContain('SES test send ok (mailbox simulator)');
     for (const line of lines) for (const s of [KEY.accessKeyId, KEY.secretAccessKey]) expect(line.includes(s)).toBe(false);
+  });
+});
+
+describe('ZINC_APP (staging on, prod off until the owner approves the batch)', () => {
+  test('off: no zinc role, no nitrite-zinc app, no ZINC_* creds; a rerun writes nothing', async () => {
+    const f = new FakeLogto();
+    const creds = await reconcile(new Logto('http://l', 'mgmt-token', f.fetch as any), WANT_NO_ZINC, () => {});
+    expect(f.roles.some((r) => r.name === 'zinc-user-delete')).toBe(false);
+    expect(f.apps.some((a) => a.name === 'nitrite-zinc')).toBe(false);
+    expect(Object.keys(creds).sort()).toEqual([...BASE_KEYS].sort());
+    // the Management API resource is not even read when no role needs it
+    expect(f.calls.some((c) => c.path === '/resources/mgmt-res/scopes')).toBe(false);
+    f.calls = [];
+    await reconcile(new Logto('http://l', 'mgmt-token', f.fetch as any), WANT_NO_ZINC, () => {});
+    expect(f.writes()).toEqual([]);
+  });
+
+  test('off: seed and deliver never add or touch ZINC_* keys (prod Secret stays exactly as it is)', async () => {
+    const real = Object.fromEntries(BASE_KEYS.map((x) => [x, `real-${x}`]));
+    const k = new FakeKube(real);
+    const kube = new Kube('https://k', 'sa-token', 'nitrite', k.fetch as any);
+    expect(await ensureSecret(kube, 'nitrite-logto-apps', () => {}, keysFor(false))).toBe('present');
+    expect(await ensureSecret(kube, 'nitrite-logto-apps', () => {})).toBe('present'); // the default is off
+    const r = await deliver(kube, 'nitrite-logto-apps', real as any, ['zinc'], () => {});
+    expect(r.changed).toEqual([]);
+    expect(k.calls.filter((c) => c.method !== 'GET')).toEqual([]);
+    expect(k.plain()).toEqual(real);
+  });
+
+  test('ZINC_APP parsing: default off, only on/off accepted', () => {
+    expect(zincAppFromEnv({})).toBe(false);
+    expect(zincAppFromEnv({ ZINC_APP: 'off' })).toBe(false);
+    expect(zincAppFromEnv({ ZINC_APP: 'on' })).toBe(true);
+    expect(() => zincAppFromEnv({ ZINC_APP: 'yes' })).toThrow(/ZINC_APP must be on or off/);
   });
 });
