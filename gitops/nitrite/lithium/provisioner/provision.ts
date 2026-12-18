@@ -15,10 +15,14 @@
 //    zinc authorises on; same scripts as zinc infra/local/logto/seed.ts), and
 //    the sign-in experience: SIGN_IN_MODE (default SignIn = no self-signup),
 //    the SnatcherSeal brand colour, and "SnatcherSeal" as nitrite-site's name.
-//    EMAIL=ses (per env): the Amazon SES email connector (branded code emails)
-//    and sign-up = username + password + a VERIFIED email (code). Existing
-//    username-only users are asked by Logto to add + verify an email at their
-//    next sign-in (mandatory sign-up profile). EMAIL=off: none of that is touched.
+//    EMAIL (per env): off = connectors and sign-up methods are not touched.
+//    connector = only the Amazon SES email connector (branded code emails);
+//    nothing changes for users. ses = the connector AND sign-up = username +
+//    password + a VERIFIED email (code); existing username-only users are asked
+//    by Logto to add + verify an email at their next sign-in (mandatory sign-up
+//    profile). Before the connector is written or the email is made mandatory,
+//    a real test send through SES must succeed (EMAIL_TEST_TO, default the SES
+//    mailbox simulator), else the run FAILS and Logto stays as it was.
 // 3. Writes the app ids + secrets into Secret nitrite-logto-apps, and when they
 //    changed, force-syncs the consumer ExternalSecrets so zinc and argon roll
 //    (Reloader) without waiting for the 1h refresh.
@@ -153,6 +157,9 @@ export type AppSpec = {
 };
 /** Email sign-up (EMAIL=ses): the SES connector config and the sign-up/sign-in methods. */
 export type EmailSpec = {
+  /** false = connector only (EMAIL=connector); true = also require the email (EMAIL=ses) */
+  enforce: boolean;
+  testTo: string;
   connector: { connectorId: typeof SES_CONNECTOR_ID; config: SesConfig };
   signUp: Json;
   signIn: Json;
@@ -220,7 +227,10 @@ export function desired(apiResource: string, siteUrl: string, signInMode: string
 // credential chain), so it gets the send-only IAM user key from terraform
 // (terraform/cluster/ses.tf -> SSM -> ExternalSecret lithium-email -> this Job).
 export const SES_CONNECTOR_ID = 'aws-ses-mail';
-export type EmailInput = { accessKeyId: string; secretAccessKey: string; region: string; from: string; fromName: string };
+export type EmailInput = { accessKeyId: string; secretAccessKey: string; region: string; from: string; fromName: string; enforce?: boolean; testTo?: string };
+/** SES mailbox simulator: accepted in the sandbox too, never reaches a person. */
+export const SES_SIMULATOR = 'success@simulator.amazonses.com';
+export const EMAIL_MODES = ['off', 'connector', 'ses'] as const;
 type Template = { usageType: string; subject: string; content: string };
 export type SesConfig = { accessKeyId: string; accessKeySecret: string; region: string; emailAddress: string; templates: Template[] };
 
@@ -268,6 +278,8 @@ export function emailSpec(e: EmailInput, site: string): EmailSpec {
   if (!/^[^\s@<>"]+@[^\s@<>"]+$/.test(e.from)) throw new Error('EMAIL_FROM must be a bare address (local@domain)');
   if (/[<>"\r\n]/.test(e.fromName)) throw new Error('EMAIL_FROM_NAME may not hold <, >, " or a line break');
   return {
+    enforce: e.enforce ?? true,
+    testTo: e.testTo || SES_SIMULATOR,
     connector: {
       connectorId: SES_CONNECTOR_ID,
       config: {
@@ -293,20 +305,27 @@ export function emailSpec(e: EmailInput, site: string): EmailSpec {
   };
 }
 
-/** EMAIL=ses + a real key -> the input for desired(); otherwise null (email stays off). */
-export function emailFromEnv(env: Record<string, string | undefined>, log: Log): EmailInput | null {
+/** EMAIL=connector|ses -> the input for desired(); EMAIL=off -> null. A missing
+ *  key FAILS the run (Argo/Job retries; the sync shows failed): a green sync must
+ *  never mean "email asked for but not set up". */
+export function emailFromEnv(env: Record<string, string | undefined>): EmailInput | null {
   const mode = env.EMAIL || 'off';
+  if (!(EMAIL_MODES as readonly string[]).includes(mode)) throw new Error(`EMAIL must be one of ${EMAIL_MODES.join(', ')}`);
   if (mode === 'off') return null;
-  if (mode !== 'ses') throw new Error('EMAIL must be "off" or "ses"');
   const id = env.SES_ACCESS_KEY_ID ?? '';
   const secret = env.SES_SECRET_ACCESS_KEY ?? '';
   if (!id || !secret || id === UNSET || secret === UNSET) {
-    // Not an error: terraform makes the key only for envs in email_envs, and the
-    // ExternalSecret may land after this run. Logto is left exactly as it is.
-    log('EMAIL=ses but no SES key in Secret lithium-email yet (terraform email_envs / ExternalSecret): email sign-up NOT changed');
-    return null;
+    throw new Error(`EMAIL=${mode} but Secret lithium-email has no SES key (terraform email_envs must list this env, then the ExternalSecret must sync): Logto left unchanged`);
   }
-  return { accessKeyId: id, secretAccessKey: secret, region: env.SES_REGION || 'ap-southeast-1', from: need(env, 'EMAIL_FROM'), fromName: env.EMAIL_FROM_NAME || 'SnatcherSeal' };
+  return {
+    accessKeyId: id,
+    secretAccessKey: secret,
+    region: env.SES_REGION || 'ap-southeast-1',
+    from: need(env, 'EMAIL_FROM'),
+    fromName: env.EMAIL_FROM_NAME || 'SnatcherSeal',
+    enforce: mode === 'ses',
+    testTo: env.EMAIL_TEST_TO || SES_SIMULATOR,
+  };
 }
 
 /** Stable JSON (sorted keys) to compare configs. */
@@ -499,8 +518,17 @@ export async function reconcile(api: Logto, want: Desired, log: Log, now = Date.
     }
   }
 
-  // 5. email connector (EMAIL=ses only). It must exist BEFORE the sign-up asks
-  //    for an email: Logto refuses that sign-up without an email connector.
+  // 5. email connector (EMAIL=connector|ses). It must exist BEFORE the sign-up
+  //    asks for an email: Logto refuses that sign-up without an email connector.
+  //    Whenever the connector is about to change, or the email is about to become
+  //    mandatory, one real send through SES must work first (Logto's connector
+  //    test route, with the NEW config): no user can ever be asked for a code
+  //    that cannot be delivered (domain not verified yet, bad key, IAM).
+  const sie = await api.req('GET', '/sign-in-exp');
+  const methods: Json = {};
+  if (want.email?.enforce) {
+    for (const k of ['signUp', 'signIn', 'forgotPasswordMethods'] as const) if (canon(sie[k]) !== canon(want.email[k])) methods[k] = want.email[k];
+  }
   if (want.email) {
     const want_ = want.email.connector;
     const all = (await api.req('GET', '/connectors')) as Json[];
@@ -508,6 +536,15 @@ export async function reconcile(api: Logto, want: Desired, log: Log, now = Date.
     const other = emails.find((c) => c.connectorId !== want_.connectorId);
     if (other) throw new Error(`another email connector (${other.connectorId}) is set up in Logto: remove it by hand, Logto allows one`);
     const cur = emails[0];
+    const changes = !cur || canon(cur.config) !== canon(want_.config);
+    if (changes || Object.keys(methods).length > 0) {
+      try {
+        await api.req('POST', `/connectors/${want_.connectorId}/test`, { email: want.email.testTo, config: want_.config });
+      } catch (e) {
+        throw new Error(`SES test send failed (${(e as Error).message}): SES domain not verified yet, wrong key or IAM? Logto left unchanged`);
+      }
+      log(`SES test send ok (${want.email.testTo === SES_SIMULATOR ? 'mailbox simulator' : 'EMAIL_TEST_TO'})`);
+    }
     if (!cur) {
       await api.req('POST', '/connectors', { connectorId: want_.connectorId, config: want_.config });
       log(`created email connector ${want_.connectorId}`);
@@ -520,11 +557,7 @@ export async function reconcile(api: Logto, want: Desired, log: Log, now = Date.
   // 6. sign-in experience (tenant-wide): who may sign up, the brand colour, logo,
   //    favicon and CSS, the terms a new user must accept and (EMAIL=ses) the
   //    sign-up/sign-in methods. Only differing fields are patched.
-  const sie = await api.req('GET', '/sign-in-exp');
-  const sPatch: Json = {};
-  if (want.email) {
-    for (const k of ['signUp', 'signIn', 'forgotPasswordMethods'] as const) if (canon(sie[k]) !== canon(want.email[k])) sPatch[k] = want.email[k];
-  }
+  const sPatch: Json = { ...methods };
   if (sie.signInMode !== want.experience.signInMode) sPatch.signInMode = want.experience.signInMode;
   const c = sie.color ?? {};
   if (Object.entries(want.experience.color).some(([k, v]) => String(c[k]).toLowerCase() !== String(v).toLowerCase())) {
@@ -778,7 +811,7 @@ export async function main(
   }
   if (mode !== 'provision') throw new Error(`unknown mode "${mode}" (seed | provision)`);
   const endpoint = (env.LOGTO_ENDPOINT || 'http://lithium').replace(/\/+$/, '');
-  const want = desired(need(env, 'API_RESOURCE'), need(env, 'SITE_URL'), env.SIGN_IN_MODE || 'SignIn', emailFromEnv(env, log));
+  const want = desired(need(env, 'API_RESOURCE'), need(env, 'SITE_URL'), env.SIGN_IN_MODE || 'SignIn', emailFromEnv(env));
   await waitForLogto(endpoint, fetchFn, log);
   const token = await mgmtToken(
     endpoint,

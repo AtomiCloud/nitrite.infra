@@ -40,6 +40,8 @@ class FakeLogto {
   secrets: Record<string, any[]> = {};
   jwt: Record<string, any> = {};
   connectors: any[] = [];
+  sesWorks = true; // the connector test route: false = SES rejects (unverified domain, bad key)
+  tests: any[] = [];
   // Logto OSS seed: open registration, Logto's own colour
   // as Logto 1.46 ships (GET /api/sign-in-exp on a fresh tenant)
   sie: any = {
@@ -140,6 +142,10 @@ class FakeLogto {
       return json(s, 201);
     }
     if (path === '/connectors' && method === 'GET') return json(this.connectors);
+    if ((m = path.match(/^\/connectors\/([^/]+)\/test$/)) && method === 'POST') {
+      this.tests.push({ factoryId: m[1], ...body });
+      return this.sesWorks ? new Response(null, { status: 204 }) : json({ code: 'connector.invalid_response' }, 400);
+    }
     if (path === '/connectors' && method === 'POST') {
       const c = { id: nid(), type: body.connectorId === SES_CONNECTOR_ID ? 'Email' : 'Social', ...body };
       this.connectors.push(c);
@@ -591,18 +597,46 @@ describe('email sign-up (EMAIL=ses)', () => {
     expect(f.sie.signUp).toEqual({ identifiers: ['username'], password: true, verify: false });
   });
 
-  test('fresh: SES connector first, then username + password + verified email', async () => {
+  test('fresh: a test send, then the SES connector, then username + password + verified email', async () => {
     const f = new FakeLogto();
     await run(f);
+    expect(f.tests).toEqual([{ factoryId: 'aws-ses-mail', email: 'success@simulator.amazonses.com', config: ON.email!.connector.config }]);
     expect(f.connectors).toHaveLength(1);
     const c = f.connectors[0];
     expect(c.connectorId).toBe('aws-ses-mail');
     expect(c.config).toMatchObject({ accessKeyId: KEY.accessKeyId, accessKeySecret: KEY.secretAccessKey, region: 'ap-southeast-1', emailAddress: 'SnatcherSeal <noreply@snatcherseal.com>' });
     const w = f.writes().map((x) => `${x.method} ${x.path}`);
+    expect(w.indexOf('POST /connectors/aws-ses-mail/test')).toBeGreaterThanOrEqual(0);
+    expect(w.indexOf('POST /connectors/aws-ses-mail/test')).toBeLessThan(w.indexOf('POST /connectors'));
     expect(w.indexOf('POST /connectors')).toBeLessThan(w.lastIndexOf('PATCH /sign-in-exp'));
     expect(f.sie.signUp).toEqual({ identifiers: ['username'], password: true, verify: true, secondaryIdentifiers: [{ identifier: 'email', verify: true }] });
     expect(f.sie.signIn.methods.map((m: any) => m.identifier)).toEqual(['username', 'email']);
     expect(f.sie.forgotPasswordMethods).toEqual(['EmailVerificationCode']);
+  });
+
+  test('SES not working (domain not verified, bad key): the run FAILS and Logto is left exactly as it was', async () => {
+    const f = new FakeLogto();
+    f.sesWorks = false;
+    await expect(run(f)).rejects.toThrow(/SES test send failed .*Logto left unchanged/);
+    expect(f.connectors).toEqual([]);
+    expect(f.writes().filter((x) => x.path === '/sign-in-exp')).toEqual([]);
+  });
+
+  test('EMAIL=connector: connector only, sign-up untouched; flipping to ses tests again, then enforces', async () => {
+    const f = new FakeLogto();
+    f.sie.signUp = { identifiers: ['username'], password: true, verify: false };
+    const stage = desired('https://api.snatcherseal.com', 'https://snatcherseal.com', 'SignInAndRegister', { ...KEY, enforce: false });
+    await run(f, stage);
+    expect(f.connectors).toHaveLength(1);
+    expect(f.tests).toHaveLength(1);
+    expect(f.sie.signUp).toEqual({ identifiers: ['username'], password: true, verify: false });
+    f.calls = [];
+    await run(f, stage);
+    expect(f.writes()).toEqual([]);
+    await run(f);
+    expect(f.tests).toHaveLength(2);
+    expect(f.writes().map((x) => `${x.method} ${x.path}`)).toEqual(['POST /connectors/aws-ses-mail/test', 'PATCH /sign-in-exp']);
+    expect(f.sie.signUp.secondaryIdentifiers).toEqual([{ identifier: 'email', verify: true }]);
   });
 
   test('rerun: no writes; a rotated key patches only the connector config', async () => {
@@ -613,7 +647,8 @@ describe('email sign-up (EMAIL=ses)', () => {
     expect(f.writes()).toEqual([]);
     const rotated = desired('https://api.snatcherseal.com', 'https://snatcherseal.com', 'SignInAndRegister', { ...KEY, secretAccessKey: 'ses-secret-value-0002' });
     await run(f, rotated);
-    expect(f.writes().map((x) => `${x.method} ${x.path.replace(/id\d+/, ':id')}`)).toEqual(['PATCH /connectors/:id']);
+    expect(f.writes().map((x) => `${x.method} ${x.path.replace(/id\d+/, ':id')}`)).toEqual(['POST /connectors/aws-ses-mail/test', 'PATCH /connectors/:id']);
+    expect(f.tests.at(-1).config.accessKeySecret).toBe('ses-secret-value-0002'); // the NEW key is tested
     expect(f.connectors[0].config.accessKeySecret).toBe('ses-secret-value-0002');
   });
 
@@ -637,16 +672,21 @@ describe('email sign-up (EMAIL=ses)', () => {
     }
   });
 
-  test('emailFromEnv: off, missing/placeholder key (no change, logged), bad values refused', () => {
-    const { lines, log } = quiet();
-    expect(emailFromEnv({}, log)).toBeNull();
-    expect(emailFromEnv({ EMAIL: 'ses', SES_ACCESS_KEY_ID: UNSET, SES_SECRET_ACCESS_KEY: UNSET, EMAIL_FROM: 'noreply@snatcherseal.com' }, log)).toBeNull();
-    expect(emailFromEnv({ EMAIL: 'ses', EMAIL_FROM: 'noreply@snatcherseal.com' }, log)).toBeNull();
-    expect(lines.filter((l) => l.includes('email sign-up NOT changed'))).toHaveLength(2);
-    expect(() => emailFromEnv({ EMAIL: 'smtp' }, log)).toThrow(/EMAIL must be/);
-    expect(() => emailFromEnv({ EMAIL: 'ses', SES_ACCESS_KEY_ID: 'a', SES_SECRET_ACCESS_KEY: 'b' }, log)).toThrow(/EMAIL_FROM is required/);
-    const ok = emailFromEnv({ EMAIL: 'ses', SES_ACCESS_KEY_ID: 'a', SES_SECRET_ACCESS_KEY: 'b', EMAIL_FROM: 'noreply@snatcherseal.com', EMAIL_FROM_NAME: 'SnatcherSeal (staging)' }, log)!;
+  test('emailFromEnv: off = null; a missing, placeholder or half key FAILS; bad values refused', () => {
+    expect(emailFromEnv({})).toBeNull();
+    expect(emailFromEnv({ EMAIL: 'off', SES_ACCESS_KEY_ID: UNSET })).toBeNull();
+    for (const mode of ['connector', 'ses']) {
+      expect(() => emailFromEnv({ EMAIL: mode, SES_ACCESS_KEY_ID: UNSET, SES_SECRET_ACCESS_KEY: UNSET, EMAIL_FROM: 'noreply@snatcherseal.com' })).toThrow(/no SES key/);
+      expect(() => emailFromEnv({ EMAIL: mode, EMAIL_FROM: 'noreply@snatcherseal.com' })).toThrow(/no SES key/);
+      expect(() => emailFromEnv({ EMAIL: mode, SES_ACCESS_KEY_ID: 'a', EMAIL_FROM: 'noreply@snatcherseal.com' })).toThrow(/no SES key/);
+    }
+    expect(() => emailFromEnv({ EMAIL: 'smtp' })).toThrow(/EMAIL must be/);
+    expect(() => emailFromEnv({ EMAIL: 'ses', SES_ACCESS_KEY_ID: 'a', SES_SECRET_ACCESS_KEY: 'b' })).toThrow(/EMAIL_FROM is required/);
+    expect(emailFromEnv({ EMAIL: 'connector', SES_ACCESS_KEY_ID: 'a', SES_SECRET_ACCESS_KEY: 'b', EMAIL_FROM: 'noreply@snatcherseal.com' })!.enforce).toBe(false);
+    const ok = emailFromEnv({ EMAIL: 'ses', SES_ACCESS_KEY_ID: 'a', SES_SECRET_ACCESS_KEY: 'b', EMAIL_FROM: 'noreply@snatcherseal.com', EMAIL_FROM_NAME: 'SnatcherSeal Staging' })!;
     expect(ok.region).toBe('ap-southeast-1');
+    expect(ok.enforce).toBe(true);
+    expect(ok.testTo).toBe('success@simulator.amazonses.com');
     expect(() => desired('https://a', 'https://s', 'SignIn', { ...ok, from: 'SnatcherSeal <x@y.z>' })).toThrow(/bare address/);
   });
 
@@ -674,6 +714,7 @@ describe('email sign-up (EMAIL=ses)', () => {
     await main(env, both as any, log, 'provision');
     expect(f.connectors).toHaveLength(1);
     expect(lines.join('\n')).toContain('created email connector aws-ses-mail');
+    expect(lines.join('\n')).toContain('SES test send ok (mailbox simulator)');
     for (const line of lines) for (const s of [KEY.accessKeyId, KEY.secretAccessKey]) expect(line.includes(s)).toBe(false);
   });
 });

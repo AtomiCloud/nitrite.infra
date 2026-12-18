@@ -3,8 +3,9 @@
 # staging Logto and hosts. The provisioner runs on its own: its own bootstrap
 # M2M, its own Logto, its own Secret nitrite-logto-apps. Sign-up stays CLOSED on
 # staging: SIGN_IN_MODE SignIn is pinned below (prod opened sign-up, 2026-12-17).
-# EMAIL sign-up is ON here first (staging SES key, terraform email_envs), so
-# a staging user is asked to add + verify an email at the next sign-in.
+# EMAIL: staging first. connector = the SES connector only (no user change);
+# the email becomes mandatory (EMAIL ses) by its own PR, after the SES domain is
+# verified and the staging users' addresses are verified in the SES sandbox.
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 namespace: nitrite-staging
@@ -36,5 +37,5 @@ patches:
                   - { name: API_RESOURCE, value: https://api.staging.snatcherseal.com }
                   - { name: SITE_URL, value: https://staging.snatcherseal.com }
                   - { name: SIGN_IN_MODE, value: SignIn } # staging: sign-up closed
-                  - { name: EMAIL, value: ses } # staging: email sign-up ON (prod: off)
+                  - { name: EMAIL, value: connector } # staging: SES connector only (prod: off)
                   - { name: EMAIL_FROM_NAME, value: SnatcherSeal Staging }

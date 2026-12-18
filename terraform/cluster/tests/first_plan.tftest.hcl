@@ -381,6 +381,23 @@ run "email_staging_only_by_default" {
     condition     = length(aws_sesv2_email_identity.sandbox_recipient) == 0
     error_message = "no sandbox recipients unless set in tfvars"
   }
+  assert {
+    condition = (
+      toset(data.aws_iam_policy_document.logto_ses.statement[0].actions) == toset(["ses:SendEmail"])
+      && one(data.aws_iam_policy_document.logto_ses.statement[0].condition).test == "StringEquals"
+      && one(data.aws_iam_policy_document.logto_ses.statement[0].condition).variable == "ses:FromAddress"
+      && toset(one(data.aws_iam_policy_document.logto_ses.statement[0].condition).values) == toset(["noreply@snatcherseal.com"])
+    )
+    error_message = "Logto's key may only ses:SendEmail with From = noreply@snatcherseal.com"
+  }
+  assert {
+    condition = (
+      toset(data.aws_iam_policy_document.pod["zinc_api_staging"].statement[0].actions) == toset(["ses:SendEmail"])
+      && toset(one(data.aws_iam_policy_document.pod["zinc_api_staging"].statement[0].condition).values) == toset(["noreply@snatcherseal.com"])
+      && alltrue([for st in data.aws_iam_policy_document.pod["zinc_api"].statement : !contains(st.actions, "ses:SendEmail")])
+    )
+    error_message = "staging zinc may send (From-pinned); prod zinc may not while prod is not in email_envs"
+  }
 }
 
 run "email_prod_enabled" {
@@ -398,6 +415,10 @@ run "email_prod_enabled" {
     condition     = cloudflare_dns_record.dmarc.content == "\"v=DMARC1; p=none; adkim=r; aspf=r; rua=mailto:dmarc@snatcherseal.com\""
     error_message = "rua only when given"
   }
+  assert {
+    condition     = contains(data.aws_iam_policy_document.pod["zinc_api"].statement[0].actions, "ses:SendEmail")
+    error_message = "prod zinc may send once prod is in email_envs"
+  }
 }
 
 run "email_unknown_env_fails" {
@@ -407,4 +428,13 @@ run "email_unknown_env_fails" {
     email_envs                  = ["dev"]
   }
   expect_failures = [var.email_envs]
+}
+
+run "dkim_zone_must_be_ses" {
+  command = plan
+  variables {
+    allow_new_generated_secrets = true
+    ses_dkim_signing_zone       = "example.com"
+  }
+  expect_failures = [var.ses_dkim_signing_zone]
 }

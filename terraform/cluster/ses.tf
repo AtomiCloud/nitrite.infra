@@ -5,7 +5,8 @@
 #   MAIL FROM     mail.snatcherseal.com (MX -> SES feedback, SPF -> amazonses.com),
 #                 so SPF passes AND aligns with the From domain (DMARC, relaxed)
 #   DMARC         _dmarc.snatcherseal.com, p=none (monitor only, safe for Lark)
-#   sender        noreply@snatcherseal.com (var.email_from_local)
+#   sender        noreply@snatcherseal.com (fixed: the Logto Job's EMAIL_FROM and
+#                 zinc's FromEmail must say the same; gitops tests check it)
 #
 # Lark keeps the apex: its MX and its SPF TXT ("v=spf1 +include:spf.onlarksuite.com
 # -all") are NOT managed here and do not change. SES mail never uses the apex
@@ -35,10 +36,14 @@ variable "email_envs" {
   }
 }
 
-variable "email_from_local" {
-  description = "Local part of the sender address (<local>@<brand_domain>). Logto and zinc both send as this address; IAM allows no other From."
+variable "ses_dkim_signing_zone" {
+  description = "Easy DKIM CNAME target zone. AWS: dkim.amazonses.com for ap-southeast-1 (\"All other regions\" row), but SES says it can differ per identity. After the first apply, check it (RUNBOOK \"Email (SES)\" step 1: DkimAttributes.SigningHostedZone) and set it here if SES says otherwise."
   type        = string
-  default     = "noreply"
+  default     = "dkim.amazonses.com"
+  validation {
+    condition     = can(regex("^dkim(\\.[a-z0-9-]+)*\\.amazonses\\.com$", var.ses_dkim_signing_zone))
+    error_message = "ses_dkim_signing_zone must be an SES DKIM zone like dkim.amazonses.com."
+  }
 }
 
 variable "ses_sandbox_recipients" {
@@ -56,18 +61,18 @@ variable "dmarc_rua" {
 locals {
   email_domain     = var.brand_domain
   mail_from_domain = "mail.${var.brand_domain}"
-  email_from       = "${var.email_from_local}@${var.brand_domain}"
-  # Every send must say From = the sender. Both forms: the bare address and
-  # "Name <address>" (the condition key carries what the caller passes).
+  email_from       = "noreply@${var.brand_domain}"
+  # Every send must say From = the sender. ses:FromAddress is the bare address
+  # (the display name is the separate key ses:FromDisplayName), so StringEquals.
   ses_send_statement = {
     actions   = ["ses:SendEmail"]
     resources = ["arn:${local.partition}:ses:${var.region}:${local.account_id}:identity/*"]
     # identity/* (not just the domain): in the sandbox SES also authorises the
     # RECIPIENT identity. The From condition still pins the sender.
     conditions = [{
-      test     = "StringLike"
+      test     = "StringEquals"
       variable = "ses:FromAddress"
-      values   = [local.email_from, "*<${local.email_from}>"]
+      values   = [local.email_from]
     }]
   }
 }
@@ -93,7 +98,7 @@ resource "cloudflare_dns_record" "ses_dkim" {
   zone_id = local.cf_zone_id
   name    = "${aws_sesv2_email_identity.brand.dkim_signing_attributes[0].tokens[count.index]}._domainkey.${local.email_domain}"
   type    = "CNAME"
-  content = "${aws_sesv2_email_identity.brand.dkim_signing_attributes[0].tokens[count.index]}.dkim.amazonses.com"
+  content = "${aws_sesv2_email_identity.brand.dkim_signing_attributes[0].tokens[count.index]}.${var.ses_dkim_signing_zone}"
   ttl     = 300
   proxied = false
   comment = "SES Easy DKIM ${count.index + 1}/3 (terraform, nitrite.infra)"
@@ -193,7 +198,7 @@ resource "aws_iam_access_key" "logto_ses" {
 
 # Both envs ALWAYS have the two parameters, so ExternalSecret lithium-email is
 # healthy everywhere; an env not in email_envs holds "__UNSET__" and its
-# provisioner leaves email sign-up off.
+# provisioner must stay EMAIL=off there (connector/ses FAIL without a key).
 resource "aws_ssm_parameter" "logto_ses" {
   for_each = {
     for p in setproduct(["prod", "staging"], ["SES_ACCESS_KEY_ID", "SES_SECRET_ACCESS_KEY"]) : "${p[0]}:${p[1]}" => { env = p[0], key = p[1] }

@@ -53,10 +53,12 @@ spec:
             # Staging pins SignIn in its overlay (gitops/nitrite-staging/lithium).
             - { name: SIGN_IN_MODE, value: SignInAndRegister }
             # EMAIL sign-up (RUNBOOK "Email (SES)"). PROD: off until its own PR
-            # (terraform email_envs += "prod", then EMAIL ses here). ses = the
-            # SES connector + sign-up asks for a VERIFIED email; existing users
-            # add one at their next sign-in. off = Logto's connectors and sign-up
-            # methods are left exactly as they are.
+            # (terraform email_envs += "prod" applied first, then EMAIL ses here).
+            # off = Logto's connectors and sign-up methods are left as they are.
+            # connector = the SES connector only. ses = connector + sign-up asks
+            # for a VERIFIED email; existing users add one at their next sign-in.
+            # Both test-send through SES first (EMAIL_TEST_TO, default the SES
+            # mailbox simulator) and FAIL the run if SES or the key is not ready.
             - { name: EMAIL, value: "off" }
             - { name: SES_REGION, value: ap-southeast-1 }
             - { name: EMAIL_FROM, value: noreply@snatcherseal.com } # IAM allows only this From (terraform ses.tf)
