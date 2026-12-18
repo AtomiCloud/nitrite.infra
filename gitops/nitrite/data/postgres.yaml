@@ -31,7 +31,7 @@ metadata:
     durian.cloud/service: zinc
     durian.cloud/module: maindb
 spec:
-  instances: 1 # starter size; 2 = HA across both AZs (+1 volume, +~0.25 vCPU)
+  instances: 1 # starter size; 2 = a standby (same AZ: single-AZ cluster, docs/plans/single-az.md)
   imageName: ghcr.io/cloudnative-pg/postgresql:17
   inheritedMetadata:
     labels: *labels

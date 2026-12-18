@@ -13,6 +13,10 @@ global:
   tolerations:
     - key: CriticalAddonsOnly
       operator: Exists
+  # Single AZ (docs/plans/single-az.md): the built-in system pool cannot be
+  # limited to one AZ, so Argo CD (the only pods that can land there) is.
+  nodeSelector:
+    topology.kubernetes.io/zone: ap-southeast-1b
   podLabels:
     durian.cloud/landscape: raichu
     durian.cloud/platform: argocd

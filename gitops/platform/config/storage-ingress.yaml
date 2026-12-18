@@ -1,4 +1,8 @@
 # Default block storage for Auto Mode's built-in EBS CSI driver.
+# SINGLE AZ (docs/plans/single-az.md): new volumes only in ap-southeast-1b, the
+# nodes' AZ (gitops/platform/nodes). allowedTopologies is one of the few
+# StorageClass fields that may change in place (server dry-run 2026-12-18), so
+# a normal sync updates it; existing volumes and claims are not touched.
 apiVersion: storage.k8s.io/v1
 kind: StorageClass
 metadata:
@@ -7,6 +11,10 @@ metadata:
     storageclass.kubernetes.io/is-default-class: "true"
 provisioner: ebs.csi.eks.amazonaws.com
 volumeBindingMode: WaitForFirstConsumer
+allowedTopologies:
+  - matchLabelExpressions:
+      - key: topology.kubernetes.io/zone
+        values: ["ap-southeast-1b"]
 allowVolumeExpansion: true
 reclaimPolicy: Delete
 parameters:
