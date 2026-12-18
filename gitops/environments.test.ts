@@ -175,6 +175,81 @@ const tfDefault = (name: string) => {
 // terraform locals.tf public_subnet_cidrs = cidrsubnet(var.vpc_cidr, 8, i).
 const ALB_CIDRS = Array.from({ length: Number(tfDefault('az_count')) }, (_, i) => cidrsubnet(tfDefault('vpc_cidr'), 8, i));
 
+const GUARD_RENDERED =
+  '{{ if and (trim .zincLogtoClientId) (trim .zincLogtoClientSecret) (ne .zincLogtoClientId "__UNSET__") (ne .zincLogtoClientSecret "__UNSET__") }}true{{ else }}false{{ end }}';
+const LOGTO_DELETION_KEYS = [
+  'ATOMI_LogtoUserDeletion__Enabled',
+  'ATOMI_LogtoUserDeletion__Endpoint',
+  'ATOMI_LogtoUserDeletion__ClientId',
+  'ATOMI_LogtoUserDeletion__ClientSecret',
+];
+
+// zinc LogtoUserDeletion: erasing an account also deletes its Logto user (M2M app
+// nitrite-zinc from the lithium provisioner, ZINC_APP=on). Owner rule 2026-12-18:
+// STAGING ONLY until the owner approves the staging batch; prod renders none of it.
+describe('zinc Logto user deletion (staging only: flag + nitrite-zinc creds)', () => {
+  // Evaluates the guard the way ESO's Go template does, for exactly this shape:
+  // {{ if and ARG... }}true{{ else }}false{{ end }}, ARG = (trim .k) | (ne .k "lit").
+  // `and` = every arg truthy (Go: a non-empty string). Any other shape fails the test.
+  const evalGuard = (tpl: string, vals: Record<string, string>) => {
+    const m = tpl.match(/^\{\{ if and (.+) \}\}true\{\{ else \}\}false\{\{ end \}\}$/);
+    if (!m) throw new Error(`unexpected guard shape: ${tpl}`);
+    const args = m[1].match(/\((?:trim \.\w+|ne \.\w+ "[^"]*")\)/g) ?? [];
+    if (args.join(' ') !== m[1]) throw new Error(`unexpected guard args: ${m[1]}`);
+    const truthy = args.map((a) => {
+      const t = a.match(/^\(trim \.(\w+)\)$/);
+      if (t) return vals[t[1]].trim() !== '';
+      const n = a.match(/^\(ne \.(\w+) "([^"]*)"\)$/)!;
+      return vals[n[1]] !== n[2];
+    });
+    return truthy.every(Boolean) ? 'true' : 'false';
+  };
+  const es = () => find('gitops/nitrite/secrets/zinc/externalsecret.yaml', 'ExternalSecret', 'zinc');
+  const stagingOps = () => {
+    const k = Bun.YAML.parse(read('gitops/nitrite-staging/secrets/zinc/kustomization.yaml')) as any;
+    const ops = k.patches.find((p: any) => p.target.name === 'zinc' && p.target.kind === 'ExternalSecret').patch;
+    return Bun.YAML.parse(ops) as { op: string; path: string; value: any }[];
+  };
+
+  test('prod base: none of it (no flag, no creds, no read of ZINC_CLIENT_*)', () => {
+    const d = es().spec.target.template.data;
+    for (const k of LOGTO_DELETION_KEYS) expect({ k, v: d[k] }).toEqual({ k, v: undefined });
+    expect(JSON.stringify(es().spec.data).includes('ZINC_CLIENT_')).toBe(false);
+  });
+
+  test('staging: ON only once both creds are real, against the staging Logto; creds from nitrite-logto-apps', () => {
+    const ops = stagingOps();
+    const at = (k: string) => ops.find((o) => o.path === `/spec/target/template/data/${k}`);
+    expect(at('ATOMI_LogtoUserDeletion__Enabled')).toEqual({ op: 'add', path: '/spec/target/template/data/ATOMI_LogtoUserDeletion__Enabled', value: GUARD_RENDERED });
+    expect(at('ATOMI_LogtoUserDeletion__Endpoint')?.value).toBe('http://lithium.nitrite-staging.svc');
+    expect(at('ATOMI_LogtoUserDeletion__ClientId')?.value).toBe('{{ if ne .zincLogtoClientId "__UNSET__" }}{{ .zincLogtoClientId }}{{ end }}');
+    expect(at('ATOMI_LogtoUserDeletion__ClientSecret')?.value).toBe('{{ if ne .zincLogtoClientSecret "__UNSET__" }}{{ .zincLogtoClientSecret }}{{ end }}');
+    const data = ops.filter((o) => o.path === '/spec/data/-').map((o) => [o.op, o.value.secretKey, o.value.remoteRef.key, o.value.remoteRef.property, o.value.sourceRef.storeRef.name]);
+    expect(data).toEqual([
+      ['add', 'zincLogtoClientId', 'nitrite-logto-apps', 'ZINC_CLIENT_ID', 'local'],
+      ['add', 'zincLogtoClientSecret', 'nitrite-logto-apps', 'ZINC_CLIENT_SECRET', 'local'],
+    ]);
+  });
+
+  test('staging guard: ON only when both creds are non-blank and not "__UNSET__"', () => {
+    const v = stagingOps().find((o) => o.path.endsWith('/ATOMI_LogtoUserDeletion__Enabled'))!.value;
+    const cases: [string, string, string][] = [
+      ['__UNSET__', '__UNSET__', 'false'],
+      ['real-id', '__UNSET__', 'false'],
+      ['__UNSET__', 'real-secret', 'false'],
+      ['', 'real-secret', 'false'],
+      ['real-id', '', 'false'],
+      ['  ', 'real-secret', 'false'],
+      ['real-id', '\t\n', 'false'],
+      ['', '', 'false'],
+      ['real-id', 'real-secret', 'true'],
+    ];
+    for (const [id, secret, want] of cases) {
+      expect({ id, secret, on: evalGuard(v, { zincLogtoClientId: id, zincLogtoClientSecret: secret }) }).toEqual({ id, secret, on: want });
+    }
+  });
+});
+
 describe('zinc PII config (PR 36): reference key + trusted proxies', () => {
   test('helpers: cidrsubnet matches terraform, bad CIDRs are refused', () => {
     expect(cidrsubnet('10.80.0.0/16', 8, 1)).toBe('10.80.1.0/24');
@@ -334,6 +409,25 @@ describe.skipIf(!R || !existsSync(join(R ?? '', 'staging')))('rendered envs', ()
   const truthy = (v: unknown) => v === true || v === 'true';
   // key NAMES are plaintext in a sops file; no key needed
   const awLiveSealed = Object.keys((Bun.YAML.parse(read('secrets/secrets.sops.yaml')) as any).airwallex ?? {}).some((k) => k.startsWith('live_'));
+
+  test('zinc Logto user deletion: prod renders NONE of it; staging renders the creds-guarded ON against its own Logto', () => {
+    const esOf = (env: 'prod' | 'staging') =>
+      rendered(env)
+        .filter((r) => r.app.endsWith('-zinc.yaml'))
+        .flatMap((r) => docsOf(r.text))
+        .find((d: any) => d?.kind === 'ExternalSecret' && d.metadata.name === 'zinc');
+    const p = esOf('prod');
+    for (const k of LOGTO_DELETION_KEYS) expect({ k, v: p.spec.target.template.data[k] }).toEqual({ k, v: undefined });
+    expect(JSON.stringify(p).includes('ZINC_CLIENT_')).toBe(false);
+    const st = esOf('staging');
+    expect(st.spec.target.template.data.ATOMI_LogtoUserDeletion__Enabled).toBe(GUARD_RENDERED);
+    expect(st.spec.target.template.data.ATOMI_LogtoUserDeletion__Endpoint).toBe('http://lithium.nitrite-staging.svc');
+    expect(st.spec.data.filter((x: any) => x.remoteRef.key === 'nitrite-logto-apps').map((x: any) => x.remoteRef.property).sort()).toEqual([
+      'SITE_APP_ID',
+      'ZINC_CLIENT_ID',
+      'ZINC_CLIENT_SECRET',
+    ]);
+  });
 
   test('zinc Require3ds: never false once Airwallex can go live (live keys sealed or AllowLive)', () => {
     for (const env of ['prod', 'staging'] as const) {
