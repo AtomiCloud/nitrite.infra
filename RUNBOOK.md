@@ -552,11 +552,15 @@ on the private repo as a **read-only** deploy key. Only then merge the gitops ch
 - **Rotate the token:** `docs/SECRETS.md` §3 with `staging:quote/QUOTE_TOKEN`, then force-sync BOTH
   ExternalSecrets (`scripts/ss kubectl -n nitrite-staging annotate externalsecret quote zinc force-sync=$(date +%s) --overwrite`;
   Reloader rolls both). Until both rolled, zinc's calls get 401 and it simply offers no quotes.
-- **Rotate the deploy key** (no gap: GitHub allows several deploy keys):
+- **Rotate the deploy key** (GitHub allows several deploy keys, so old and new can both be registered).
+  Window: from step 2 until step 3 is done, the NEW key is in SSM (and reaches `quote-deploy-key` within
+  the ESO refresh, up to 1 h) but GitHub does not know it, so any quote pod created then stays in `Init`.
+  Running pods keep serving. Do steps 2 and 3 back to back and do not restart, scale or drain quote pods
+  until step 3 is done:
   1. Reviewed commit: set `prevent_destroy = false` on `tls_private_key.generated` in `ssm.tf`.
   2. `TF_VAR_rotate_generated_secrets='["staging:quote/DEPLOY_KEY"]' scripts/tf cluster apply -replace='tls_private_key.generated["staging:quote/DEPLOY_KEY"]'`
      (only that key; the plan must show nothing else replaced), then `bun scripts/secrets/writeback.ts`.
-  3. Add the NEW public key (`scripts/tf cluster output generated_ssh_public_keys`) as a read-only deploy key.
+  3. Right away: add the NEW public key (`scripts/tf cluster output generated_ssh_public_keys`) as a read-only deploy key.
   4. Force-sync `quote-deploy-key`, restart `deploy/quote`, check the clone log; only then delete the OLD key on GitHub.
   5. Restore `prevent_destroy = true`, commit `secrets/` and `ssm.tf`.
 - **Check it** (prints status codes only, never the token or a response body; exits non-zero on failure):
