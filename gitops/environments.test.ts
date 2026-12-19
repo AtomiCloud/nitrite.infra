@@ -738,8 +738,8 @@ describe.skipIf(!R || !existsSync(join(R ?? '', 'staging')))('rendered envs', ()
   });
 
   // Logto's /api/status answers 204: the ALB must accept it, or every target is unhealthy and rollouts hang.
-  test('lithium ALB health check accepts 204 in staging', () => {
-    const ing = rendered('staging').filter((r) => r.app.endsWith('-lithium.yaml')).flatMap((r) => docsOf(r.text))
+  test.each(['prod', 'staging'] as const)('lithium ALB health check accepts 204 (%s)', (env) => {
+    const ing = rendered(env).filter((r) => r.app.endsWith('-lithium.yaml')).flatMap((r) => docsOf(r.text))
       .find((d: any) => d?.kind === 'Ingress' && d.metadata.name === 'lithium');
     expect(ing.metadata.annotations['alb.ingress.kubernetes.io/healthcheck-path']).toBe('/api/status');
     expect(ing.metadata.annotations['alb.ingress.kubernetes.io/success-codes'].split(',')).toContain('204');

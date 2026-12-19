@@ -50,6 +50,9 @@ ingress:
     alb.ingress.kubernetes.io/listen-ports: '[{"HTTP":80},{"HTTPS":443}]'
     alb.ingress.kubernetes.io/ssl-redirect: "443"
     alb.ingress.kubernetes.io/healthcheck-path: /api/status
+    # /api/status answers 204; the ALB default (200) marks every target unhealthy (it fails
+    # open) and a new pod never passes its target-health readiness gate: rollouts hang.
+    alb.ingress.kubernetes.io/success-codes: "200,204"
     # external-dns writes the Cloudflare CNAME (DNS-only); TTL 60 for quick cutovers.
     external-dns.alpha.kubernetes.io/ttl: "60"
   hosts:
