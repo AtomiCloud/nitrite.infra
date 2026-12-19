@@ -477,6 +477,27 @@ describe.skipIf(!R || !existsSync(join(R ?? '', 'staging')))('rendered envs', ()
     expect(zincFlags('staging').allowLive.some(truthy)).toBe(false);
   });
 
+  test('zinc email: staging ON over SES from noreply@snatcherseal.com (ES env agrees); prod stays OFF', () => {
+    const docs = (env: 'prod' | 'staging') => rendered(env).filter((r) => r.app.endsWith('-zinc.yaml')).flatMap((r) => docsOf(r.text));
+    const es = (env: 'prod' | 'staging') => docs(env).find((d: any) => d?.kind === 'ExternalSecret' && d.metadata.name === 'zinc');
+    const api = (env: 'prod' | 'staging') =>
+      docs(env)
+        .filter((d: any) => d?.kind === 'ConfigMap' && d.metadata.name === 'zinc-api-config')
+        .flatMap((d: any) => Object.values(d.data ?? {}).map((v) => Bun.YAML.parse(String(v)) as any))
+        .filter((s: any) => s?.Notification);
+    expect(es('staging').spec.target.template.data.ATOMI_Notification__Enabled).toBe('true');
+    expect(es('prod').spec.target.template.data.ATOMI_Notification__Enabled).toBe('false');
+    expect(es('prod').spec.target.template.data.ATOMI_Notification__AllowAnyRecipient).toBe('false');
+    const st = api('staging');
+    expect(st.length).toBeGreaterThan(0);
+    for (const s of st) {
+      expect(s.Notification.Enabled).toBe(true);
+      expect(s.Smtp.TRANSACTIONAL.Transport).toBe('Ses');
+      expect(s.Brand.SenderEmail).toBe('noreply@snatcherseal.com');
+    }
+    for (const s of api('prod')) expect(s.Notification.Enabled).toBe(false);
+  });
+
   test('zinc PII config lands in both envs: KnownNetworks in the api settings, ReferenceKey from the env\'s own SSM tree', () => {
     for (const env of ['prod', 'staging'] as const) {
       const all = rendered(env).filter((r) => r.app.endsWith('-zinc.yaml')).flatMap((r) => docsOf(r.text));

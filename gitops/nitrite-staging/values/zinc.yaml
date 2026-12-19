@@ -25,6 +25,20 @@ appSettings: &settings
       Require3ds: true
       # Card checkout ON in staging only (Airwallex DEMO sandbox); prod stays false.
       BookingsEnabled: true
+  # Customer email (receipts, refunds, card notices) ON in staging only, over AWS
+  # SES (Pod Identity role zinc_api_staging may only ses:SendEmail From
+  # noreply@snatcherseal.com = Brand:SenderEmail from the base). SES is in its
+  # sandbox (only SES-verified addresses receive) and zinc only mails a user's
+  # VERIFIED address, so AllowAnyRecipient cannot reach strangers. Prod: off.
+  Notification:
+    Enabled: true
+    AllowAnyRecipient: true
+  Smtp:
+    TRANSACTIONAL:
+      Transport: Ses
+      Region: ap-southeast-1
+      FromEmail: noreply@snatcherseal.com
+      FromName: SnatcherSeal
 
 api:
   appSettings: *settings
