@@ -16,6 +16,10 @@
 # ZINC_CLIENT_* keys in nitrite-logto-apps. Prod leaves it unset = off: no role,
 # no app, no new key, so prod's Logto and Secret do not change until the owner
 # approves the staging batch (then the prod PR sets it on).
+# SIGN_IN_ASSETS: staging only, like ZINC_APP. "light" = a lighter hosted sign-in
+# page for slow networks (no render-blocking Google Fonts @import, 13 KB logo,
+# 4.5 KB favicon; provision.ts SIGN_IN_CSS_LIGHT). Prod leaves it unset = classic,
+# so the prod sign-in experience does not change until the owner approves the batch.
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 namespace: nitrite-staging
@@ -44,6 +48,7 @@ patches:
                   - { name: SITE_URL, value: https://staging.snatcherseal.com }
                   - { name: SIGN_IN_MODE, value: SignIn } # staging: sign-up closed
                   - { name: ZINC_APP, value: "on" } # staging: nitrite-zinc (prod: unset = off)
+                  - { name: SIGN_IN_ASSETS, value: light } # staging: light sign-in page (prod: unset = classic)
                   # EMAIL sign-up (RUNBOOK "Email (SES)"): off | connector | ses. Both
                   # non-off modes test-send through SES first (EMAIL_TEST_TO, default the
                   # SES mailbox simulator) and FAIL the run if SES or the key is not ready.

@@ -15,6 +15,8 @@ import {
   M2M_JWT_SCRIPT,
   PENDING,
   SIGN_IN_CSS,
+  SIGN_IN_CSS_LIGHT,
+  signInAssetsFromEnv,
   UNSET,
   USER_JWT_SCRIPT,
   SES_CONNECTOR_ID,
@@ -492,6 +494,37 @@ describe('reconcile (Logto)', () => {
     // hooks it relies on (Logto 1.46): stable classes + theme selectors
     for (const hook of ['.logto_main-content', '.logto_branding-header', 'html[data-theme=light] body', 'html[data-theme=dark] body'])
       expect(SIGN_IN_CSS).toContain(hook);
+  });
+
+  test('SIGN_IN_ASSETS: classic (default, prod) is unchanged; light swaps in the small logo, favicon and font faces', () => {
+    expect(signInAssetsFromEnv({})).toBe('classic');
+    expect(signInAssetsFromEnv({ SIGN_IN_ASSETS: 'light' })).toBe('light');
+    expect(() => signInAssetsFromEnv({ SIGN_IN_ASSETS: 'on' })).toThrow(/SIGN_IN_ASSETS must be one of/);
+
+    const classic = desired('https://api.snatcherseal.com', 'https://snatcherseal.com', 'SignIn');
+    expect(desired('https://api.snatcherseal.com', 'https://snatcherseal.com', 'SignIn', null, { signInAssets: 'classic' }).experience).toEqual(classic.experience);
+    expect(classic.experience.customCss).toBe(SIGN_IN_CSS);
+    expect(classic.experience.branding.favicon).toBe('https://snatcherseal.com/icon.png');
+
+    const light = desired('https://api.staging.snatcherseal.com', 'https://staging.snatcherseal.com/', 'SignIn', null, { signInAssets: 'light' });
+    expect(light.experience.branding).toEqual({
+      logoUrl: 'https://staging.snatcherseal.com/brand/logo-192.webp',
+      darkLogoUrl: 'https://staging.snatcherseal.com/brand/logo-192.webp',
+      favicon: 'https://staging.snatcherseal.com/brand/logo-96.webp',
+      darkFavicon: 'https://staging.snatcherseal.com/brand/logo-96.webp',
+    });
+    expect(light.experience.customCss).toBe(SIGN_IN_CSS_LIGHT);
+  });
+
+  test('the light sign-in CSS has no render-blocking @import and keeps every hook of the classic one', () => {
+    expect(SIGN_IN_CSS_LIGHT).not.toMatch(/@import/);
+    expect(SIGN_IN_CSS_LIGHT).not.toMatch(/snatcherseal\.com|staging/);
+    for (const m of SIGN_IN_CSS_LIGHT.matchAll(/url\(([^)]*)\)/g)) expect(m[1]).toMatch(/^'https:\/\/fonts\.gstatic\.com\//);
+    expect(SIGN_IN_CSS_LIGHT.match(/@font-face/g)).toHaveLength(2);
+    expect(SIGN_IN_CSS_LIGHT).toContain('font-display: swap');
+    // everything after the fonts is the classic sheet (one title weight changes: Bricolage ships one weight, 800)
+    const body = (css: string) => css.slice(css.indexOf('html[data-theme=light] body, html[data-theme=dark] body {'));
+    expect(body(SIGN_IN_CSS_LIGHT)).toBe(body(SIGN_IN_CSS).replace('--font-title-3: 700', '--font-title-3: 800'));
   });
 
   test('an unknown SIGN_IN_MODE is refused', () => {

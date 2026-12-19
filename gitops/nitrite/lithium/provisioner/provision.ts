@@ -76,6 +76,19 @@ export const zincAppFromEnv = (env: Record<string, string | undefined>): boolean
   if (v !== 'on' && v !== 'off') throw new Error('ZINC_APP must be on or off');
   return v === 'on';
 };
+/**
+ * SIGN_IN_ASSETS=classic|light (default classic). light = a lighter hosted sign-in page (slow-network work,
+ * nitrite.argon docs/perf/slow-network.md): no render-blocking Google Fonts @import (the brand fonts are
+ * @font-face rules the page fetches only when it draws text, 42 KB instead of 98 KB), a 13 KB logo instead of
+ * 35 KB and a 4.5 KB favicon instead of the 355 KB app icon. Set per env (the job env), default classic.
+ */
+export const SIGN_IN_ASSETS = ['classic', 'light'] as const;
+export type SignInAssets = (typeof SIGN_IN_ASSETS)[number];
+export const signInAssetsFromEnv = (env: Record<string, string | undefined>): SignInAssets => {
+  const v = (env.SIGN_IN_ASSETS ?? 'classic').trim();
+  if (!(SIGN_IN_ASSETS as readonly string[]).includes(v)) throw new Error(`SIGN_IN_ASSETS must be one of ${SIGN_IN_ASSETS.join(', ')}`);
+  return v as SignInAssets;
+};
 /** The Logto OSS Management API resource (its only scope is `all`). */
 export const DEFAULT_MGMT_RESOURCE = 'https://default.logto.app/api';
 export type Creds = Record<(typeof BASE_KEYS)[number], string> & Partial<Record<(typeof ZINC_KEYS)[number], string>>;
@@ -175,6 +188,21 @@ button[type=submit]:active { transform: translate(2px, 2px); box-shadow: 1px 1px
 /* dark: the brand fill is light (#C5CAD3, argon's dark "sea"), so its text is ink, as on the site */
 html[data-theme=dark] button[class*="_primary"]:not(:disabled) { color: #0b1a3a; }`;
 
+// SIGN_IN_ASSETS=light: the same look, without the render-blocking @import. An @import in the page's <style> holds
+// the first paint until fonts.googleapis.com answers (a new DNS + TLS connection, ~2 s on a slow phone network).
+// @font-face rules instead: the browser fetches a face only when text uses it and draws the fallback meanwhile
+// (font-display: swap). Latin subset only (English, Malay; Chinese uses the system font, as on the site).
+// Bricolage is ONE instance (opsz 24, weight 800: 22 KB) instead of the 12..96 x 700..800 variable range (78 KB),
+// so the small title (title-3) uses 800 too. The gstatic URLs are Google's versioned files (v10, v9): if one
+// ever went away, the page would simply show the fallback font.
+const LATIN = 'U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD';
+export const SIGN_IN_FONT_FACES = `@font-face { font-family: 'Bricolage Grotesque'; font-style: normal; font-weight: 800; font-display: swap; src: url('https://fonts.gstatic.com/s/bricolagegrotesque/v10/3y9U6as8bTXq_nANBjzKo3IeZx8z6up5BeSl5jBNz_19PpZJMXuECpwUxJBOm_OJWiaaD30YfKfjZZoLvZvl-Molsg.woff2') format('woff2'); unicode-range: ${LATIN}; }
+@font-face { font-family: 'Figtree'; font-style: normal; font-weight: 400 700; font-display: swap; src: url('https://fonts.gstatic.com/s/figtree/v9/_Xms-HUzqDCFdgfMm4S9DQ.woff2') format('woff2'); unicode-range: ${LATIN}; }`;
+export const SIGN_IN_CSS_LIGHT = SIGN_IN_CSS.replace(/^@import [^\n]*\n/, `${SIGN_IN_FONT_FACES}\n`).replace(
+  '--font-title-3: 700 18px/24px var(--ss-display);',
+  '--font-title-3: 800 18px/24px var(--ss-display);',
+);
+
 export type AppSpec = {
   key: 'SITE' | 'TIN' | 'HELIUM' | 'ZINC';
   name: string;
@@ -218,13 +246,14 @@ export function desired(
   siteUrl: string,
   signInMode: string = 'SignIn',
   email: EmailInput | null = null,
-  opts: { mgmtResource?: string; zincApp?: boolean; google?: GoogleInput | null } = {},
+  opts: { mgmtResource?: string; zincApp?: boolean; google?: GoogleInput | null; signInAssets?: SignInAssets } = {},
 ): Desired {
   const mgmtResource = opts.mgmtResource ?? DEFAULT_MGMT_RESOURCE;
   // ZINC_APP=on: the zinc-user-delete role + nitrite-zinc app. Off (the default, prod for now):
   // neither is touched and ZINC_CLIENT_* never appear in the Secret, so the run is a no-op.
   const zinc = opts.zincApp === true;
   const site = siteUrl.replace(/\/+$/, '');
+  const light = opts.signInAssets === 'light';
   if (!(SIGN_IN_MODES as readonly string[]).includes(signInMode)) {
     throw new Error(`SIGN_IN_MODE must be one of ${SIGN_IN_MODES.join(', ')}`);
   }
@@ -236,13 +265,21 @@ export function desired(
       color: BRAND_COLOR,
       // the site's own pages, per env (from SITE_URL)
       terms: { termsOfUseUrl: `${site}/terms`, privacyPolicyUrl: `${site}/privacy`, agreeToTermsPolicy: AGREE_TO_TERMS_POLICY },
-      branding: {
-        logoUrl: `${site}/brand/logo-384.webp`,
-        darkLogoUrl: `${site}/brand/logo-384.webp`, // the mark reads on dark too
-        favicon: `${site}/icon.png`,
-        darkFavicon: `${site}/icon.png`,
-      },
-      customCss: SIGN_IN_CSS,
+      // light: the mark is drawn 72px tall, so the 192px file is sharp up to ~2.7x; the favicon needs 96px at most
+      branding: light
+        ? {
+            logoUrl: `${site}/brand/logo-192.webp`,
+            darkLogoUrl: `${site}/brand/logo-192.webp`,
+            favicon: `${site}/brand/logo-96.webp`,
+            darkFavicon: `${site}/brand/logo-96.webp`,
+          }
+        : {
+            logoUrl: `${site}/brand/logo-384.webp`,
+            darkLogoUrl: `${site}/brand/logo-384.webp`, // the mark reads on dark too
+            favicon: `${site}/icon.png`,
+            darkFavicon: `${site}/icon.png`,
+          },
+      customCss: light ? SIGN_IN_CSS_LIGHT : SIGN_IN_CSS,
     },
     resource: {
       name: 'SnatcherSeal API (zinc)',
@@ -1078,6 +1115,7 @@ export async function main(
     mgmtResource,
     zincApp,
     google: googleFromEnv(env),
+    signInAssets: signInAssetsFromEnv(env),
   });
   await waitForLogto(endpoint, fetchFn, log);
   const token = await mgmtToken(
