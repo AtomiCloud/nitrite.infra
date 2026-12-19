@@ -224,7 +224,8 @@ describe('zinc Logto user deletion (staging only: flag + nitrite-zinc creds)', (
     expect(at('ATOMI_LogtoUserDeletion__Endpoint')?.value).toBe('http://lithium.nitrite-staging.svc');
     expect(at('ATOMI_LogtoUserDeletion__ClientId')?.value).toBe('{{ if ne .zincLogtoClientId "__UNSET__" }}{{ .zincLogtoClientId }}{{ end }}');
     expect(at('ATOMI_LogtoUserDeletion__ClientSecret')?.value).toBe('{{ if ne .zincLogtoClientSecret "__UNSET__" }}{{ .zincLogtoClientSecret }}{{ end }}');
-    const data = ops.filter((o) => o.path === '/spec/data/-').map((o) => [o.op, o.value.secretKey, o.value.remoteRef.key, o.value.remoteRef.property, o.value.sourceRef.storeRef.name]);
+    // local-store entries only (the multi-slot PassportKeySecret entry reads the SSM store)
+    const data = ops.filter((o) => o.path === '/spec/data/-' && o.value.sourceRef).map((o) => [o.op, o.value.secretKey, o.value.remoteRef.key, o.value.remoteRef.property, o.value.sourceRef.storeRef.name]);
     expect(data).toEqual([
       ['add', 'zincLogtoClientId', 'nitrite-logto-apps', 'ZINC_CLIENT_ID', 'local'],
       ['add', 'zincLogtoClientSecret', 'nitrite-logto-apps', 'ZINC_CLIENT_SECRET', 'local'],
@@ -283,6 +284,21 @@ describe('zinc PII config (PR 36): reference key + trusted proxies', () => {
     expect(Object.keys(derived.staging_zinc)).toContain('pii_reference_key');
     const es = find('gitops/nitrite/secrets/zinc/externalsecret.yaml', 'ExternalSecret', 'zinc');
     expect(es.spec.data).toContainEqual({ secretKey: 'ATOMI_Pii__ReferenceKey', remoteRef: { key: 'zinc/ATOMI_Pii__ReferenceKey' } });
+  });
+
+  test('Booking:PassportKeySecret (multi-slot): generated STAGING-only secret (>= 32 bytes) wired SSM -> staging ExternalSecret; prod has none', () => {
+    const ssm = read('terraform/cluster/ssm.tf');
+    const m = ssm.match(/"staging:zinc\/ATOMI_Booking__PassportKeySecret"\s*=\s*\{ length = (\d+), derived = \["staging_zinc", "passport_key_secret"\] \}/);
+    expect(!!m).toBe(true);
+    expect(Number(m![1])).toBeGreaterThanOrEqual(64);
+    expect(ssm).not.toMatch(/"zinc\/ATOMI_Booking__PassportKeySecret"/); // no prod key yet
+    const derived = Bun.YAML.parse(read('secrets/derived.dec.yaml.example')) as any;
+    expect(Object.keys(derived.staging_zinc)).toContain('passport_key_secret');
+    expect(Object.keys(derived.zinc)).not.toContain('passport_key_secret');
+    const prodEs = find('gitops/nitrite/secrets/zinc/externalsecret.yaml', 'ExternalSecret', 'zinc');
+    expect(JSON.stringify(prodEs)).not.toContain('PassportKeySecret');
+    const kz = read('gitops/nitrite-staging/secrets/zinc/kustomization.yaml');
+    expect(kz).toContain('{ secretKey: ATOMI_Booking__PassportKeySecret, remoteRef: { key: zinc/ATOMI_Booking__PassportKeySecret } }');
   });
 
   test('nothing overrides them: no NITRITE_Pii__* env, no ASPNETCORE_FORWARDEDHEADERS_ENABLED', () => {
@@ -488,6 +504,90 @@ describe.skipIf(!R || !existsSync(join(R ?? '', 'staging')))('rendered envs', ()
     expect(st.map(truthy)).toEqual(st.map(() => true));
     expect(pr.map(truthy)).toEqual(pr.map(() => false));
     expect(zincFlags('staging').allowLive.some(truthy)).toBe(false);
+  });
+
+  // zinc Booking:MultiTripSubmitEnabled (the cart: several trips, ONE checkout). Staging ON; prod is not touched
+  // at all (no Booking settings rendered, so zinc's own default false applies). It only works with card bookings,
+  // so it may never be on where those are off.
+  const multiTrip = (env: 'prod' | 'staging') => {
+    const all = rendered(env).filter((r) => r.app.endsWith('-zinc.yaml')).flatMap((r) => docsOf(r.text));
+    const out: unknown[] = [];
+    for (const d of all) {
+      if (d?.kind === 'ConfigMap' && /^zinc-.*-config$/.test(d.metadata.name)) {
+        for (const v of Object.values(d.data ?? {})) {
+          const s = Bun.YAML.parse(String(v)) as any;
+          if (s?.Booking && 'MultiTripSubmitEnabled' in s.Booking) out.push(s.Booking.MultiTripSubmitEnabled);
+        }
+      }
+      if (d?.kind === 'ExternalSecret' && d.metadata.name === 'zinc') {
+        const data = d.spec.target.template.data;
+        if ('ATOMI_Booking__MultiTripSubmitEnabled' in data) out.push(data.ATOMI_Booking__MultiTripSubmitEnabled);
+      }
+    }
+    return out;
+  };
+
+  test('zinc multi-trip cart: ON everywhere in staging (with card bookings on), never on in prod', () => {
+    const st = multiTrip('staging');
+    const pr = multiTrip('prod');
+    expect(st.length).toBeGreaterThan(0);
+    expect(st.map(truthy)).toEqual(st.map(() => true));
+    // prod renders no Booking setting at all (default off); if one is ever written it must be false
+    expect(pr.map(truthy)).toEqual(pr.map(() => false));
+    // the cart needs card bookings: staging has them on everywhere the cart is
+    expect(cardBookings('staging').map(truthy)).toEqual(cardBookings('staging').map(() => true));
+    expect(zincFlags('staging').allowLive.some(truthy)).toBe(false);
+  });
+
+  test('rendered: staging zinc ExternalSecret reads Booking:PassportKeySecret from the staging store; prod renders none', () => {
+    const es = (env: 'prod' | 'staging') =>
+      rendered(env).filter((r) => r.app.endsWith('-zinc.yaml')).flatMap((r) => docsOf(r.text)).find((d: any) => d?.kind === 'ExternalSecret' && d.metadata.name === 'zinc');
+    const st = es('staging');
+    expect(st.spec.secretStoreRef.name).toBe('aws-ssm-staging');
+    expect(st.spec.data).toContainEqual({ secretKey: 'ATOMI_Booking__PassportKeySecret', remoteRef: { key: 'zinc/ATOMI_Booking__PassportKeySecret' } });
+    expect(JSON.stringify(es('prod'))).not.toContain('PassportKeySecret');
+  });
+
+  // zinc multi-slot booking (several acceptable times on one trip). Staging ON, prod renders none of it (zinc
+  // default off). zinc refuses to start with the flags on unless SlotAwareBuyerConfirmed, so they must travel together;
+  // it also needs the cart gate (multi-trip submit + card bookings).
+  const multiSlot = (env: 'prod' | 'staging') => {
+    const all = rendered(env).filter((r) => r.app.endsWith('-zinc.yaml')).flatMap((r) => docsOf(r.text));
+    const out: Record<string, unknown[]> = { MultiSlotEnabled: [], PartyTogetherEnabled: [], SlotAwareBuyerConfirmed: [] };
+    for (const d of all) {
+      if (d?.kind === 'ConfigMap' && /^zinc-.*-config$/.test(d.metadata.name)) {
+        for (const v of Object.values(d.data ?? {})) {
+          const s = Bun.YAML.parse(String(v)) as any;
+          for (const k of Object.keys(out)) if (s?.Booking && k in s.Booking) out[k].push(s.Booking[k]);
+        }
+      }
+      if (d?.kind === 'ExternalSecret' && d.metadata.name === 'zinc') {
+        const data = d.spec.target.template.data;
+        for (const k of Object.keys(out)) if (`ATOMI_Booking__${k}` in data) out[k].push(data[`ATOMI_Booking__${k}`]);
+      }
+    }
+    return out;
+  };
+
+  test('zinc multi-slot: ON in staging with the slot-aware buyer confirmed and the cart gate; never on in prod', () => {
+    const st = multiSlot('staging');
+    const pr = multiSlot('prod');
+    for (const k of Object.keys(st)) {
+      expect({ k, found: st[k].length > 0 }).toEqual({ k, found: true });
+      expect({ k, v: st[k].map(truthy) }).toEqual({ k, v: st[k].map(() => true) });
+      expect({ k, v: pr[k].map(truthy) }).toEqual({ k, v: pr[k].map(() => false) });
+    }
+    expect(multiTrip('staging').map(truthy)).toEqual(multiTrip('staging').map(() => true));
+    expect(cardBookings('staging').map(truthy)).toEqual(cardBookings('staging').map(() => true));
+  });
+
+  test('tin buyer.slotAware: true in staging only; the buyer itself stays OFF and payEnabled is never touched', () => {
+    const stg = Bun.YAML.parse(read('gitops/nitrite-staging/values/tin.yaml')) as any;
+    const base = Bun.YAML.parse(read('gitops/nitrite/values/tin.yaml')) as any;
+    expect(stg.appSettings.buyer.slotAware).toBe(true);
+    expect(base.appSettings?.buyer?.slotAware ?? false).toBe(false);
+    expect(base.buyer.enabled).toBe(false);
+    expect(JSON.stringify(stg)).not.toContain('payEnabled');
   });
 
   // zinc Payment:PayNow:{Enabled,BookingsEnabled,AutoRefundEnabled}. Staging ON (DEMO sandbox),
