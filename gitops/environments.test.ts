@@ -21,8 +21,12 @@ const find = (rel: string, kind: string, name: string, ns?: string) => {
 const PROD_NS = 'nitrite';
 const STAGING_NS = 'nitrite-staging';
 const SVCS = ['zinc', 'tin', 'helium', 'argon'] as const;
+// Apps that exist in STAGING only (no prod twin yet). Everything else must mirror prod.
+const STAGING_ONLY = ['quote'] as const;
 const prod = appsOf('prod');
-const staging = appsOf('staging');
+const stagingAll = appsOf('staging');
+const isStagingOnly = (a: any) => (STAGING_ONLY as readonly string[]).includes(a.metadata.name.replace(/^nitrite-(staging-)?/, ''));
+const staging = stagingAll.filter((a) => !isStagingOnly(a));
 const suffix = (n: string) => n.replace(/^nitrite-(staging-)?/, '');
 const wave = (a: any) => Number(a.metadata.annotations?.['argocd.argoproj.io/sync-wave'] ?? 0);
 
@@ -40,17 +44,26 @@ describe('Argo apps: staging mirrors prod', () => {
     expect(staging.find((a) => a.metadata.name === 'nitrite-staging-tin')!.spec.syncPolicy?.automated).toBeUndefined();
   });
 
+  test('staging-only apps: exactly the listed ones, auto-synced, none of them in prod', () => {
+    expect(stagingAll.filter(isStagingOnly).map((a) => a.metadata.name)).toEqual(STAGING_ONLY.map((s) => `nitrite-staging-${s}`));
+    for (const s of STAGING_ONLY) expect(prod.some((a) => a.metadata.name.endsWith(s))).toBe(false);
+    for (const a of stagingAll.filter(isStagingOnly)) expect(a.spec.syncPolicy?.automated).toEqual({ prune: true, selfHeal: true });
+  });
+
   test('every app lands in its own namespace and reads its own overlay', () => {
     for (const a of prod) {
       expect(a.spec.destination.namespace).toBe(PROD_NS);
       expect(JSON.stringify(a.spec)).not.toContain('nitrite-staging');
     }
-    for (const a of staging) {
+    for (const a of stagingAll) {
       expect(a.spec.destination.namespace).toBe(STAGING_NS);
       for (const s of a.spec.sources ?? [a.spec.source]) {
         if (s.path?.startsWith('gitops/nitrite')) expect(s.path).toStartWith('gitops/nitrite-staging/');
         const vf: string[] = s.helm?.valueFiles ?? [];
-        if (vf.length) {
+        if (vf.length && isStagingOnly(a)) {
+          // no prod base: only the staging values of the SAME service
+          expect(vf).toEqual([`\$values/gitops/nitrite-staging/values/${suffix(a.metadata.name)}.yaml`]);
+        } else if (vf.length) {
           // prod values first, then the staging override for the SAME service
           expect(vf).toHaveLength(2);
           expect(vf[0]).toStartWith('$values/gitops/nitrite/values/');
@@ -814,7 +827,7 @@ describe.skipIf(!R || !existsSync(join(R ?? '', 'staging')))('rendered envs', ()
     expect(hosts('prod').some((h) => h.includes('staging'))).toBe(false);
   });
 
-  test('same objects in both envs, except: no backups and no www redirect in staging; Logto SES key + Google client staging-only until prod turns them on', () => {
+  test('same objects in both envs, except: no backups and no www redirect in staging; Logto SES key + Google client + the quote service staging-only until prod turns them on', () => {
     const ids = (env: 'prod' | 'staging') =>
       new Set(
         rendered(env).flatMap(({ text }) =>
@@ -827,7 +840,18 @@ describe.skipIf(!R || !existsSync(join(R ?? '', 'staging')))('rendered envs', ()
     const s = ids('staging');
     // lithium-email: staging only until prod email is turned on (its own PR adds it to prod)
     // lithium-google: staging only until the prod Google PR (the owner's batch)
-    expect([...s].filter((x) => !p.has(x)).sort()).toEqual(['ExternalSecret/lithium-email', 'ExternalSecret/lithium-google']);
+    // quote: the internal quote service (its app + its read-only DB role password), staging only
+    expect([...s].filter((x) => !p.has(x)).sort()).toEqual([
+      'ConfigMap/quote-known-hosts',
+      'Deployment/quote',
+      'ExternalSecret/lithium-email',
+      'ExternalSecret/lithium-google',
+      'ExternalSecret/quote',
+      'ExternalSecret/quote-deploy-key',
+      'ExternalSecret/quote-maindb-role',
+      'Job/quote-db-grant',
+      'Service/quote',
+    ]);
     expect([...p].filter((x) => !s.has(x)).sort()).toEqual([
       'Ingress/nitrite-argon-redirect',
       'ObjectStore/lithium-maindb',
@@ -874,5 +898,155 @@ describe.skipIf(!R || !existsSync(join(R ?? '', 'staging')))('rendered envs', ()
       for (const r of rendered(env).filter((r) => r.app.endsWith('-zinc.yaml')))
         for (const d of docsOf(r.text).filter((d: any) => d?.kind === 'Job'))
           expect({ env, job: d.metadata.name, ann: d.spec.template.metadata.annotations?.['checksum/config'] }).toEqual({ env, job: d.metadata.name, ann: undefined });
+  });
+});
+
+// The internal quote service (zinc Guarantee:*), STAGING ONLY. Its code is in a PRIVATE repo:
+// the pod clones ONE pinned commit with a read-only deploy key. Secrets are terraform
+// generated keys in the STAGING SSM tree; zinc and the service share ONE token parameter.
+describe('quote service (staging only)', () => {
+  test('terraform: 3 generated STAGING-only keys (token, DB password, ed25519 deploy key); prod has none', () => {
+    const ssm = read('terraform/cluster/ssm.tf');
+    expect(ssm).toMatch(/"staging:quote\/QUOTE_TOKEN"\s*=\s*\{ length = 48, derived = \["staging_quote", "quote_token"\] \}/);
+    expect(ssm).toMatch(/"staging:quote\/DB_PASSWORD"\s*=\s*\{ length = 40, derived = \["staging_quote", "db_password"\] \}/);
+    expect(ssm).toMatch(/"staging:quote\/DEPLOY_KEY"\s*=\s*\{ derived = \["staging_quote", "deploy_key"\] \}/);
+    expect(ssm).toMatch(/resource "tls_private_key" "generated"[\s\S]*?algorithm = "ED25519"/);
+    expect(ssm).not.toMatch(/"quote\//); // no prod key
+    const derived = Bun.YAML.parse(read('secrets/derived.dec.yaml.example')) as any;
+    expect(Object.keys(derived.staging_quote).sort()).toEqual(['db_password', 'deploy_key', 'quote_token']);
+    expect(derived.quote).toBeUndefined();
+    expect(read('terraform/cluster/outputs.tf')).toContain('output "generated_ssh_public_keys"');
+  });
+
+  test('zinc and the service read the SAME token parameter; prod zinc reads none', () => {
+    expect(read('gitops/nitrite-staging/secrets/zinc/kustomization.yaml')).toContain(
+      '{ secretKey: ATOMI_Guarantee__QuoteToken, remoteRef: { key: quote/QUOTE_TOKEN } }',
+    );
+    const q = find('gitops/nitrite-staging/secrets/quote/externalsecret.yaml', 'ExternalSecret', 'quote');
+    expect(q.spec.secretStoreRef).toEqual({ kind: 'ClusterSecretStore', name: 'aws-ssm-staging' });
+    expect(q.spec.data).toContainEqual({ secretKey: 'quoteToken', remoteRef: { key: 'quote/QUOTE_TOKEN' } });
+    expect(JSON.stringify(find('gitops/nitrite/secrets/zinc/externalsecret.yaml', 'ExternalSecret', 'zinc'))).not.toContain('Guarantee');
+    expect(read('gitops/nitrite/values/zinc.yaml')).not.toContain('Guarantee');
+  });
+
+  test('pinned: the source is a full commit SHA of the private repo; images by digest', () => {
+    const v = Bun.YAML.parse(read('gitops/nitrite-staging/values/quote.yaml')) as any;
+    expect(v.source.repo).toBe('git@github.com:AtomiCloud/snatcherseal.oracle.git');
+    expect(v.source.commit).toMatch(/^[0-9a-f]{40}$/);
+    const d = Bun.YAML.parse(read('gitops/charts/quote/values.yaml')) as any;
+    expect(d.image).toMatch(/^oven\/bun:[\w.-]+@sha256:[0-9a-f]{64}$/);
+    expect(d.git.image).toMatch(/^alpine\/git:[\w.-]+@sha256:[0-9a-f]{64}$/);
+    expect(d.dbGrant.image).toMatch(/^ghcr\.io\/cloudnative-pg\/postgresql:[\w.-]+@sha256:[0-9a-f]{64}$/);
+    expect(d.githubHostKeys.length).toBeGreaterThanOrEqual(1);
+  });
+
+  test('the chart refuses a branch, tag or short SHA as the commit', () => {
+    const helm = (commit: string) =>
+      Bun.spawnSync(['helm', 'template', 'quote', join(root, 'gitops/charts/quote'), '--set', 'source.repo=git@github.com:x/y.git', '--set', `source.commit=${commit}`], { stdout: 'pipe', stderr: 'pipe' });
+    for (const bad of ['main', 'v1.0.0', 'f8e0ff5', 'F8E0FF5B16B6101E5905F72FBF6753414F50C21F']) expect({ bad, code: helm(bad).exitCode }).not.toEqual({ bad, code: 0 });
+    expect(helm('0123456789abcdef0123456789abcdef01234567').exitCode).toBe(0);
+  });
+});
+
+describe.skipIf(!R || !existsSync(join(R ?? '', 'staging')))('rendered: quote service (staging only)', () => {
+  const docsIn = (env: 'prod' | 'staging', app: string) =>
+    rendered(env).filter((r) => r.app === `${app}.yaml`).flatMap((r) => docsOf(r.text));
+  const quote = () => docsIn('staging', 'nitrite-staging-quote');
+  const deploy = () => quote().find((d) => d.kind === 'Deployment' && d.metadata.name === 'quote');
+
+  test('prod renders no quote service and no Guarantee settings', () => {
+    for (const { app, text } of rendered('prod')) {
+      expect({ app, quoteApp: app.includes('quote') }).toEqual({ app, quoteApp: false });
+      expect({ app, guarantee: /Guarantee/.test(text) }).toEqual({ app, guarantee: false });
+      expect({ app, role: text.includes('quote_ro') || text.includes('snatcherseal.oracle') }).toEqual({ app, role: false });
+    }
+  });
+
+  test('in-cluster only: a ClusterIP Service on 8080, no Ingress', () => {
+    const svc = quote().find((d) => d.kind === 'Service');
+    expect(svc.spec.type).toBe('ClusterIP');
+    expect(svc.spec.ports).toEqual([{ name: 'http', port: 8080, targetPort: 'http' }]);
+    expect(quote().some((d) => d.kind === 'Ingress')).toBe(false);
+  });
+
+  test('pod: non-root, read-only root fs, no SA token; the deploy key reaches ONLY the init container', () => {
+    const spec = deploy().spec.template.spec;
+    expect(spec.securityContext.runAsNonRoot).toBe(true);
+    expect(spec.automountServiceAccountToken).toBe(false);
+    expect(deploy().spec.replicas).toBe(1);
+    for (const c of [...spec.initContainers, ...spec.containers]) {
+      expect({ c: c.name, ro: c.securityContext.readOnlyRootFilesystem, esc: c.securityContext.allowPrivilegeEscalation, drop: c.securityContext.capabilities.drop }).toEqual({ c: c.name, ro: true, esc: false, drop: ['ALL'] });
+      expect(c.securityContext.runAsUser ?? spec.securityContext.runAsUser).not.toBe(0);
+    }
+    const [init] = spec.initContainers;
+    const [main] = spec.containers;
+    expect(init.volumeMounts.map((m: any) => m.name)).toContain('deploy-key');
+    expect(main.volumeMounts.map((m: any) => m.name)).not.toContain('deploy-key');
+    expect(main.volumeMounts.find((m: any) => m.name === 'app').readOnly).toBe(true);
+    expect(JSON.stringify(main.env ?? [])).not.toContain('DEPLOY_KEY');
+    expect(spec.volumes.find((v: any) => v.name === 'deploy-key').secret).toEqual({ secretName: 'quote-deploy-key', defaultMode: 0o440, items: [{ key: 'DEPLOY_KEY', path: 'DEPLOY_KEY' }] });
+    // strict host keys against GitHub's published ones only
+    const ssh = init.env.find((e: any) => e.name === 'GIT_SSH_COMMAND').value;
+    expect(ssh).toContain('StrictHostKeyChecking=yes');
+    expect(ssh).toContain('UserKnownHostsFile=/known-hosts/known_hosts');
+    expect(ssh).toContain('GlobalKnownHostsFile=/dev/null');
+    // /app is a root-owned emptyDir: git needs safe.directory for it (else "dubious ownership")
+    const env = Object.fromEntries(init.env.map((e: any) => [e.name, e.value]));
+    expect([env.GIT_CONFIG_COUNT, env.GIT_CONFIG_KEY_0, env.GIT_CONFIG_VALUE_0]).toEqual(['1', 'safe.directory', '/app']);
+    // a retry (same pod, emptyDirs kept) starts clean, and the key copy never outlives the script
+    expect(init.args[0]).toContain("trap 'rm -f /tmp/deploy_key' EXIT");
+    expect(init.args[0].indexOf('find /app -mindepth 1 -delete')).toBeLessThan(init.args[0].indexOf('git init'));
+    expect(init.args[0].indexOf('find /app -mindepth 1 -delete')).toBeGreaterThan(-1);
+    const kh = quote().find((d) => d.kind === 'ConfigMap' && d.metadata.name === 'quote-known-hosts').data.known_hosts;
+    expect(kh.trim().split('\n').every((l: string) => l.startsWith('github.com '))).toBe(true);
+    expect(main.readinessProbe.httpGet.path).toBe('/readyz');
+    expect(main.livenessProbe.httpGet.path).toBe('/healthz');
+  });
+
+  test('DB: a strictly read-only role on staging zinc-maindb; the URL uses that role on the -rw Service (one instance)', () => {
+    const cluster = docsIn('staging', 'nitrite-staging-data').find((d) => d.kind === 'Cluster' && d.metadata.name === 'zinc-maindb');
+    const roles = cluster.spec.managed.roles;
+    expect(roles).toHaveLength(1);
+    const r = roles[0];
+    expect({ name: r.name, login: r.login, inRoles: r.inRoles, su: r.superuser, db: r.createdb, cr: r.createrole, rep: r.replication, rls: r.bypassrls, pw: r.passwordSecret })
+      .toEqual({ name: 'quote_ro', login: true, inRoles: ['pg_read_all_data'], su: false, db: false, cr: false, rep: false, rls: false, pw: { name: 'quote-maindb-role' } });
+    expect(r.connectionLimit).toBeLessThanOrEqual(5);
+    expect(cluster.spec.instances).toBe(1); // -ro has no endpoints with one instance; revisit the URL if a standby is added
+    const pdb = docsIn('prod', 'nitrite-data').find((d) => d.kind === 'Cluster' && d.metadata.name === 'zinc-maindb');
+    expect(pdb.spec.managed).toBeUndefined();
+    const roleEs = docsIn('staging', 'nitrite-staging-data').find((d) => d.kind === 'ExternalSecret' && d.metadata.name === 'quote-maindb-role');
+    expect(roleEs.spec.target.template.type).toBe('kubernetes.io/basic-auth');
+    expect(roleEs.spec.target.template.data.username).toBe('quote_ro');
+    expect(roleEs.spec.data).toEqual([{ secretKey: 'password', remoteRef: { key: 'quote/DB_PASSWORD' } }]);
+    const es = quote().find((d) => d.kind === 'ExternalSecret' && d.metadata.name === 'quote');
+    expect(es.spec.target.template.data.ZINC_DB_URL).toBe(
+      'postgres://quote_ro:{{ .dbPassword }}@zinc-maindb-rw.nitrite-staging.svc.cluster.local:5432/nitrite-zinc',
+    );
+    expect(es.spec.data).toContainEqual({ secretKey: 'dbPassword', remoteRef: { key: 'quote/DB_PASSWORD' } });
+    // PUBLIC has no CONNECT on nitrite-zinc: a Sync hook grants CONNECT (only) to that role, as the DB owner, before the pod rolls
+    const job = quote().find((d) => d.kind === 'Job' && d.metadata.name === 'quote-db-grant');
+    expect(job.metadata.annotations['argocd.argoproj.io/hook']).toBe('Sync');
+    expect(Number(job.metadata.annotations['argocd.argoproj.io/sync-wave'])).toBeLessThan(0);
+    const c = job.spec.template.spec.containers[0];
+    expect(c.env.find((e: any) => e.name === 'ROLE').value).toBe(r.name);
+    expect(c.env.find((e: any) => e.name === 'PGUSER').valueFrom.secretKeyRef.name).toBe('zinc-maindb-app');
+    expect([...c.args[0].matchAll(/GRANT (\w+)/g)].map((m) => m[1])).toEqual(['CONNECT']);
+  });
+
+  test('zinc (staging): Guarantee Mode Shadow, QuoteUrl = the quote Service; token from the shared parameter', () => {
+    const z = docsIn('staging', 'nitrite-staging-zinc');
+    const settings = z
+      .filter((d) => d.kind === 'ConfigMap' && /^zinc-.*-config$/.test(d.metadata.name))
+      .flatMap((d) => Object.values(d.data ?? {}).map((v) => Bun.YAML.parse(String(v)) as any))
+      .filter((s) => s?.Guarantee);
+    expect(settings.length).toBeGreaterThan(0);
+    const svc = quote().find((d) => d.kind === 'Service');
+    for (const s of settings) {
+      expect(s.Guarantee.Mode).toBe('Shadow');
+      expect(s.Guarantee.QuoteUrl).toBe(`http://${svc.metadata.name}.${STAGING_NS}.svc.cluster.local:${svc.spec.ports[0].port}`);
+      expect(s.Guarantee.QuoteToken).toBeUndefined(); // the token is a secret: env only
+    }
+    const es = z.find((d) => d.kind === 'ExternalSecret' && d.metadata.name === 'zinc');
+    expect(es.spec.data).toContainEqual({ secretKey: 'ATOMI_Guarantee__QuoteToken', remoteRef: { key: 'quote/QUOTE_TOKEN' } });
   });
 });

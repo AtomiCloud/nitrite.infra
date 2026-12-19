@@ -91,10 +91,15 @@ output "derived_secrets" {
   description = "MACHINE secrets for SOPS secrets/derived.sops.yaml (scripts/secrets/writeback.ts). Shape must match secrets/derived.dec.yaml.example."
   sensitive   = true
   value = {
-    for svc in distinct([for g in local.generated : g.derived[0]]) : svc => {
-      for k, g in local.generated : g.derived[1] => local.generated_values[k] if g.derived[0] == svc
+    for svc in distinct([for d in local.generated_all : d[0]]) : svc => {
+      for k, d in local.generated_all : d[1] => local.generated_values[k] if d[0] == svc
     }
   }
+}
+
+output "generated_ssh_public_keys" {
+  description = "PUBLIC halves of the generated SSH keys (not secret), by key. staging:quote/DEPLOY_KEY: add it as a READ-ONLY deploy key on the private quote service repo."
+  value       = { for k, d in data.tls_public_key.generated : k => trimspace(d.public_key_openssh) }
 }
 
 output "prod_ktmb_account" {

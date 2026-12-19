@@ -11,7 +11,7 @@
 #      rebuild or a move reuses the SAME keys (losing the zinc key loses data).
 
 variable "derived_secrets" {
-  description = "MACHINE secrets from SOPS secrets/derived.sops.yaml (TF_VAR_derived_secrets, set by scripts/secrets/tfenv.ts). Empty = use the random values. Shape: {zinc = {encryption_secret, email_token_key, pii_reference_key}, tin = {encryptor_key}, argon = {logto_cookie_secret}} and the same under staging_zinc (plus passport_key_secret, staging only) / staging_tin / staging_argon."
+  description = "MACHINE secrets from SOPS secrets/derived.sops.yaml (TF_VAR_derived_secrets, set by scripts/secrets/tfenv.ts). Empty = use the random values. Shape: {zinc = {encryption_secret, email_token_key, pii_reference_key}, tin = {encryptor_key}, argon = {logto_cookie_secret}} and the same under staging_zinc (plus passport_key_secret, staging only) / staging_tin / staging_argon, plus staging_quote = {quote_token, db_password, deploy_key} (staging only)."
   type        = map(map(string))
   default     = {}
   sensitive   = true
@@ -62,27 +62,52 @@ locals {
     "staging:zinc/ATOMI_Booking__PassportKeySecret" = { length = 64, derived = ["staging_zinc", "passport_key_secret"] }
     "staging:tin/ATOMI_ENCRYPTOR__KEY"              = { length = 32, derived = ["staging_tin", "encryptor_key"] }
     "staging:argon/LOGTO_COOKIE_SECRET"             = { length = 48, derived = ["staging_argon", "logto_cookie_secret"] }
+    # quote: the internal quote service (gitops/charts/quote). STAGING ONLY for now.
+    # QUOTE_TOKEN: the shared X-Quote-Token header. The staging zinc ExternalSecret reads the SAME
+    # parameter as Guarantee:QuoteToken, so both sides always hold one value (rotate it once, then
+    # refresh both Secrets). DB_PASSWORD: its read-only Postgres role quote_ro on staging zinc-maindb.
+    "staging:quote/QUOTE_TOKEN" = { length = 48, derived = ["staging_quote", "quote_token"] }
+    "staging:quote/DB_PASSWORD" = { length = 40, derived = ["staging_quote", "db_password"] }
   }
+
+  # SSH keys (ed25519, tls_private_key): the OpenSSH private key is the secret value.
+  # quote: the read-only GitHub DEPLOY key of the private service repo (its pod clones a pinned
+  # commit at start). Register the public half (output generated_ssh_public_keys) on that repo,
+  # read-only. STAGING ONLY for now.
+  generated_ssh = {
+    "staging:quote/DEPLOY_KEY" = { derived = ["staging_quote", "deploy_key"] }
+  }
+
+  # Every generated key (random + SSH) -> its derived.sops.yaml [namespace, key].
+  generated_all = merge(
+    { for k, g in local.generated : k => g.derived },
+    { for k, g in local.generated_ssh : k => g.derived },
+  )
 
   # SSM name per key ("staging:" -> the staging prefix).
   generated_names = {
-    for k, g in local.generated : k => startswith(k, "staging:") ? "${local.ssm_prefix_staging}/${trimprefix(k, "staging:")}" : "${local.ssm_prefix}/${k}"
+    for k, d in local.generated_all : k => startswith(k, "staging:") ? "${local.ssm_prefix_staging}/${trimprefix(k, "staging:")}" : "${local.ssm_prefix}/${k}"
   }
 
-  # SOPS (derived) value if present, else the random one (first build only:
+  # A fresh value from state: the SSH private key, else the random password.
+  generated_fresh = {
+    for k, d in local.generated_all : k => contains(keys(local.generated_ssh), k) ? tls_private_key.generated[k].private_key_openssh : random_password.generated[k].result
+  }
+
+  # SOPS (derived) value if present, else the fresh one (first build only:
   # see the precondition on aws_ssm_parameter.generated).
   generated_values = {
-    for k, g in local.generated : k => contains(var.rotate_generated_secrets, k) ? random_password.generated[k].result : try(
-      var.derived_secrets[g.derived[0]][g.derived[1]],
-      random_password.generated[k].result,
+    for k, d in local.generated_all : k => contains(var.rotate_generated_secrets, k) ? local.generated_fresh[k] : try(
+      var.derived_secrets[d[0]][d[1]],
+      local.generated_fresh[k],
     )
   }
 
   # Generated keys that ALREADY exist in SSM (names only, never values).
-  generated_in_ssm = [for k, g in local.generated : k if contains(concat(data.aws_ssm_parameters_by_path.existing.names, data.aws_ssm_parameters_by_path.existing_staging.names), local.generated_names[k])]
+  generated_in_ssm = [for k, d in local.generated_all : k if contains(concat(data.aws_ssm_parameters_by_path.existing.names, data.aws_ssm_parameters_by_path.existing_staging.names), local.generated_names[k])]
 
   # Which generated keys are NOT in derived.sops.yaml (names only).
-  derived_missing = [for k, g in local.generated : k if !can(var.derived_secrets[g.derived[0]][g.derived[1]])]
+  derived_missing = [for k, d in local.generated_all : k if !can(var.derived_secrets[d[0]][d[1]])]
   # Missing keys that are NOT being rotated on purpose.
   derived_gaps = [for k in local.derived_missing : k if !contains(var.rotate_generated_secrets, k)]
   # Gaps for keys that are ALREADY live in SSM: their value would come from
@@ -117,8 +142,28 @@ resource "random_password" "generated" {
   }
 }
 
+# SSH key pairs (local.generated_ssh). Same rules as random_password.generated:
+# derived.sops.yaml wins once it holds the key; rotating needs the §3 procedure.
+resource "tls_private_key" "generated" {
+  for_each = local.generated_ssh
+
+  algorithm = "ED25519"
+
+  lifecycle {
+    prevent_destroy = true
+  }
+}
+
+# The PUBLIC half of each SSH key that is really in SSM (derived value or fresh),
+# so it always matches what the pod uses. Not secret: register it as a deploy key.
+data "tls_public_key" "generated" {
+  for_each = local.generated_ssh
+
+  private_key_openssh = local.generated_values[each.key]
+}
+
 resource "aws_ssm_parameter" "generated" {
-  for_each = local.generated
+  for_each = local.generated_all
 
   name  = local.generated_names[each.key]
   type  = "SecureString"

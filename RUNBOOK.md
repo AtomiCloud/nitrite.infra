@@ -1,4 +1,4 @@
-| Add a generated key to the running envs | "Add a generated key" below |
+| Read-only DB role `quote_ro` | CNPG managed role on staging `zinc-maindb` (`gitops/nitrite-staging/data`): `pg_read_all_data`, LOGIN, connection limit 5, nothing else. Password Secret `quote-maindb-role` (ESO). PUBLIC has no CONNECT on `nitrite-zinc`, so the Sync hook Job `quote-db-grant` (wave -1 of the quote app, as the DB owner) grants CONNECT only.| Add a generated key to the running envs | "Add a generated key" below |
 # RUNBOOK — SnatcherSeal starter cluster `raichu-emerald`
 
 Everything is code. The target is: **clean checkout + sops key + AWS creds →
@@ -524,6 +524,56 @@ A new entry in `local.generated` (`terraform/cluster/ssm.tf`) is in neither
 zinc PR 36 also reads `Pii:KnownNetworks` (in `gitops/nitrite/values/zinc.yaml`, both envs):
 the ALB's public subnets, so `X-Forwarded-For` is trusted only from the ALB. After the
 rollout, one staff reveal on staging must log the caller's public IP, not a `10.80.x.x` one.
+
+### Quote service (STAGING ONLY): the internal quote service zinc calls
+
+zinc (`Guarantee:Mode`, staging `Shadow`) calls an internal quote service at
+`http://quote.nitrite-staging.svc.cluster.local:8080` with the header token `Guarantee:QuoteToken`.
+Its code is in a PRIVATE repo, so there is no image to build: app `nitrite-staging-quote`
+(chart `gitops/charts/quote`) runs an init container (pinned `alpine/git`) that clones ONE pinned
+commit (`gitops/nitrite-staging/values/quote.yaml`, full 40-hex SHA) over SSH with a read-only
+deploy key, checking GitHub's published host keys only; then the pinned Bun image runs it.
+In-cluster only (ClusterIP, no Ingress). Prod: nothing (no app, no keys, zinc default `Off`).
+
+| Piece | Where |
+|---|---|
+| Token, DB password, deploy key | terraform generated keys `staging:quote/*` (`ssm.tf`), SOPS `staging_quote.*` |
+| zinc's copy of the token | none: the staging zinc ExternalSecret reads the SAME parameter `quote/QUOTE_TOKEN` |
+| Read-only DB role `quote_ro` | CNPG managed role on staging `zinc-maindb` (`gitops/nitrite-staging/data`): `pg_read_all_data`, LOGIN, connection limit 5, nothing else. Password Secret `quote-maindb-role` (ESO). The service connects through `zinc-maindb-rw` (staging runs ONE instance, so `-ro` has no endpoints; switch to `-ro` if a standby is added) |
+
+First rollout (done once; same order as "Add a generated key"): `scripts/tf cluster plan -var
+allow_new_generated_secrets=true` (expect 6 to add: 2 `random_password`, 1 `tls_private_key`, 3
+`aws_ssm_parameter`, nothing else), apply, `bun scripts/secrets/writeback.ts`, commit
+`secrets/derived.sops.yaml`. Register the public key (`scripts/tf cluster output generated_ssh_public_keys`)
+on the private repo as a **read-only** deploy key. Only then merge the gitops change.
+
+- **Release a new version:** bump `source.commit` in `gitops/nitrite-staging/values/quote.yaml` (reviewed PR).
+  The init container fails (pod stays Init:Error) if the commit is not reachable with the deploy key.
+- **Rotate the token:** `docs/SECRETS.md` §3 with `staging:quote/QUOTE_TOKEN`, then force-sync BOTH
+  ExternalSecrets (`scripts/ss kubectl -n nitrite-staging annotate externalsecret quote zinc force-sync=$(date +%s) --overwrite`;
+  Reloader rolls both). Until both rolled, zinc's calls get 401 and it simply offers no quotes.
+- **Rotate the deploy key** (GitHub allows several deploy keys, so old and new can both be registered).
+  Window: from step 2 until step 3 is done, the NEW key is in SSM (and reaches `quote-deploy-key` within
+  the ESO refresh, up to 1 h) but GitHub does not know it, so any quote pod created then stays in `Init`.
+  Running pods keep serving. Do steps 2 and 3 back to back and do not restart, scale or drain quote pods
+  until step 3 is done:
+  1. Reviewed commit: set `prevent_destroy = false` on `tls_private_key.generated` in `ssm.tf`.
+  2. `TF_VAR_rotate_generated_secrets='["staging:quote/DEPLOY_KEY"]' scripts/tf cluster apply -replace='tls_private_key.generated["staging:quote/DEPLOY_KEY"]'`
+     (only that key; the plan must show nothing else replaced), then `bun scripts/secrets/writeback.ts`.
+  3. Right away: add the NEW public key (`scripts/tf cluster output generated_ssh_public_keys`) as a read-only deploy key.
+  4. Force-sync `quote-deploy-key`, restart `deploy/quote`, check the clone log; only then delete the OLD key on GitHub.
+  5. Restore `prevent_destroy = true`, commit `secrets/` and `ssm.tf`.
+- **Check it** (prints status codes only, never the token or a response body; exits non-zero on failure):
+  ```bash
+  scripts/ss kubectl -n nitrite-staging get deploy/quote externalsecret/quote externalsecret/quote-deploy-key
+  scripts/ss kubectl -n nitrite-staging logs deploy/quote -c clone          # "cloned <sha>"
+  scripts/ss kubectl -n nitrite-staging exec deploy/quote -c quote -- bun -e '
+    const h = { "x-quote-token": process.env.QUOTE_TOKEN };
+    const a = await fetch("http://127.0.0.1:8080/readyz");
+    const b = await fetch("http://127.0.0.1:8080/v1/policy", { headers: h });
+    const ok = a.ok && b.ok && typeof (await b.json()) === "object";
+    console.log("readyz", a.status, "policy", b.status, ok ? "json ok" : "FAILED"); process.exit(ok ? 0 : 1);'
+  ```
 
 ### Email (SES): sign-up codes and notifications
 

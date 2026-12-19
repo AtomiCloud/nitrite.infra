@@ -1,0 +1,10 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "quote.name" . }}-known-hosts
+  labels: {{- include "quote.labels" . | nindent 4 }}
+data:
+  known_hosts: |
+    {{- range .Values.githubHostKeys }}
+    github.com {{ . }}
+    {{- end }}

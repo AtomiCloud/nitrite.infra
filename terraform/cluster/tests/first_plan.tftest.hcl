@@ -23,6 +23,7 @@ mock_provider "aws" {
 }
 mock_provider "cloudflare" {}
 mock_provider "random" {}
+mock_provider "tls" {}
 
 variables {
   cloudflare_dns_token = "test-token-not-real-0123456789"
@@ -46,8 +47,8 @@ run "first_build_plans" {
     error_message = "staging params go under /nitrite-staging/raichu, prod ones stay under /nitrite/raichu"
   }
   assert {
-    condition     = length(aws_ssm_parameter.generated) == 11 && aws_ssm_parameter.generated["staging:zinc/ATOMI_Encryption__Secret"].name == "/nitrite-staging/raichu/zinc/ATOMI_Encryption__Secret" && aws_ssm_parameter.generated["zinc/ATOMI_Encryption__Secret"].name == "/nitrite/raichu/zinc/ATOMI_Encryption__Secret"
-    error_message = "staging has its OWN 6 generated keys (incl. the staging-only multi-slot passport key); the prod keys keep their names (and addresses)"
+    condition     = length(aws_ssm_parameter.generated) == 14 && aws_ssm_parameter.generated["staging:zinc/ATOMI_Encryption__Secret"].name == "/nitrite-staging/raichu/zinc/ATOMI_Encryption__Secret" && aws_ssm_parameter.generated["zinc/ATOMI_Encryption__Secret"].name == "/nitrite/raichu/zinc/ATOMI_Encryption__Secret"
+    error_message = "staging has its OWN 9 generated keys (incl. the staging-only multi-slot passport key and the 3 quote service keys); the prod keys keep their names (and addresses)"
   }
   assert {
     condition     = aws_acm_certificate.brand.domain_name == "snatcherseal.com" && toset(aws_acm_certificate.brand.subject_alternative_names) == toset(["www.snatcherseal.com", "auth.snatcherseal.com", "api.snatcherseal.com"])
@@ -121,6 +122,7 @@ run "rotation_of_one_key_plans" {
       staging_zinc  = { encryption_secret = "e0000000000000000000000000000000", email_token_key = "f0000000000000000000000000000000", pii_reference_key = "q000000000000000000000000000000000000000000000000000000000000000", passport_key_secret = "k000000000000000000000000000000000000000000000000000000000000000" }
       staging_tin   = { encryptor_key = "g0000000000000000000000000000000" }
       staging_argon = { logto_cookie_secret = "h00000000000000000000000000000000000000000000000" }
+      staging_quote = { quote_token = "t00000000000000000000000000000000000000000000000", db_password = "w000000000000000000000000000000000000000", deploy_key = "not-a-real-key" }
     }
   }
 }
@@ -148,6 +150,7 @@ run "restore_with_derived_plans" {
       staging_zinc  = { encryption_secret = "e0000000000000000000000000000000", email_token_key = "f0000000000000000000000000000000", pii_reference_key = "q000000000000000000000000000000000000000000000000000000000000000", passport_key_secret = "k000000000000000000000000000000000000000000000000000000000000000" }
       staging_tin   = { encryptor_key = "g0000000000000000000000000000000" }
       staging_argon = { logto_cookie_secret = "h00000000000000000000000000000000000000000000000" }
+      staging_quote = { quote_token = "t00000000000000000000000000000000000000000000000", db_password = "w000000000000000000000000000000000000000", deploy_key = "not-a-real-key" }
     }
   }
 }
@@ -541,5 +544,119 @@ run "adding_staging_passport_key_with_the_flag_keeps_live_keys" {
   assert {
     condition     = random_password.generated["staging:zinc/ATOMI_Booking__PassportKeySecret"].length >= 64
     error_message = "Booking:PassportKeySecret needs >= 32 random bytes (64 alphanumerics)"
+  }
+}
+
+# Internal quote service (gitops/charts/quote), STAGING ONLY: its token, DB password and
+# deploy key added to the RUNNING envs. derived.sops.yaml and SSM hold every older key.
+run "adding_staging_quote_keys_needs_the_explicit_flag" {
+  command = plan
+  variables {
+    derived_secrets = {
+      zinc          = { encryption_secret = "a0000000000000000000000000000000", email_token_key = "b0000000000000000000000000000000", pii_reference_key = "p000000000000000000000000000000000000000000000000000000000000000" }
+      tin           = { encryptor_key = "c0000000000000000000000000000000" }
+      argon         = { logto_cookie_secret = "d00000000000000000000000000000000000000000000000" }
+      staging_zinc  = { encryption_secret = "e0000000000000000000000000000000", email_token_key = "f0000000000000000000000000000000", pii_reference_key = "q000000000000000000000000000000000000000000000000000000000000000", passport_key_secret = "k000000000000000000000000000000000000000000000000000000000000000" }
+      staging_tin   = { encryptor_key = "g0000000000000000000000000000000" }
+      staging_argon = { logto_cookie_secret = "h00000000000000000000000000000000000000000000000" }
+    }
+  }
+  override_data {
+    target = data.aws_ssm_parameters_by_path.existing
+    values = { names = ["/nitrite/raichu/zinc/ATOMI_Encryption__Secret", "/nitrite/raichu/zinc/ATOMI_Payment__Card__EmailTokenKey", "/nitrite/raichu/zinc/ATOMI_Pii__ReferenceKey", "/nitrite/raichu/tin/ATOMI_ENCRYPTOR__KEY", "/nitrite/raichu/argon/LOGTO_COOKIE_SECRET"] }
+  }
+  override_data {
+    target = data.aws_ssm_parameters_by_path.existing_staging
+    values = { names = ["/nitrite-staging/raichu/zinc/ATOMI_Encryption__Secret", "/nitrite-staging/raichu/zinc/ATOMI_Payment__Card__EmailTokenKey", "/nitrite-staging/raichu/zinc/ATOMI_Pii__ReferenceKey", "/nitrite-staging/raichu/zinc/ATOMI_Booking__PassportKeySecret", "/nitrite-staging/raichu/tin/ATOMI_ENCRYPTOR__KEY", "/nitrite-staging/raichu/argon/LOGTO_COOKIE_SECRET"] }
+  }
+  expect_failures = [aws_ssm_parameter.generated]
+}
+
+run "adding_staging_quote_keys_with_the_flag_keeps_live_keys" {
+  command = plan
+  variables {
+    allow_new_generated_secrets = true
+    derived_secrets = {
+      zinc          = { encryption_secret = "a0000000000000000000000000000000", email_token_key = "b0000000000000000000000000000000", pii_reference_key = "p000000000000000000000000000000000000000000000000000000000000000" }
+      tin           = { encryptor_key = "c0000000000000000000000000000000" }
+      argon         = { logto_cookie_secret = "d00000000000000000000000000000000000000000000000" }
+      staging_zinc  = { encryption_secret = "e0000000000000000000000000000000", email_token_key = "f0000000000000000000000000000000", pii_reference_key = "q000000000000000000000000000000000000000000000000000000000000000", passport_key_secret = "k000000000000000000000000000000000000000000000000000000000000000" }
+      staging_tin   = { encryptor_key = "g0000000000000000000000000000000" }
+      staging_argon = { logto_cookie_secret = "h00000000000000000000000000000000000000000000000" }
+    }
+  }
+  override_data {
+    target = data.aws_ssm_parameters_by_path.existing
+    values = { names = ["/nitrite/raichu/zinc/ATOMI_Encryption__Secret", "/nitrite/raichu/zinc/ATOMI_Payment__Card__EmailTokenKey", "/nitrite/raichu/zinc/ATOMI_Pii__ReferenceKey", "/nitrite/raichu/tin/ATOMI_ENCRYPTOR__KEY", "/nitrite/raichu/argon/LOGTO_COOKIE_SECRET"] }
+  }
+  override_data {
+    target = data.aws_ssm_parameters_by_path.existing_staging
+    values = { names = ["/nitrite-staging/raichu/zinc/ATOMI_Encryption__Secret", "/nitrite-staging/raichu/zinc/ATOMI_Payment__Card__EmailTokenKey", "/nitrite-staging/raichu/zinc/ATOMI_Pii__ReferenceKey", "/nitrite-staging/raichu/zinc/ATOMI_Booking__PassportKeySecret", "/nitrite-staging/raichu/tin/ATOMI_ENCRYPTOR__KEY", "/nitrite-staging/raichu/argon/LOGTO_COOKIE_SECRET"] }
+  }
+  assert {
+    condition     = nonsensitive(aws_ssm_parameter.generated["staging:zinc/ATOMI_Booking__PassportKeySecret"].value) == "k000000000000000000000000000000000000000000000000000000000000000" && nonsensitive(aws_ssm_parameter.generated["zinc/ATOMI_Encryption__Secret"].value) == "a0000000000000000000000000000000"
+    error_message = "live keys must come from derived.sops.yaml, never a new value"
+  }
+  assert {
+    condition = (
+      aws_ssm_parameter.generated["staging:quote/QUOTE_TOKEN"].name == "/nitrite-staging/raichu/quote/QUOTE_TOKEN" &&
+      aws_ssm_parameter.generated["staging:quote/DB_PASSWORD"].name == "/nitrite-staging/raichu/quote/DB_PASSWORD" &&
+      aws_ssm_parameter.generated["staging:quote/DEPLOY_KEY"].name == "/nitrite-staging/raichu/quote/DEPLOY_KEY" &&
+      length([for k in keys(aws_ssm_parameter.generated) : k if strcontains(k, "quote/")]) == 3 &&
+      length([for k in keys(aws_ssm_parameter.generated) : k if strcontains(k, "quote/") && !startswith(k, "staging:")]) == 0
+    )
+    error_message = "the quote keys land in the STAGING tree only (token, DB password, deploy key); prod has none"
+  }
+  assert {
+    condition     = tls_private_key.generated["staging:quote/DEPLOY_KEY"].algorithm == "ED25519" && random_password.generated["staging:quote/QUOTE_TOKEN"].length >= 48 && random_password.generated["staging:quote/QUOTE_TOKEN"].special == false && random_password.generated["staging:quote/DB_PASSWORD"].special == false
+    error_message = "ed25519 deploy key; token >= 48 alphanumerics; no special chars (the DB password goes into a postgres:// URL)"
+  }
+}
+
+# The SSH deploy key is guarded like every generated key: live in SSM but missing from
+# derived.sops.yaml = refused (even with the flag); a named rotation takes the fresh key.
+run "live_quote_deploy_key_missing_from_derived_fails" {
+  command = plan
+  variables {
+    allow_new_generated_secrets = true
+    derived_secrets = {
+      zinc          = { encryption_secret = "a0000000000000000000000000000000", email_token_key = "b0000000000000000000000000000000", pii_reference_key = "p000000000000000000000000000000000000000000000000000000000000000" }
+      tin           = { encryptor_key = "c0000000000000000000000000000000" }
+      argon         = { logto_cookie_secret = "d00000000000000000000000000000000000000000000000" }
+      staging_zinc  = { encryption_secret = "e0000000000000000000000000000000", email_token_key = "f0000000000000000000000000000000", pii_reference_key = "q000000000000000000000000000000000000000000000000000000000000000", passport_key_secret = "k000000000000000000000000000000000000000000000000000000000000000" }
+      staging_tin   = { encryptor_key = "g0000000000000000000000000000000" }
+      staging_argon = { logto_cookie_secret = "h00000000000000000000000000000000000000000000000" }
+      staging_quote = { quote_token = "t00000000000000000000000000000000000000000000000", db_password = "w000000000000000000000000000000000000000" }
+    }
+  }
+  override_data {
+    target = data.aws_ssm_parameters_by_path.existing_staging
+    values = { names = ["/nitrite-staging/raichu/quote/DEPLOY_KEY"] }
+  }
+  expect_failures = [aws_ssm_parameter.generated]
+}
+
+run "rotating_the_quote_deploy_key_takes_the_fresh_key" {
+  command = plan
+  variables {
+    rotate_generated_secrets = ["staging:quote/DEPLOY_KEY"]
+    derived_secrets = {
+      zinc          = { encryption_secret = "a0000000000000000000000000000000", email_token_key = "b0000000000000000000000000000000", pii_reference_key = "p000000000000000000000000000000000000000000000000000000000000000" }
+      tin           = { encryptor_key = "c0000000000000000000000000000000" }
+      argon         = { logto_cookie_secret = "d00000000000000000000000000000000000000000000000" }
+      staging_zinc  = { encryption_secret = "e0000000000000000000000000000000", email_token_key = "f0000000000000000000000000000000", pii_reference_key = "q000000000000000000000000000000000000000000000000000000000000000", passport_key_secret = "k000000000000000000000000000000000000000000000000000000000000000" }
+      staging_tin   = { encryptor_key = "g0000000000000000000000000000000" }
+      staging_argon = { logto_cookie_secret = "h00000000000000000000000000000000000000000000000" }
+      staging_quote = { quote_token = "t00000000000000000000000000000000000000000000000", db_password = "w000000000000000000000000000000000000000", deploy_key = "old-key-from-derived" }
+    }
+  }
+  override_resource {
+    target          = tls_private_key.generated
+    values          = { private_key_openssh = "fresh-key-from-state" }
+    override_during = plan
+  }
+  assert {
+    condition     = nonsensitive(aws_ssm_parameter.generated["staging:quote/DEPLOY_KEY"].value) == "fresh-key-from-state" && nonsensitive(aws_ssm_parameter.generated["staging:quote/QUOTE_TOKEN"].value) == "t00000000000000000000000000000000000000000000000"
+    error_message = "a named rotation takes the fresh SSH key; every other key keeps its derived value"
   }
 }

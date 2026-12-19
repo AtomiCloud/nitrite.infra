@@ -10,6 +10,10 @@ terraform {
       source  = "hashicorp/random"
       version = "~> 3.7"
     }
+    tls = {
+      source  = "hashicorp/tls"
+      version = "~> 4.1"
+    }
     cloudflare = {
       source  = "cloudflare/cloudflare"
       version = "~> 5.30"
