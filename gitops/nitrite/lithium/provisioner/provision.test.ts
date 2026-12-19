@@ -52,6 +52,7 @@ class FakeLogto {
   connectors: any[] = [];
   sesWorks = true; // the connector test route: false = SES rejects (unverified domain, bad key)
   tests: any[] = [];
+  hideSocial = new Set<string>(); // test seam: a connector Logto does not see (yet) for this target
   // Logto OSS seed: open registration, Logto's own colour
   // as Logto 1.46 ships (GET /api/sign-in-exp on a fresh tenant)
   sie: any = {
@@ -178,13 +179,13 @@ class FakeLogto {
       if (body.signUp?.secondaryIdentifiers?.some((x: any) => x.identifier === 'email') && !this.connectors.some((c) => c.type === 'Email')) {
         return json({ code: 'sign_in_experiences.enabled_connector_not_found' }, 400);
       }
-      // ... and a social target without its connector
-      for (const t of body.socialSignInConnectorTargets ?? []) {
-        if (!this.connectors.some((c) => c.type === 'Social' && c.connectorId.replace(/-universal$/, '') === t)) {
-          return json({ code: 'sign_in_experiences.enabled_connector_not_found' }, 400);
-        }
+      // ... and, like the real PATCH /sign-in-exp, a social target without a connector is
+      // DROPPED silently (200, no error): the provisioner must read the result back
+      const sieBody = { ...body };
+      if (body.socialSignInConnectorTargets) {
+        sieBody.socialSignInConnectorTargets = body.socialSignInConnectorTargets.filter((t: string) => !this.hideSocial.has(t) && this.connectors.some((c) => c.type === 'Social' && c.connectorId.replace(/-universal$/, '') === t));
       }
-      Object.assign(this.sie, body);
+      Object.assign(this.sie, sieBody);
       return json(this.sie);
     }
     if ((m = path.match(/^\/applications\/([^/]+)\/sign-in-experience$/))) {
@@ -946,12 +947,18 @@ describe('Google sign-in (GOOGLE=on)', () => {
   test('other social targets stay, in order; google is appended once', async () => {
     const f = new FakeLogto();
     f.sie.socialSignInConnectorTargets = ['github'];
-    f.sie.socialSignIn = { somethingElse: 1 };
+    f.sie.socialSignIn = { skipRequiredIdentifiers: true };
     // the real Logto refuses a target without its connector: it is there
     f.connectors.push({ id: 'gh', connectorId: 'github-universal', type: 'Social', config: {} });
     await run(f);
     expect(f.sie.socialSignInConnectorTargets).toEqual(['github', 'google']);
-    expect(f.sie.socialSignIn).toEqual({ somethingElse: 1, automaticAccountLinking: true });
+    expect(f.sie.socialSignIn).toEqual({ skipRequiredIdentifiers: true, automaticAccountLinking: true });
+  });
+
+  test('Logto silently dropping the social target is NOT a green run', async () => {
+    const f = new FakeLogto();
+    f.hideSocial.add('google');
+    await expect(run(f)).rejects.toThrow(/did not keep Google on the sign-in page/);
   });
 
   test('a Google connector made by hand (random id = wrong callback) is refused, never replaced', async () => {

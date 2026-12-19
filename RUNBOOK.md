@@ -643,11 +643,26 @@ A new Google user on prod still has to finish the mandatory profile Logto asks f
 
 Merging the staging PR BEFORE step 3 makes the staging provisioner fail closed on every sync (Logto
 and the app creds stay as they were; no outage) until the client is in SSM.
-Rotate the client secret: new secret in Google, `fy secret set`, steps 2-3, then
-`scripts/ss kubectl -n <ns> annotate externalsecret lithium-google force-sync=$(date +%s) --overwrite`
-and sync `<app>-lithium` (log: `updated Google connector (config)`).
-Turn it off: remove the connector in the console (Connectors → Social), the Google entry from
-Sign-in experience → Social sign-in, then `GOOGLE` unset; `off` by itself never removes anything.
+**Account linking trust (owner decision):** a Google sign-in whose email Google marks `email_verified`
+signs in as the existing account with that email, but only when EXACTLY ONE such account exists
+(Logto's rule). For `@gmail.com` Google is the authority on the address; for other domains it
+vouches for a mailbox check that may be old, so a recycled address could in theory reach the old
+owner's account. Our own side is strict: every account's email is verified by code (`EMAIL=ses`).
+The safer alternative is Logto's manual mode (the user must first sign in to the existing account,
+then Google is linked): change `automaticAccountLinking` to `false` in `provision.ts` (the
+provisioner re-asserts it on every sync, so a console toggle does not stick).
+
+Rotate the client secret (ONE client serves both envs, so do not revoke the old secret early):
+1. Google console: ADD a second client secret (do not delete the old one yet).
+2. `fy secret set SNATCHERSEAL_GOOGLE_CLIENT_SECRET`, then steps 2-3 above.
+3. In EACH env: `scripts/ss kubectl -n <ns> annotate externalsecret lithium-google force-sync=$(date +%s) --overwrite`,
+   wait for Ready, sync `<app>-lithium`; log `updated Google connector (config)`.
+4. Only when both envs logged that: delete the old secret in Google.
+
+Turn it off (ORDER matters: while `GOOGLE=on` every sync recreates the connector):
+1. Set `GOOGLE` to off (or remove it) in git, sync `<app>-lithium` (off touches nothing).
+2. Console: Connectors → Social → delete Google; Sign-in experience → Social sign-in: remove Google
+   and set "Automatic account linking" back to what you want.
 
 ### KTMB blocks AWS IPs (contingency, D9)
 

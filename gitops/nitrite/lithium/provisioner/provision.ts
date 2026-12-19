@@ -780,7 +780,16 @@ export async function reconcile(api: Logto, want: Desired, log: Log, now = Date.
   if (Object.entries(want.experience.branding).some(([k, v]) => b[k] !== v)) sPatch.branding = want.experience.branding;
   if (sie.customCss !== want.experience.customCss) sPatch.customCss = want.experience.customCss;
   if (Object.keys(sPatch).length > 0) {
-    await api.req('PATCH', '/sign-in-exp', sPatch);
+    const saved = await api.req('PATCH', '/sign-in-exp', sPatch);
+    // Logto SILENTLY drops a social target whose connector it does not see (no error), so a
+    // green PATCH is not proof: read the saved settings back, or the sync would be green
+    // with Google not on the sign-in page.
+    if (want.google) {
+      const kept: string[] = saved?.socialSignInConnectorTargets ?? [];
+      if (!kept.includes(want.google.target) || saved?.socialSignIn?.automaticAccountLinking !== true) {
+        throw new Error('Logto did not keep Google on the sign-in page / account linking (connector missing or not seen?): rerun after checking Connectors in the console');
+      }
+    }
     log(`sign-in experience: set ${Object.keys(sPatch).join(', ')}${sPatch.signInMode ? ` (mode ${sPatch.signInMode})` : ''}`);
   }
 
