@@ -8,11 +8,7 @@
 # with EMAIL unset = off). connector = the SES connector only (no user change);
 # the email becomes mandatory (EMAIL ses) by its own PR, after the SES domain is
 # verified and the staging users' addresses are verified in the SES sandbox.
-# ZINC_APP: staging only, like EMAIL. "on" = the zinc-user-delete role + the
-# nitrite-zinc M2M app (zinc deletes an erased user's Logto account) and the
-# ZINC_CLIENT_* keys in nitrite-logto-apps. Prod leaves it unset = off: no role,
-# no app, no new key, so prod's Logto and Secret do not change until the owner
-# approves the staging batch (then the prod PR sets it on).
+# ZINC_APP: "on" in the base (both envs) since the owner approved the staging batch.
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 namespace: nitrite-staging
@@ -39,7 +35,6 @@ patches:
                   - { name: API_RESOURCE, value: https://api.staging.snatcherseal.com }
                   - { name: SITE_URL, value: https://staging.snatcherseal.com }
                   - { name: SIGN_IN_MODE, value: SignIn } # staging: sign-up closed
-                  - { name: ZINC_APP, value: "on" } # staging: nitrite-zinc (prod: unset = off)
                   # EMAIL sign-up (RUNBOOK "Email (SES)"): off | connector | ses. Both
                   # non-off modes test-send through SES first (EMAIL_TEST_TO, default the
                   # SES mailbox simulator) and FAIL the run if SES or the key is not ready.
@@ -49,16 +44,3 @@ patches:
                   - { name: EMAIL_FROM_NAME, value: SnatcherSeal Staging }
                   - { name: SES_ACCESS_KEY_ID, valueFrom: { secretKeyRef: { name: lithium-email, key: SES_ACCESS_KEY_ID, optional: true } } }
                   - { name: SES_SECRET_ACCESS_KEY, valueFrom: { secretKeyRef: { name: lithium-email, key: SES_SECRET_ACCESS_KEY, optional: true } } }
-  # the seed hook must know the ZINC_CLIENT_* keys too (it adds them as "__UNSET__")
-  - target: { kind: Job, name: lithium-logto-apps-seed }
-    patch: |-
-      apiVersion: batch/v1
-      kind: Job
-      metadata: { name: lithium-logto-apps-seed }
-      spec:
-        template:
-          spec:
-            containers:
-              - name: seed
-                env:
-                  - { name: ZINC_APP, value: "on" }
