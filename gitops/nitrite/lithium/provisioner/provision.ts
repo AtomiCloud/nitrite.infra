@@ -904,7 +904,9 @@ export async function reconcile(api: Logto, want: Desired, log: Log, now = Date.
   if (email) {
     const { other, cur } = await emailState();
     if (!cur || canon(cur.config) !== canon(email.connector.config)) {
-      if (!tested) await testSend(); // state moved since step 0: still never write untested
+      // Logto changed since step 0 (another writer): never write an untested config, and never run the
+      // test after the other writes. Nothing email-related was written; the rerun starts clean.
+      if (!tested) throw new Error('the email connector changed in Logto while reconciling: nothing was written for it, rerun');
       if (!cur) {
         await api.req('POST', '/connectors', { connectorId: email.connector.connectorId, config: email.connector.config });
         log(other ? `replaced email connector ${other.connectorId} with ${email.connector.connectorId}` : `created email connector ${email.connector.connectorId}`);
@@ -951,16 +953,26 @@ export async function reconcile(api: Logto, want: Desired, log: Log, now = Date.
   // 6. sign-in experience (tenant-wide): who may sign up, the brand colour, logo,
   //    favicon and CSS, the terms a new user must accept and (EMAIL=ses) the
   //    sign-up/sign-in methods. Only differing fields are patched.
-  const sPatch: Json = { ...methods };
-  if (sie.signInMode !== want.experience.signInMode) sPatch.signInMode = want.experience.signInMode;
-  const c = sie.color ?? {};
+  // read again: the settings may have moved since step 0; a method change that was NOT test-sent
+  // in step 0 is never applied late (rerun instead)
+  const sie2 = email ? await api.req('GET', '/sign-in-exp') : sie;
+  const methods2: Json = {};
+  if (email?.enforce) {
+    for (const k of ['signUp', 'signIn', 'forgotPasswordMethods'] as const) if (canon(sie2[k]) !== canon(email[k])) methods2[k] = email[k];
+  }
+  if (Object.keys(methods2).length > 0 && !tested) {
+    throw new Error('the sign-in experience changed in Logto while reconciling: sign-up methods were NOT changed, rerun');
+  }
+  const sPatch: Json = { ...methods2 };
+  if (sie2.signInMode !== want.experience.signInMode) sPatch.signInMode = want.experience.signInMode;
+  const c = sie2.color ?? {};
   if (Object.entries(want.experience.color).some(([k, v]) => String(c[k]).toLowerCase() !== String(v).toLowerCase())) {
     sPatch.color = want.experience.color;
   }
-  for (const [k, v] of Object.entries(want.experience.terms)) if (sie[k] !== v) sPatch[k] = v;
-  const b = sie.branding ?? {};
+  for (const [k, v] of Object.entries(want.experience.terms)) if (sie2[k] !== v) sPatch[k] = v;
+  const b = sie2.branding ?? {};
   if (Object.entries(want.experience.branding).some(([k, v]) => b[k] !== v)) sPatch.branding = want.experience.branding;
-  if (sie.customCss !== want.experience.customCss) sPatch.customCss = want.experience.customCss;
+  if (sie2.customCss !== want.experience.customCss) sPatch.customCss = want.experience.customCss;
   if (Object.keys(sPatch).length > 0) {
     const saved = await api.req('PATCH', '/sign-in-exp', sPatch);
     // Logto SILENTLY drops a social target whose connector it does not see (no error), so a

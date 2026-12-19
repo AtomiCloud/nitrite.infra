@@ -1207,6 +1207,34 @@ describe('email sign-up via SMTP (EMAIL=smtp | EMAIL=connector + EMAIL_PROVIDER=
     expect(f.writes().filter((x) => x.path === '/connectors' || x.path === '/sign-in-exp')).toEqual([]);
   });
 
+  test('Logto changes under us after the preflight: an UNTESTED connector or sign-up change is never written late', async () => {
+    const only = desired('https://api.snatcherseal.com', 'https://snatcherseal.com', 'SignInAndRegister', { ...SMTP, enforce: false });
+    // 1. connector config changed by someone else between the preflight read and the write
+    let f = new FakeLogto();
+    await run(f, only);
+    f.calls = [];
+    f.tests = [];
+    let orig = f.fetch;
+    f.fetch = (async (url: string, init: any) => {
+      if (String(url).includes('/roles?') && init?.method === 'GET') f.connectors[0].config = { ...f.connectors[0].config, host: 'other.example.test' };
+      return orig(url, init);
+    }) as any;
+    await expect(run(f, only)).rejects.toThrow(/email connector changed in Logto while reconciling.*rerun/);
+    expect(f.writes().filter((x) => x.path.startsWith('/connectors'))).toEqual([]);
+    expect(f.tests).toEqual([]);
+    // 2. sign-up methods changed by someone else (verification switched off) between the preflight and the sign-in patch
+    f = new FakeLogto();
+    await run(f);
+    f.calls = [];
+    orig = f.fetch;
+    f.fetch = (async (url: string, init: any) => {
+      if (String(url).includes('/configs/jwt-customizer/') && init?.method === 'GET') f.sie.signUp = { identifiers: ['username'], password: true, verify: false };
+      return orig(url, init);
+    }) as any;
+    await expect(run(f)).rejects.toThrow(/sign-in experience changed in Logto while reconciling.*NOT changed/);
+    expect(f.writes().filter((x) => x.path === '/sign-in-exp')).toEqual([]);
+  });
+
   test('test send fails: the run FAILS, Logto is left exactly as it was (no connector, no sign-up change)', async () => {
     const f = new FakeLogto();
     f.sesWorks = false;
