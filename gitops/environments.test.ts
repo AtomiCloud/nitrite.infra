@@ -550,6 +550,18 @@ describe.skipIf(!R || !existsSync(join(R ?? '', 'staging')))('rendered envs', ()
     expect(prodEs.filter((d: any) => JSON.stringify(d).includes('ZINC_CLIENT_')).map((d: any) => d.metadata.name)).toEqual([]);
   });
 
+  // lighter hosted sign-in page (slow networks): staging first, prod classic until the owner approves the batch.
+  test('SIGN_IN_ASSETS: light for the staging provisioner, absent in prod (= classic: sign-in page unchanged)', () => {
+    const job = (env: 'prod' | 'staging') =>
+      rendered(env)
+        .filter((r) => r.app.endsWith('-lithium.yaml'))
+        .flatMap((r) => docsOf(r.text))
+        .find((d: any) => d?.kind === 'Job' && d.metadata.name === 'lithium-provisioner');
+    const value = (env: 'prod' | 'staging') =>
+      job(env).spec.template.spec.containers[0].env.find((e: any) => e.name === 'SIGN_IN_ASSETS')?.value;
+    expect({ prod: value('prod'), staging: value('staging') }).toEqual({ prod: undefined, staging: 'light' });
+  });
+
   test('every namespaced object sits in its env namespace', () => {
     for (const [env, ns] of [['prod', PROD_NS], ['staging', STAGING_NS]] as const) {
       for (const { app, text } of rendered(env)) {
