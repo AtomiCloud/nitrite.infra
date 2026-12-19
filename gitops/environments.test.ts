@@ -526,6 +526,18 @@ describe.skipIf(!R || !existsSync(join(R ?? '', 'staging')))('rendered envs', ()
     expect(prodEs.filter((d: any) => JSON.stringify(d).includes('ZINC_CLIENT_')).map((d: any) => d.metadata.name)).toEqual([]);
   });
 
+  // Cloudflare proxy (Brotli + edge cache) for the site: staging first, prod DNS-only until the owner's batch.
+  test('the staging site is Cloudflare-proxied; no prod ingress is', () => {
+    const ingresses = (env: 'prod' | 'staging') =>
+      rendered(env).flatMap((r) => docsOf(r.text)).filter((d: any) => d?.kind === 'Ingress');
+    const proxied = (env: 'prod' | 'staging') =>
+      ingresses(env)
+        .filter((d: any) => d.metadata.annotations?.['external-dns.alpha.kubernetes.io/cloudflare-proxied'] === 'true')
+        .flatMap((d: any) => d.spec.rules.map((r: any) => r.host));
+    expect(ingresses('prod').length).toBeGreaterThan(0);
+    expect({ prod: proxied('prod'), staging: proxied('staging') }).toEqual({ prod: [], staging: ['staging.snatcherseal.com'] });
+  });
+
   test('every namespaced object sits in its env namespace', () => {
     for (const [env, ns] of [['prod', PROD_NS], ['staging', STAGING_NS]] as const) {
       for (const { app, text } of rendered(env)) {

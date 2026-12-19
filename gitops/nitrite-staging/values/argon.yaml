@@ -17,3 +17,12 @@ ingress:
   redirect: # no www for staging
     to: ""
     hosts: []
+  annotations:
+    # Slow networks (nitrite.argon docs/perf/slow-network.md): staging.snatcherseal.com goes through
+    # Cloudflare (orange cloud, D-DNS "orange-cloud later is one annotation"). Cloudflare then serves
+    # Brotli (Next only gzips) and caches the immutable /_next/static files and /brand art at its
+    # Singapore edge; HTML is not cached (argon sends no-store). Merged into the base annotations.
+    # NEEDS zone snatcherseal.com SSL/TLS mode "Full (strict)" (the ALB has the ACM cert): with
+    # "Flexible" Cloudflare would call the ALB on :80 and its HTTPS redirect would loop.
+    # Prod (gitops/nitrite/values/argon.yaml) stays DNS-only until the owner's batch.
+    external-dns.alpha.kubernetes.io/cloudflare-proxied: "true"
