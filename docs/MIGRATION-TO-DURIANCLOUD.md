@@ -275,8 +275,10 @@ Pending work below is not a claim about what is deployed.
 ### Email: SES identity, credentials and DNS
 
 Staging SES and the Logto connector are merged
-([SES change](https://github.com/AtomiCloud/nitrite.infra/pull/64)). Production email
-is still a [draft](https://github.com/AtomiCloud/nitrite.infra/pull/67).
+([SES change](https://github.com/AtomiCloud/nitrite.infra/pull/64)); staging now
+requires verified email (`EMAIL=ses`,
+[enforcement change](https://github.com/AtomiCloud/nitrite.infra/pull/76)).
+Production email is still a [draft](https://github.com/AtomiCloud/nitrite.infra/pull/67).
 Sources: `terraform/cluster/ses.tf`,
 `gitops/nitrite-staging/lithium/email-externalsecret.yaml`,
 `gitops/nitrite/lithium/provisioner/provision.ts`, RUNBOOK "Email (SES)" and
