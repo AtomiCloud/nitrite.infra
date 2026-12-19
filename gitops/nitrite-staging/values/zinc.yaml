@@ -30,6 +30,14 @@ appSettings: &settings
   Booking:
     MultiTripSubmitEnabled: true
     MaxLinesPerSubmit: 10
+    # Multi-slot booking (several acceptable times on one trip; docs/plans/multi-slot-booking.md in nitrite.zinc)
+    # ON in staging only; prod renders nothing (zinc default: off). zinc refuses to start with these on unless
+    # SlotAwareBuyerConfirmed is true, which is set here only because the slot-aware tin release is deployed below.
+    # Admission also needs the database passport guard turned on by an admin after the PassportKey backfill (runbook).
+    MultiSlotEnabled: true
+    PartyTogetherEnabled: true
+    MaxSlotsPerLine: 3
+    SlotAwareBuyerConfirmed: true
   # Customer email (receipts, refunds, card notices) ON in staging only, over AWS
   # SES (Pod Identity role zinc_api_staging may only ses:SendEmail From
   # noreply@snatcherseal.com = Brand:SenderEmail from the base). SES is in its
