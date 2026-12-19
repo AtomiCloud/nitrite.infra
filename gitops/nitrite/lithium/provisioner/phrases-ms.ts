@@ -81,7 +81,7 @@ export const MS_PHRASES = {
     switch_account: 'Tukar akaun',
     or: 'atau',
     and: 'dan',
-    enter_passcode: 'Kod pengesahan telah dihantar ke {{address}} {{target}} anda',
+    enter_passcode: 'Kami telah menghantar kod pengesahan ke {{address}} anda ({{target}}).',
     passcode_sent: 'Kod pengesahan telah dihantar semula',
     resend_after_seconds: 'Belum terima? Hantar semula selepas <span>{{seconds}}</span> saat',
     resend_passcode: 'Belum terima? <a>Hantar semula kod pengesahan</a>',

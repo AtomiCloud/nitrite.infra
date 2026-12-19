@@ -238,8 +238,8 @@ body.desktop .logto_main-content {
 /* argon's chunky primary button: hard offset shadow, pressed on click */
 button[type=submit] { box-shadow: 3px 3px 0 0 var(--color-type-primary); }
 button[type=submit]:active { transform: translate(2px, 2px); box-shadow: 1px 1px 0 0 var(--color-type-primary); }
-/* dark: the brand fill is light (#C5CAD3, argon's dark "sea"), so its text is ink, as on the site */
-html[data-theme=dark] button[class*="_primary"]:not(:disabled) { color: #0b1a3a; }`;
+/* dark: the brand fill is light (#C5CAD3, argon's dark "sea"), so its text is ink, as on the site; a busy (Shimmer) button is disabled but keeps that fill, so it keeps the ink */
+html[data-theme=dark] button[class*="_primary"]:is(:not(:disabled), [aria-busy="true"]) { color: #0b1a3a; }`;
 
 // SIGN_IN_ASSETS=light: the same look, without the render-blocking @import. An @import in the page's <style> holds
 // the first paint until fonts.googleapis.com answers (a new DNS + TLS connection, ~2 s on a slow phone network).
