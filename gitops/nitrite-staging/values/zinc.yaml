@@ -25,6 +25,12 @@ appSettings: &settings
       Require3ds: true
       # Card checkout ON in staging only (Airwallex DEMO sandbox); prod stays false.
       BookingsEnabled: true
+    # PayNow (refund profile, pay at Buy by QR, automatic PayNow refunds) ON in staging
+    # only (Airwallex DEMO sandbox); prod stays off (the ES env pins it false there).
+    PayNow:
+      Enabled: true
+      BookingsEnabled: true
+      AutoRefundEnabled: true
   # Customer email (receipts, refunds, card notices) ON in staging only, over AWS
   # SES (Pod Identity role zinc_api_staging may only ses:SendEmail From
   # noreply@snatcherseal.com = Brand:SenderEmail from the base). SES is in its

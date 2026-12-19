@@ -490,6 +490,50 @@ describe.skipIf(!R || !existsSync(join(R ?? '', 'staging')))('rendered envs', ()
     expect(zincFlags('staging').allowLive.some(truthy)).toBe(false);
   });
 
+  // zinc Payment:PayNow:{Enabled,BookingsEnabled,AutoRefundEnabled}. Staging ON (DEMO sandbox),
+  // prod OFF until the owner approves the batch. The ES env wins, so both sources must agree.
+  const payNowFlags = (env: 'prod' | 'staging') => {
+    const all = rendered(env).filter((r) => r.app.endsWith('-zinc.yaml')).flatMap((r) => docsOf(r.text));
+    const keys = ['Enabled', 'BookingsEnabled', 'AutoRefundEnabled'] as const;
+    const out: Record<(typeof keys)[number], unknown[]> = { Enabled: [], BookingsEnabled: [], AutoRefundEnabled: [] };
+    for (const d of all) {
+      if (d?.kind === 'ConfigMap' && /^zinc-.*-config$/.test(d.metadata.name)) {
+        for (const v of Object.values(d.data ?? {})) {
+          const s = Bun.YAML.parse(String(v)) as any;
+          for (const k of keys) if (s?.Payment?.PayNow && k in s.Payment.PayNow) out[k].push(s.Payment.PayNow[k]);
+        }
+      }
+      if (d?.kind === 'ExternalSecret' && d.metadata.name === 'zinc') {
+        const data = d.spec.target.template.data;
+        for (const k of keys) if (`ATOMI_Payment__PayNow__${k}` in data) out[k].push(data[`ATOMI_Payment__PayNow__${k}`]);
+      }
+    }
+    return out;
+  };
+
+  test('zinc PayNow: ON everywhere in staging, OFF everywhere in prod, and never on with Airwallex live', () => {
+    // exact values only: .NET reads "True" / "TRUE" as true too, so anything but an explicit false is not "off"
+    const isOn = (v: unknown) => v === true || v === 'true';
+    const isOff = (v: unknown) => v === false || v === 'false';
+    const esOf = (env: 'prod' | 'staging') =>
+      rendered(env)
+        .filter((r) => r.app.endsWith('-zinc.yaml'))
+        .flatMap((r) => docsOf(r.text))
+        .find((d: any) => d?.kind === 'ExternalSecret' && d.metadata.name === 'zinc').spec.target.template.data;
+    const st = payNowFlags('staging');
+    const pr = payNowFlags('prod');
+    for (const k of ['Enabled', 'BookingsEnabled', 'AutoRefundEnabled'] as const) {
+      // the ES env wins at runtime: it must pin every flag in both envs
+      expect(isOff(esOf('prod')[`ATOMI_Payment__PayNow__${k}`])).toBe(true);
+      expect(isOn(esOf('staging')[`ATOMI_Payment__PayNow__${k}`])).toBe(true);
+      expect(st[k].length).toBeGreaterThan(0);
+      expect(pr[k].length).toBeGreaterThan(0);
+      expect(st[k].every(isOn)).toBe(true);
+      expect(pr[k].every(isOff)).toBe(true);
+    }
+    expect(zincFlags('staging').allowLive.some(truthy)).toBe(false);
+  });
+
   test('zinc email: staging ON over SES from noreply@snatcherseal.com (ES env agrees); prod stays OFF', () => {
     const docs = (env: 'prod' | 'staging') => rendered(env).filter((r) => r.app.endsWith('-zinc.yaml')).flatMap((r) => docsOf(r.text));
     const es = (env: 'prod' | 'staging') => docs(env).find((d: any) => d?.kind === 'ExternalSecret' && d.metadata.name === 'zinc');
