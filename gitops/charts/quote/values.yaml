@@ -19,7 +19,7 @@ replicaCount: 1
 envFromSecret: quote
 # Secret with DEPLOY_KEY (OpenSSH private key); mounted ONLY into the init container.
 deployKeySecret: quote-deploy-key
-# Extra non-secret env (e.g. MODEL_PATH). PORT is set from service.port.
+# Extra non-secret env for the service. PORT is set from service.port.
 env: {}
 service:
   port: 8080
@@ -42,4 +42,4 @@ dbGrant:
   enabled: true
   appSecret: zinc-maindb-app # CNPG app secret of the DB owner (host, port, dbname, user, password)
   role: quote_ro
-  image: ghcr.io/cloudnative-pg/postgresql:17.11-minimal-trixie # psql only; same major as zinc-maindb
+  image: ghcr.io/cloudnative-pg/postgresql:17.11-minimal-trixie@sha256:eb06deb9dab3706c9dc8dce4b24677f0b55a8887918cd26d2a3cc59b2c12c3ee # psql only; same major as zinc-maindb

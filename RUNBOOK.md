@@ -525,7 +525,7 @@ zinc PR 36 also reads `Pii:KnownNetworks` (in `gitops/nitrite/values/zinc.yaml`,
 the ALB's public subnets, so `X-Forwarded-For` is trusted only from the ALB. After the
 rollout, one staff reveal on staging must log the caller's public IP, not a `10.80.x.x` one.
 
-### Quote service (STAGING ONLY): the internal service zinc asks for group guarantee numbers
+### Quote service (STAGING ONLY): the internal quote service zinc calls
 
 zinc (`Guarantee:Mode`, staging `Shadow`) calls an internal quote service at
 `http://quote.nitrite-staging.svc.cluster.local:8080` with the header token `Guarantee:QuoteToken`.
@@ -552,13 +552,23 @@ on the private repo as a **read-only** deploy key. Only then merge the gitops ch
 - **Rotate the token:** `docs/SECRETS.md` §3 with `staging:quote/QUOTE_TOKEN`, then force-sync BOTH
   ExternalSecrets (`scripts/ss kubectl -n nitrite-staging annotate externalsecret quote zinc force-sync=$(date +%s) --overwrite`;
   Reloader rolls both). Until both rolled, zinc's calls get 401 and it simply offers no quotes.
-- **Rotate the deploy key:** §3 with `staging:quote/DEPLOY_KEY` (`-replace='tls_private_key.generated["staging:quote/DEPLOY_KEY"]'`),
-  register the new public key, force-sync `quote-deploy-key`, restart `deploy/quote`, then delete the old deploy key on GitHub.
-- **Check it** (never print the token):
+- **Rotate the deploy key** (no gap: GitHub allows several deploy keys):
+  1. Reviewed commit: set `prevent_destroy = false` on `tls_private_key.generated` in `ssm.tf`.
+  2. `TF_VAR_rotate_generated_secrets='["staging:quote/DEPLOY_KEY"]' scripts/tf cluster apply -replace='tls_private_key.generated["staging:quote/DEPLOY_KEY"]'`
+     (only that key; the plan must show nothing else replaced), then `bun scripts/secrets/writeback.ts`.
+  3. Add the NEW public key (`scripts/tf cluster output generated_ssh_public_keys`) as a read-only deploy key.
+  4. Force-sync `quote-deploy-key`, restart `deploy/quote`, check the clone log; only then delete the OLD key on GitHub.
+  5. Restore `prevent_destroy = true`, commit `secrets/` and `ssm.tf`.
+- **Check it** (prints status codes only, never the token or a response body; exits non-zero on failure):
   ```bash
   scripts/ss kubectl -n nitrite-staging get deploy/quote externalsecret/quote externalsecret/quote-deploy-key
   scripts/ss kubectl -n nitrite-staging logs deploy/quote -c clone          # "cloned <sha>"
-  scripts/ss kubectl -n nitrite-staging exec deploy/quote -c quote -- sh -c 'wget -qO- http://127.0.0.1:8080/readyz; echo; wget -qO- --header "X-Quote-Token: $QUOTE_TOKEN" http://127.0.0.1:8080/v1/policy | head -c 80'
+  scripts/ss kubectl -n nitrite-staging exec deploy/quote -c quote -- bun -e '
+    const h = { "x-quote-token": process.env.QUOTE_TOKEN };
+    const a = await fetch("http://127.0.0.1:8080/readyz");
+    const b = await fetch("http://127.0.0.1:8080/v1/policy", { headers: h });
+    const ok = a.ok && b.ok && typeof (await b.json()) === "object";
+    console.log("readyz", a.status, "policy", b.status, ok ? "json ok" : "FAILED"); process.exit(ok ? 0 : 1);'
   ```
 
 ### Email (SES): sign-up codes and notifications

@@ -612,3 +612,51 @@ run "adding_staging_quote_keys_with_the_flag_keeps_live_keys" {
     error_message = "ed25519 deploy key; token >= 48 alphanumerics; no special chars (the DB password goes into a postgres:// URL)"
   }
 }
+
+# The SSH deploy key is guarded like every generated key: live in SSM but missing from
+# derived.sops.yaml = refused (even with the flag); a named rotation takes the fresh key.
+run "live_quote_deploy_key_missing_from_derived_fails" {
+  command = plan
+  variables {
+    allow_new_generated_secrets = true
+    derived_secrets = {
+      zinc          = { encryption_secret = "a0000000000000000000000000000000", email_token_key = "b0000000000000000000000000000000", pii_reference_key = "p000000000000000000000000000000000000000000000000000000000000000" }
+      tin           = { encryptor_key = "c0000000000000000000000000000000" }
+      argon         = { logto_cookie_secret = "d00000000000000000000000000000000000000000000000" }
+      staging_zinc  = { encryption_secret = "e0000000000000000000000000000000", email_token_key = "f0000000000000000000000000000000", pii_reference_key = "q000000000000000000000000000000000000000000000000000000000000000", passport_key_secret = "k000000000000000000000000000000000000000000000000000000000000000" }
+      staging_tin   = { encryptor_key = "g0000000000000000000000000000000" }
+      staging_argon = { logto_cookie_secret = "h00000000000000000000000000000000000000000000000" }
+      staging_quote = { quote_token = "t00000000000000000000000000000000000000000000000", db_password = "w000000000000000000000000000000000000000" }
+    }
+  }
+  override_data {
+    target = data.aws_ssm_parameters_by_path.existing_staging
+    values = { names = ["/nitrite-staging/raichu/quote/DEPLOY_KEY"] }
+  }
+  expect_failures = [aws_ssm_parameter.generated]
+}
+
+run "rotating_the_quote_deploy_key_takes_the_fresh_key" {
+  command = plan
+  variables {
+    rotate_generated_secrets = ["staging:quote/DEPLOY_KEY"]
+    derived_secrets = {
+      zinc          = { encryption_secret = "a0000000000000000000000000000000", email_token_key = "b0000000000000000000000000000000", pii_reference_key = "p000000000000000000000000000000000000000000000000000000000000000" }
+      tin           = { encryptor_key = "c0000000000000000000000000000000" }
+      argon         = { logto_cookie_secret = "d00000000000000000000000000000000000000000000000" }
+      staging_zinc  = { encryption_secret = "e0000000000000000000000000000000", email_token_key = "f0000000000000000000000000000000", pii_reference_key = "q000000000000000000000000000000000000000000000000000000000000000", passport_key_secret = "k000000000000000000000000000000000000000000000000000000000000000" }
+      staging_tin   = { encryptor_key = "g0000000000000000000000000000000" }
+      staging_argon = { logto_cookie_secret = "h00000000000000000000000000000000000000000000000" }
+      staging_quote = { quote_token = "t00000000000000000000000000000000000000000000000", db_password = "w000000000000000000000000000000000000000", deploy_key = "old-key-from-derived" }
+    }
+  }
+  override_resource {
+    target          = tls_private_key.generated
+    values          = { private_key_openssh = "fresh-key-from-state" }
+    override_during = plan
+  }
+  assert {
+    condition     = nonsensitive(aws_ssm_parameter.generated["staging:quote/DEPLOY_KEY"].value) == "fresh-key-from-state" && nonsensitive(aws_ssm_parameter.generated["staging:quote/QUOTE_TOKEN"].value) == "t00000000000000000000000000000000000000000000000"
+    error_message = "a named rotation takes the fresh SSH key; every other key keeps its derived value"
+  }
+}

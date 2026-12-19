@@ -928,6 +928,7 @@ describe('quote service (staging only)', () => {
     const d = Bun.YAML.parse(read('gitops/charts/quote/values.yaml')) as any;
     expect(d.image).toMatch(/^oven\/bun:[\w.-]+@sha256:[0-9a-f]{64}$/);
     expect(d.git.image).toMatch(/^alpine\/git:[\w.-]+@sha256:[0-9a-f]{64}$/);
+    expect(d.dbGrant.image).toMatch(/^ghcr\.io\/cloudnative-pg\/postgresql:[\w.-]+@sha256:[0-9a-f]{64}$/);
     expect(d.githubHostKeys.length).toBeGreaterThanOrEqual(1);
   });
 
@@ -984,6 +985,10 @@ describe.skipIf(!R || !existsSync(join(R ?? '', 'staging')))('rendered: quote se
     // /app is a root-owned emptyDir: git needs safe.directory for it (else "dubious ownership")
     const env = Object.fromEntries(init.env.map((e: any) => [e.name, e.value]));
     expect([env.GIT_CONFIG_COUNT, env.GIT_CONFIG_KEY_0, env.GIT_CONFIG_VALUE_0]).toEqual(['1', 'safe.directory', '/app']);
+    // a retry (same pod, emptyDirs kept) starts clean, and the key copy never outlives the script
+    expect(init.args[0]).toContain("trap 'rm -f /tmp/deploy_key' EXIT");
+    expect(init.args[0].indexOf('find /app -mindepth 1 -delete')).toBeLessThan(init.args[0].indexOf('git init'));
+    expect(init.args[0].indexOf('find /app -mindepth 1 -delete')).toBeGreaterThan(-1);
     const kh = quote().find((d) => d.kind === 'ConfigMap' && d.metadata.name === 'quote-known-hosts').data.known_hosts;
     expect(kh.trim().split('\n').every((l: string) => l.startsWith('github.com '))).toBe(true);
     expect(main.readinessProbe.httpGet.path).toBe('/readyz');
