@@ -23,6 +23,8 @@ appSettings: &settings
   Payment:
     Card:
       Require3ds: true
+      # Card checkout ON in staging only (Airwallex DEMO sandbox); prod stays false.
+      BookingsEnabled: true
 
 api:
   appSettings: *settings

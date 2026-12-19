@@ -446,6 +446,37 @@ describe.skipIf(!R || !existsSync(join(R ?? '', 'staging')))('rendered envs', ()
     expect(zincFlags('staging').require3ds.every(truthy)).toBe(true);
   });
 
+  // zinc Payment:Card:BookingsEnabled (card checkout). Staging ON so customers can
+  // buy by card on the sandbox; prod OFF until the owner approves the batch.
+  // The ES env wins at runtime, so it must agree with the settings ConfigMaps.
+  const cardBookings = (env: 'prod' | 'staging') => {
+    const all = rendered(env).filter((r) => r.app.endsWith('-zinc.yaml')).flatMap((r) => docsOf(r.text));
+    const out: unknown[] = [];
+    for (const d of all) {
+      if (d?.kind === 'ConfigMap' && /^zinc-.*-config$/.test(d.metadata.name)) {
+        for (const v of Object.values(d.data ?? {})) {
+          const s = Bun.YAML.parse(String(v)) as any;
+          if (s?.Payment?.Card && 'BookingsEnabled' in s.Payment.Card) out.push(s.Payment.Card.BookingsEnabled);
+        }
+      }
+      if (d?.kind === 'ExternalSecret' && d.metadata.name === 'zinc') {
+        const data = d.spec.target.template.data;
+        if ('ATOMI_Payment__Card__BookingsEnabled' in data) out.push(data.ATOMI_Payment__Card__BookingsEnabled);
+      }
+    }
+    return out;
+  };
+
+  test('zinc card bookings: ON everywhere in staging, OFF everywhere in prod, and never on with Airwallex live', () => {
+    const st = cardBookings('staging');
+    const pr = cardBookings('prod');
+    expect(st.length).toBeGreaterThan(0);
+    expect(pr.length).toBeGreaterThan(0);
+    expect(st.map(truthy)).toEqual(st.map(() => true));
+    expect(pr.map(truthy)).toEqual(pr.map(() => false));
+    expect(zincFlags('staging').allowLive.some(truthy)).toBe(false);
+  });
+
   test('zinc PII config lands in both envs: KnownNetworks in the api settings, ReferenceKey from the env\'s own SSM tree', () => {
     for (const env of ['prod', 'staging'] as const) {
       const all = rendered(env).filter((r) => r.app.endsWith('-zinc.yaml')).flatMap((r) => docsOf(r.text));
