@@ -114,12 +114,6 @@ appSettings: &appSettings
   HttpClient:
     Airwallex:
       BaseAddress: https://api-demo.airwallex.com
-  # Several trips in ONE card payment (the cart: zinc quote-lines + submit-lines). OFF in prod until the owner
-  # approves the staging batch; staging turns it on (gitops/nitrite-staging/values/zinc.yaml). Also needs
-  # Payment:Card:BookingsEnabled.
-  Booking:
-    MultiTripSubmitEnabled: false
-    MaxLinesPerSubmit: 10
   # ---- EFFECT FENCE: email ----
   # No real sending until the owner supplies SMTP + a verified sender domain.
   Notification:
