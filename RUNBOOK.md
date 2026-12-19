@@ -228,7 +228,7 @@ What the provisioner makes (same names and shapes as zinc `infra/local/logto/see
 | `nitrite-zinc` (only with `ZINC_APP=on`) | Machine-to-machine | role `zinc-user-delete`: zinc deletes the Logto user when an account is erased (flag below) |
 | Custom JWT claim `roles` | access token + client credentials | users: their role names; machines: `["tin"]` when the `tin` scope is granted |
 | Sign-in experience | tenant-wide | **PROD: `signInMode: SignInAndRegister`, sign-up OPEN** (owner decision 2026-12-17; username + password, new users must tick the Terms/Privacy). **STAGING: `SignIn`, sign-up closed.** Brand colour `#15295A` (argon palette "seal"). `nitrite-site` shows the name "SnatcherSeal" |
-| Email connector + sign-up methods | tenant-wide | `EMAIL=ses` (**STAGING now**; prod by its own PR): the Amazon SES connector (`aws-ses-mail`, branded code emails) and sign-up = username + password + a **verified email** (code); sign-in by username or email; "forgot password" by email code. Section "Email (SES)" |
+| Email connector + sign-up methods | tenant-wide | `EMAIL=ses` (**STAGING now**; prod by its own PR; `EMAIL=smtp` = the same through the SMTP connector): the Amazon SES connector (`aws-ses-mail`, branded code emails) and sign-up = username + password + a **verified email** (code); sign-in by username or email; "forgot password" by email code. Section "Email (SES)" |
 
 | Google connector + social sign-in | tenant-wide | `GOOGLE=on` (**STAGING now**; prod by its own draft PR, the owner's batch): the Logto Google connector with the FIXED id `google` (redirect URI `<auth host>/callback/google`), scope `openid email profile`, listed on the sign-in page, with automatic account linking by verified email. Section "Google sign-in" |
 
@@ -543,7 +543,7 @@ touched. `connector` = only the SES connector (nothing changes for users). `ses`
 AND the email becomes mandatory. Before the connector is written or the email made mandatory,
 the provisioner does ONE real send through SES (Logto's connector test, to the SES mailbox
 simulator `success@simulator.amazonses.com`, or `EMAIL_TEST_TO`). If it fails (domain not verified
-yet, bad key, IAM), or the key is missing, the run FAILS (sync shows failed) and Logto stays as it was.
+yet, bad key, IAM) the run FAILS (sync shows failed) and the email connector and sign-up settings stay as they were; the idempotent resource/app/JWT steps run before this check for SES, so those may already be in place. A missing key fails earlier, while the env is validated, before Logto is contacted at all.
 
 What a user sees with `EMAIL=ses`: sign-up asks for username, password **and email**, then a
 6-digit code mailed from SnatcherSeal. **Existing username-only users** are asked by Logto at
@@ -600,8 +600,81 @@ That is why prod waits for production access, and staging users must be sandbox-
    Forgot password: remove **email verification code** (empty). Save, then reload the page and check
    all three really show that.
 3. Only then retire the connector (console → Connectors → delete AWS) and the key (remove the env
-   from `email_envs`, apply). Doing 3 earlier breaks every email code and every password reset.
+   from `email_envs`, apply; `email_envs` also owns the zinc SES send permission for that env, so do
+   this only when zinc does not send through SES either; otherwise leave the env listed and do not revoke the key by hand: Terraform still manages it as Active, so a later apply would reactivate or recreate it and republish it to SSM). Doing 3 earlier breaks every email code and every password reset.
    `EMAIL: connector` is only for keeping BOTH the connector and the key; never combine it with 3.
+
+**Other email settings** (all optional; unset = exactly the behaviour above):
+
+| Env | Meaning |
+|---|---|
+| `EMAIL=smtp` | Same as `ses` (connector + mandatory verified email) but through Logto's SMTP connector (`simple-mail-transfer-protocol`). Needs `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD` (Secret ref, `optional: true`), `EMAIL_FROM`, optional `EMAIL_FROM_NAME` (default SnatcherSeal) and **`EMAIL_TEST_TO`**. `SMTP_SECURE`: `true` = TLS from the start (default on port 465), else STARTTLS is **required** |
+| `EMAIL_PROVIDER=ses\|smtp` | Only with `EMAIL=connector`: which connector to keep (default `ses`). With `EMAIL=ses` / `smtp` it must match or is left unset |
+| `EMAIL_TEST_TO` | The test-send recipient. SES: default the simulator. **SMTP: required** (no simulator; use a real mailbox you can read). Never put a personal address in git: use a team/QA mailbox |
+| `EMAIL_REPLACE_CONNECTOR=true` | Allow replacing an email connector of the OTHER provider. Default: the run refuses and the email settings stay untouched. With SMTP (`EMAIL=smtp`, or `connector` + `EMAIL_PROVIDER=smtp`) that happens before any write at all; with SES (`ses`, or `connector` with SES) at the connector step, after the same idempotent resource/app/JWT steps as always |
+| `SES_IDENTITY_ARN` | SES delegated sending (`arn:<partition>:ses:<region>:<12 digits>:identity/<id>`, region = `SES_REGION`): passed to the connector as `emailAddressIdentityArn`. The key is still a static IAM user key of the delegate account |
+
+SMTP fails closed like SES: a missing / `__UNSET__` / half credential or no `EMAIL_TEST_TO` fails the
+run before Logto is called; the test send goes through Logto's connector test route with the NEW
+config; if it fails nothing is written for email (for SMTP the test runs before any write; for SES it runs at the
+connector step as it always did, after the idempotent resource/app/JWT steps; the email settings stay
+untouched either way). A rerun with nothing changed makes no write and no test send.
+
+#### Switching the email provider (SES ↔ SMTP)
+
+Logto keeps ONE email connector, and creating one **replaces** the old one in a single call (no gap
+without a connector). The provisioner sends the test mail first, then makes that one call, so the
+connector is never replaced by a broken config. Sign-up/sign-in methods are the same for both
+providers, so users see only a different sender path.
+
+1. **Prepare (no change yet):** the SMTP relay exists; its DKIM/SPF for `EMAIL_FROM` pass and align (DMARC);
+   its credentials are in the secret store / ExternalSecret `lithium-email` (`SMTP_PASSWORD`); a mailbox
+   you can read is named in `EMAIL_TEST_TO`. **Keep the old SES key and `SES_*` env in place** (that is the
+   rollback).
+2. **Freeze (a quiet 10 minutes):** announce it; merge nothing else touching `nitrite[-staging]-lithium`;
+   pause that app's auto-sync if you want it explicit. Prod only: take a Logto DB backup first,
+   `scripts/ss kubectl cnpg backup lithium-maindb -n nitrite --method plugin --plugin-name barman-cloud.cloudnative-pg.io`
+   and wait until that `Backup` shows phase `completed` (`scripts/ss kubectl -n nitrite get backup`) before step 3 (staging has no backups: its data is disposable, so there the connector note below is the only record). Note the current connector: Logto console →
+   Connectors → Email.
+3. **Switch (one reviewed PR):** in that env's Job/overlay keep the mode you run today and change only
+   the provider: `EMAIL: ses` → `EMAIL: smtp` (mandatory email stays), `EMAIL: connector` → `EMAIL: connector`
+   + `EMAIL_PROVIDER: smtp` (connector only: sign-up is NOT changed). `EMAIL_PROVIDER` must always agree
+   with `EMAIL` or be absent: leave it unset when moving from `EMAIL: ses`, never keep `ses` next to
+   `EMAIL: smtp` (the run would abort before any Logto call). Add the `SMTP_*` env,
+   `EMAIL_TEST_TO` and `EMAIL_REPLACE_CONNECTOR: "true"`; sync `<app>-lithium`. Log must show
+   `SMTP test send ok (EMAIL_TEST_TO)` then `replaced email connector aws-ses-mail with
+   simple-mail-transfer-protocol`. The test mail (code 000000) must be in the mailbox. A refusal or a
+   failed test send happens before any Logto write: Logto still has the SES connector, fix and rerun,
+   nothing to roll back. (One exception, still no email write: if Logto's connector list changes
+   during the run, step 5 refuses and says rerun; resource/app/JWT steps that already ran are idempotent.) A failure AFTER the swap (the sign-in patch, or the Kubernetes delivery at the
+   end) leaves SMTP active but the Job red: the rerun is idempotent and finishes the rest; check the Job
+   log and the console (Connectors → Email) rather than assuming SES is still in place.
+4. **Verify real delivery** (same bar as step 3 of the rollout). First check the real settings (Logto
+   console → Sign-in experience): which of email sign-up, email-code sign-in and "forgot password" by
+   email are on. `EMAIL: smtp` enables all three (an existing username-only user is asked to add and verify
+   an email: that is the code mail). Connector-only keeps whatever the tenant already had (a restored DB
+   may have none): then rely on Connectors → Email → "Send test" to your mailbox, and exercise a flow only
+   if the settings enable it. Either way check the headers (`dkim=pass`, `spf=pass`, `dmarc=pass`).
+5. **Unfreeze, then tidy:** remove `EMAIL_REPLACE_CONNECTOR` (a rerun with it set is harmless but the
+   guard is better on). The SES connector needs no deleting: the swap already replaced it. Only after the
+   rollback window, and only if nothing else sends through SES: remove the env from `email_envs` (that is
+   what revokes Logto's key; Terraform manages it, so do not revoke by hand). While zinc still sends
+   through SES leave the env listed (it also owns zinc's SES permission), and keep the SES identity and
+   its DNS until every SES sender has moved.
+
+Why the freeze matters: Logto's Management API has no transactions or compare-and-swap, and `POST
+/connectors` replaces the email connector unconditionally. The provisioner re-reads the connector list
+right before its write and refuses an unexpected provider, but a console edit in the milliseconds
+between that read and the write cannot be detected. So during the switch nobody edits Connectors or
+Sign-in experience in the Logto console, and no second provisioner Job runs (Argo `BeforeHookCreation`
+already makes the Job single). Any failure leaves a state a rerun converges from.
+
+**Rollback** (any time after step 3): restore the env values you had before step 3 (`EMAIL: ses`, or
+`EMAIL: connector`; and remove `EMAIL_PROVIDER: smtp`, or set it to `ses` only with `EMAIL: connector`; the `SES_*` env and key are still there) and set
+`EMAIL_REPLACE_CONNECTOR: "true"`, sync: a test send through SES, then the swap back. **Also remove
+`EMAIL_TEST_TO`** (or set an address verified in the SES sandbox): for SES it overrides the mailbox
+simulator, and a QA mailbox outside the sandbox's verified identities would fail the test send and block
+the rollback. If the SES key was already revoked, rollback needs a NEW valid key first (the old config and any DB backup carry the revoked one): get one first. If the env is still in `email_envs`, rotate with the existing procedure ("Rotate Logto's SES send key": `scripts/tf cluster apply -replace='aws_iam_access_key.logto_ses[...]'`, then force-sync `lithium-email`). If step 5 already removed it from `email_envs`, add it back, apply Terraform (it creates a new key and writes SSM; `-replace` cannot restore a key that is not in the list), and wait until `lithium-email` has refreshed. Then roll back as above; the swap back logs `replaced email connector simple-mail-transfer-protocol with aws-ses-mail` (not `updated email connector`). Switching back never needs a sign-up change: with `EMAIL: ses`/`smtp` the methods are identical for both providers, and with `EMAIL: connector` they are never touched.
 
 ### Google sign-in
 

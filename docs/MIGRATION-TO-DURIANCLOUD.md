@@ -338,7 +338,7 @@ to an AWS account **and region** (today `ap-southeast-1`). Choose one route:
 |---|---|---|
 | New AWS account or region | Create and verify a new `snatcherseal.com` identity; generate new Easy DKIM CNAMEs; configure MAIL FROM again; mint new send credentials | Publish the new DKIM records, check the returned `SigningHostedZone` and verify real delivery. Production access is needed before mailing unverified recipients (any real users); verified sandbox recipients are enough for a staging check. Privately export/import suppressed recipients and preserve `BOUNCE` / `COMPLAINT` suppression; they do not follow the domain |
 | Keep SES in this account and region | Keep identity, DNS, sandbox/production status and suppression list. DurianCloud can send from another cluster/cloud using an IAM user key from the identity-owning account | Deliver a send-only key through Infisical, update the connector/app, verify delivery from the target, then revoke the old key only once the old cluster has stopped sending. Keep these SES/IAM resources out of the old stack's teardown |
-| Delegate to DurianCloud's AWS identity | Keep the old SES identity; attach a sending authorization policy for the new account/role and grant the caller permission to send | Use the identity owner's regional endpoint; both accounts need production access there for unverified recipients. Establish the delegate's sending quota, bounce/complaint monitoring and account suppression policy/list. Preserve the sender restriction and support the identity ARN explicitly; see "Not portable today" |
+| Delegate to DurianCloud's AWS identity | Keep the old SES identity; attach a sending authorization policy for the new account/role and grant the caller permission to send | Use the identity owner's regional endpoint; both accounts need production access there for unverified recipients. Establish the delegate's sending quota, bounce/complaint monitoring and account suppression policy/list. Preserve the sender restriction. Logto's SES connector accepts the identity ARN (provisioner `SES_IDENTITY_ARN`, below); zinc's SES transport still needs it ("Not portable today") |
 
 SES regional rules: [AWS regions and SES](https://docs.aws.amazon.com/ses/latest/dg/regions.html).
 Delegation: [regional endpoint and sandbox rules](https://docs.aws.amazon.com/ses/latest/dg/sending-authorization-delegate-sender-tasks-email.html),
@@ -381,12 +381,22 @@ and real delivery from the target works. Keep keys out of logs and git.
 Logto's connector accepts only static credentials: an assumed-role/default-chain
 binding needs connector changes. Use a scoped IAM user key or extend the connector.
 
-The provisioner uses `SES_REGION` and `EMAIL_FROM`, with modes:
+The provisioner uses `EMAIL_FROM` / `EMAIL_FROM_NAME` (and `SES_REGION` for SES), with modes:
 
 - `EMAIL=off`: leaves the existing connector and sign-up methods untouched;
   it does **not** disable email already required in a restored Logto DB.
-- `EMAIL=connector`: reconciles only the SES connector.
-- `EMAIL=ses`: also requires verified email and enables email sign-in/reset.
+- `EMAIL=connector`: reconciles only the connector (SES by default; SMTP with
+  `EMAIL_PROVIDER=smtp`). No sign-up change.
+- `EMAIL=ses`: the SES connector, plus verified email and email sign-in/reset.
+- `EMAIL=smtp`: the same, through Logto's SMTP connector. Inputs: `SMTP_HOST`,
+  `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD` (a Secret ref, `optional: true` like
+  the SES key), `SMTP_SECURE` (`true` = TLS from the start; default `true` only on port
+  465, otherwise STARTTLS, which is then required: credentials never go in plaintext),
+  `EMAIL_FROM`, optional `EMAIL_FROM_NAME` and **`EMAIL_TEST_TO` (required: SMTP has no
+  simulator)**. The same branded templates are used. A missing, placeholder or half
+  credential, or no `EMAIL_TEST_TO`, fails the run before Logto is called.
+- `EMAIL_REPLACE_CONNECTOR=true`: opt-in to replace an email connector of the other
+  provider (default: refuse). `EMAIL=ses` / `EMAIL_PROVIDER` unset behave exactly as before.
 
 The connector test runs only when its config changes or email method enforcement
 changes, not on every reconcile. Its default SES simulator works in the sandbox;
@@ -395,15 +405,29 @@ opening traffic. For a new account/region still in the sandbox, re-verify every
 staging recipient there, or obtain production access before email is required
 for unverified recipients.
 
-Logto has an [SMTP connector](https://docs.logto.io/connectors/email-connectors).
-A provider swap needs a connector/config/template swap in the provisioner;
-there is no `EMAIL=smtp` mode today. A restored DB may already require email.
-Logto allows one email connector, and the provisioner refuses a different one.
-Test replacement config in isolation, then plan a single-connector switch with
-a short write/sign-in freeze and a rollback path. Replace the old connector
-under that plan, reconcile with the updated provisioner and verify real code/reset
-delivery before opening traffic or retiring SES. `EMAIL=off` leaves the current
-connector and methods intact.
+Logto has an [SMTP connector](https://docs.logto.io/connectors/email-connectors)
+(`simple-mail-transfer-protocol`, v1.5.6 in the Logto 1.46.0 image), and the
+provisioner now drives it (`EMAIL=smtp`, above): the same templates, one test
+send through the connector before anything is written, `EMAIL_TEST_TO` required,
+idempotent. A restored DB may already require email. Logto allows one email
+connector (a new one **replaces** the old one in a single call), and the provisioner
+refuses a different one unless `EMAIL_REPLACE_CONNECTOR=true`. Follow RUNBOOK
+"Email (SES)" → "Switching the email provider": short write/sign-in freeze, test
+send first, rollback path, real delivery before opening traffic or retiring SES
+(check the real sign-in/reset settings first: exercise a code/reset flow only if they enable it, else use
+the console connector "Send test"; connector-only keeps whatever methods a restored DB had). `EMAIL=off` leaves the current connector and methods intact.
+
+**Delegated SES for Logto (checked against the Logto 1.46.0 image):** the `aws-ses-mail`
+connector has an optional `emailAddressIdentityArn` (it becomes SESv2
+`FromEmailAddressIdentityArn`), so delegation **is** supported. Set `SES_IDENTITY_ARN`
+(`arn:<partition>:ses:<region>:<12 digits>:identity/<id>`; the region must equal
+`SES_REGION`, and the From address must belong to that identity); unset, the connector
+config is byte-for-byte what it was. The connector still builds its client from a
+**static IAM user key** (`accessKeyId`/`accessKeySecret`; no assumed role, no default
+chain), so the key must belong to the **delegate** account, with a sending authorization
+policy from the identity owner. It cannot use an assumed role until Logto's connector
+changes. Over SMTP, SES's `X-SES-SOURCE-ARN` header could carry the same delegation (the
+SMTP connector has `customHeaders`), but the provisioner does not set it today.
 
 **zinc:** `origin/main` has SMTP. Its
 [SES transport PR](https://github.com/AtomiCloud/nitrite.zinc/pull/39)
@@ -506,10 +530,10 @@ identity system. Outside AWS, choose the alternatives below.
 
 | Gap | File and needed change |
 |---|---|
-| Provisioner only reconciles Amazon SES email | `gitops/nitrite/lithium/provisioner/provision.ts`: add SMTP connector/config/templates and its test-send path; update Job/overlay secret inputs. Rehearse the single-connector switch for a restored required-email DB, with freeze, rollback and real-delivery checks. `EMAIL=off` leaves connector/methods intact |
+| Logto SMTP / delegated-SES inputs are not wired in gitops | Config, not code (the provisioner supports `EMAIL=smtp`, `EMAIL_PROVIDER`, `EMAIL_REPLACE_CONNECTOR` and `SES_IDENTITY_ARN`): add the `SMTP_*` env, the `SMTP_PASSWORD` Secret ref (`optional: true`) and `EMAIL_TEST_TO` to the overlay Job, and the matching key to the `lithium-email` ExternalSecret. Rehearse the switch for a restored required-email DB per RUNBOOK "Switching the email provider". `EMAIL=off` leaves connector/methods intact |
 | pikachu fails zinc's real-relay validation | `App/StartUp/Options/{LandscapePolicy,SmtpTransportPolicy,OptionsExtensions}.cs`: approve pikachu's effect policy and update validation, keeping recipient/notification and money fences; otherwise use permitted loopback SMTP |
 | zinc's Airwallex binding is tied to the landscape | Config, not code: `gitops/nitrite/values/zinc.yaml` `Payment.Airwallex.TargetLandscape` must equal `App.Landscape` (`AirwallexEndpointPolicy.cs`). Set it per env when the landscape changes; keep sandbox binding, demo endpoint, `AllowLive: false` |
-| Delegated SES sending is not exposed | zinc `App/StartUp/Options/SmtpOption.cs` and `App/StartUp/Smtp/SesEmailClient.cs` on pending SES branch: add identity ARN config and populate `FromEmailAddressIdentityArn`. Infra `provision.ts` hardcodes the SES connector config too; verify/extend Logto for delegation. Logto needs a scoped static IAM user key or connector changes for assumed roles/default chain. Use the owner's regional endpoint; check both accounts' production access, delegate quota/metrics and suppression state |
+| Delegated SES sending is not exposed in zinc | zinc `App/StartUp/Options/SmtpOption.cs` and `App/StartUp/Smtp/SesEmailClient.cs` on pending SES branch: add identity ARN config and populate `FromEmailAddressIdentityArn`. **Logto side: done** (`SES_IDENTITY_ARN` -> connector `emailAddressIdentityArn`), but Logto still needs a scoped static IAM user key from the delegate account: assumed roles/default chain need a Logto connector change. Use the owner's regional endpoint; check both accounts' production access, delegate quota/metrics and suppression state |
 | Non-AWS storage/SMTP secret delivery is not wired | `gitops/nitrite/secrets/zinc/externalsecret.yaml` forces `ATOMI_BlockStorage__MAIN__AccessKey` / `SecretKey` empty and has no SMTP credentials. Replace these with Infisical/Secret references and add `ATOMI_Smtp__TRANSACTIONAL__Username` / `Password`; update both envs' endpoints/transport. The app already supports static S3-compatible keys and SMTP |
 | EKS/EBS/ALB configuration and pending EC2 volume tools | `terraform/cluster/`, `gitops/platform/config/storage-ingress.yaml`, `gitops/platform/nodes/nodepool.yaml`, pending `scripts/move-pv-az`: replace provider infrastructure, storage class and AZ pins. Service charts need Gateway API routes for DurianCloud's kgateway (as above); no app AWS rewrite follows from this |
 
@@ -536,8 +560,8 @@ pending `feat/ses-transport` branch. Findings:
 | Component | AWS-specific today? | How to move | Blocking code change (if any) |
 |---|---|---|---|
 | Logto DB, users, zinc M2M app + deletion jobs | No | Stop/drain deletion workers and quiesce public Logto writes before rotation; keep the source frozen until the traffic flip; dump (or barman-replay) both DBs at the same post-rotation quiesced point; resume writes and jobs only on the target | None; repoint internal endpoint if renamed |
-| Logto email | SES connector today | Separately issue and deliver a replacement owning-account pair per enabled env; update region; verify real delivery before old-key retirement. Provider swap needs a frozen single-connector switch and rollback | SMTP provisioning or delegated identity support if choosing those routes; connector changes for assumed roles/default chain |
-| SES delivery state and email DNS | Yes | Gate teardown on retained SES/IAM/email DNS handoff or working replacements. Separate MAIL FROM subdomains during regional overlap, or coordinate one MX switch; verify production access and suppression state | None for new identity or owning-account key; delegation needs ARN support and both accounts' access/quota checks |
+| Logto email | SES connector today | Separately issue and deliver the credential the TARGET connector uses, per enabled env: identity-owner SES = a replacement owning-account key pair; delegated SES = the delegate account's static key pair plus `SES_IDENTITY_ARN`; SMTP = the relay's `SMTP_*` credentials (not an SES API key). Update region (SES); verify real delivery before old-key retirement. Provider swap needs a frozen single-connector switch and rollback (RUNBOOK "Switching the email provider") | None for SMTP or delegated SES (provisioner supports both); overlay env/secret wiring only; Logto connector changes for assumed roles/default chain |
+| SES delivery state and email DNS | Yes | Gate teardown on retained SES/IAM/email DNS handoff or working replacements. Separate MAIL FROM subdomains during regional overlap, or coordinate one MX switch; verify production access and suppression state | None for new identity or owning-account key; Logto delegation: set `SES_IDENTITY_ARN` with a delegate-account key; both accounts' access/quota checks |
 | zinc email + PR 39 email snapshot | Main: SMTP; pending: optional SES API | Configure transport/secrets and verified From fallback; preserve email snapshot columns, apply matching migrations and test token verification + verified-recipient delivery under existing fences | pikachu effect policy/validation before real relay; `Payment.Airwallex.TargetLandscape` = new landscape; secret wiring; delegated SES ARN support if needed |
 | Ticket objects | Current endpoint/identity: yes; app: S3-compatible | Copy objects; change bucket, read/write endpoints, TLS and static keys, or retain S3 with AWS credentials | Secret delivery wiring; no app rewrite |
 | CNPG databases + pending standby | Current EBS/backups: yes; Postgres: no | Logical restore to Neon, or new CNPG storage class/placement; replace backup policy | None in app; replace cluster manifests |
