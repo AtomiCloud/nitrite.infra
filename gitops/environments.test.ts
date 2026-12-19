@@ -725,6 +725,18 @@ describe.skipIf(!R || !existsSync(join(R ?? '', 'staging')))('rendered envs', ()
     expect(es.spec.secretStoreRef.name).toBe('aws-ssm-staging');
   });
 
+  // Logto fork image (RUNBOOK "Logto fork image"): staging runs a commit build, prod keeps the 1.46.0 tag.
+  test('lithium image: staging runs sha-<commit> with 1.46.0 migrations; prod stays on 1.46.0', () => {
+    const images = (env: 'prod' | 'staging') => [...new Set(rendered(env).filter((r) => r.app.endsWith('-lithium.yaml'))
+      .flatMap((r) => r.text.match(/ghcr\.io\/atomicloud\/aldehyde\.logto:[^\s"']+/g) ?? []))];
+    expect(images('prod')).toEqual(['ghcr.io/atomicloud/aldehyde.logto:1.46.0']);
+    const st = images('staging');
+    expect(st.length).toBe(1);
+    expect(st[0]).toMatch(/^ghcr\.io\/atomicloud\/aldehyde\.logto:sha-[0-9a-f]{40}$/);
+    const stText = rendered('staging').filter((r) => r.app.endsWith('-lithium.yaml')).map((r) => r.text).join('\n');
+    expect(stText).toMatch(/db alt deploy 1\.46\.0"/); // migrate Job targets the upstream version, not the sha tag
+  });
+
   // Sign in with Google (RUNBOOK "Google sign-in"): staging first, prod off until the owner approves the batch.
   test('GOOGLE: on for staging (client from the staging SSM tree), absent in prod (= off: no env, no ExternalSecret)', () => {
     const docs = (env: 'prod' | 'staging') => rendered(env).filter((r) => r.app.endsWith('-lithium.yaml')).flatMap((r) => docsOf(r.text));
@@ -798,8 +810,9 @@ describe.skipIf(!R || !existsSync(join(R ?? '', 'staging')))('rendered envs', ()
     const ids = (env: 'prod' | 'staging') =>
       new Set(
         rendered(env).flatMap(({ text }) =>
-          // generated ConfigMaps carry a content hash suffix
-          docsOf(text).map((d) => `${d.kind}/${String(d.metadata?.name).replace(/-[a-z0-9]{10}$/, '')}`),
+          // generated ConfigMaps carry a content hash suffix; lithium chart >= v1.5.0 names its
+          // migrate/setup Jobs with a 12-hex release hash when image.tag is a commit build
+          docsOf(text).map((d) => `${d.kind}/${String(d.metadata?.name).replace(/-[a-z0-9]{10}$/, '').replace(/^(lithium-(?:migrate|setup))-[0-9a-f]{12}$/, '$1')}`),
         ),
       );
     const p = ids('prod');
