@@ -413,8 +413,8 @@ idempotent. A restored DB may already require email. Logto allows one email
 connector (a new one **replaces** the old one in a single call), and the provisioner
 refuses a different one unless `EMAIL_REPLACE_CONNECTOR=true`. Follow RUNBOOK
 "Email (SES)" → "Switching the email provider": short write/sign-in freeze, test
-send first, rollback path, real code/reset delivery before opening traffic or
-retiring SES. `EMAIL=off` leaves the current connector and methods intact.
+send first, rollback path, real delivery before opening traffic or retiring SES
+(code/reset mails when email is mandatory; the console connector "Send test" when connector-only). `EMAIL=off` leaves the current connector and methods intact.
 
 **Delegated SES for Logto (checked against the Logto 1.46.0 image):** the `aws-ses-mail`
 connector has an optional `emailAddressIdentityArn` (it becomes SESv2

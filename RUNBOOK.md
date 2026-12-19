@@ -610,14 +610,14 @@ That is why prod waits for production access, and staging users must be sandbox-
 | `EMAIL=smtp` | Same as `ses` (connector + mandatory verified email) but through Logto's SMTP connector (`simple-mail-transfer-protocol`). Needs `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD` (Secret ref, `optional: true`), `EMAIL_FROM`, optional `EMAIL_FROM_NAME` (default SnatcherSeal) and **`EMAIL_TEST_TO`**. `SMTP_SECURE`: `true` = TLS from the start (default on port 465), else STARTTLS is **required** |
 | `EMAIL_PROVIDER=ses\|smtp` | Only with `EMAIL=connector`: which connector to keep (default `ses`). With `EMAIL=ses` / `smtp` it must match or is left unset |
 | `EMAIL_TEST_TO` | The test-send recipient. SES: default the simulator. **SMTP: required** (no simulator; use a real mailbox you can read). Never put a personal address in git: use a team/QA mailbox |
-| `EMAIL_REPLACE_CONNECTOR=true` | Allow replacing an email connector of the OTHER provider. Default: the run refuses and writes nothing for email (with `EMAIL=smtp` before any write at all; with `ses` / `connector`+SES at the connector step, after the same idempotent resource/app/JWT steps as always) |
+| `EMAIL_REPLACE_CONNECTOR=true` | Allow replacing an email connector of the OTHER provider. Default: the run refuses and the email settings stay untouched. With SMTP (`EMAIL=smtp`, or `connector` + `EMAIL_PROVIDER=smtp`) that happens before any write at all; with SES (`ses`, or `connector` with SES) at the connector step, after the same idempotent resource/app/JWT steps as always |
 | `SES_IDENTITY_ARN` | SES delegated sending (`arn:<partition>:ses:<region>:<12 digits>:identity/<id>`, region = `SES_REGION`): passed to the connector as `emailAddressIdentityArn`. The key is still a static IAM user key of the delegate account |
 
 SMTP fails closed like SES: a missing / `__UNSET__` / half credential or no `EMAIL_TEST_TO` fails the
 run before Logto is called; the test send goes through Logto's connector test route with the NEW
 config; if it fails nothing is written (for SMTP the test runs before any write; for SES it runs at the
-connector step as it always did, after the idempotent resource/app/JWT steps). A rerun with nothing
-changed makes no write and no test send.
+connector step as it always did, after the idempotent resource/app/JWT steps; the email settings stay
+untouched either way). A rerun with nothing changed makes no write and no test send.
 
 #### Switching the email provider (SES ↔ SMTP)
 
@@ -637,7 +637,9 @@ providers, so users see only a different sender path.
    Connectors → Email.
 3. **Switch (one reviewed PR):** in that env's Job/overlay keep the mode you run today and change only
    the provider: `EMAIL: ses` → `EMAIL: smtp` (mandatory email stays), `EMAIL: connector` → `EMAIL: connector`
-   + `EMAIL_PROVIDER: smtp` (connector only: sign-up is NOT changed). Add the `SMTP_*` env,
+   + `EMAIL_PROVIDER: smtp` (connector only: sign-up is NOT changed). `EMAIL_PROVIDER` must always agree
+   with `EMAIL` or be absent: leave it unset when moving from `EMAIL: ses`, never keep `ses` next to
+   `EMAIL: smtp` (the run would abort before any Logto call). Add the `SMTP_*` env,
    `EMAIL_TEST_TO` and `EMAIL_REPLACE_CONNECTOR: "true"`; sync `<app>-lithium`. Log must show
    `SMTP test send ok (EMAIL_TEST_TO)` then `replaced email connector aws-ses-mail with
    simple-mail-transfer-protocol`. The test mail (code 000000) must be in the mailbox. A refusal or a
@@ -646,8 +648,10 @@ providers, so users see only a different sender path.
    during the run, step 5 refuses and says rerun; resource/app/JWT steps that already ran are idempotent.) A failure AFTER the swap (the sign-in patch, or the Kubernetes delivery at the
    end) leaves SMTP active but the Job red: the rerun is idempotent and finishes the rest; check the Job
    log and the console (Connectors → Email) rather than assuming SES is still in place.
-4. **Verify real delivery** (same bar as step 3 of the rollout): sign in with an existing user →
-   code mail; "forgot password" mail; check the headers (`dkim=pass`, `spf=pass`, `dmarc=pass`).
+4. **Verify real delivery** (same bar as step 3 of the rollout). With `EMAIL: smtp`: sign in with an
+   existing user → code mail; "forgot password" mail. With connector-only (`EMAIL: connector`) users
+   have no email flow yet, so use Logto console → Connectors → Email → "Send test" to your mailbox.
+   Either way check the headers (`dkim=pass`, `spf=pass`, `dmarc=pass`).
 5. **Unfreeze, then tidy:** remove `EMAIL_REPLACE_CONNECTOR` (a rerun with it set is harmless but the
    guard is better on). Only after the rollback window: retire the SES key (see "Turning email
    sign-up OFF again" step 3 for the order) and the SES DNS.
@@ -660,7 +664,7 @@ Sign-in experience in the Logto console, and no second provisioner Job runs (Arg
 already makes the Job single). Any failure leaves a state a rerun converges from.
 
 **Rollback** (any time after step 3): restore the env values you had before step 3 (`EMAIL: ses`, or
-`EMAIL: connector` without `EMAIL_PROVIDER`; the `SES_*` env and key are still there) and set
+`EMAIL: connector`; and remove `EMAIL_PROVIDER: smtp`, or set it to `ses` only with `EMAIL: connector`; the `SES_*` env and key are still there) and set
 `EMAIL_REPLACE_CONNECTOR: "true"`, sync: a test send through SES, then the swap back. **Also remove
 `EMAIL_TEST_TO`** (or set an address verified in the SES sandbox): for SES it overrides the mailbox
 simulator, and a QA mailbox outside the sandbox's verified identities would fail the test send and block
