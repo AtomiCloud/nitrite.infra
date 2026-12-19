@@ -414,7 +414,8 @@ connector (a new one **replaces** the old one in a single call), and the provisi
 refuses a different one unless `EMAIL_REPLACE_CONNECTOR=true`. Follow RUNBOOK
 "Email (SES)" → "Switching the email provider": short write/sign-in freeze, test
 send first, rollback path, real delivery before opening traffic or retiring SES
-(code/reset mails when email is mandatory; the console connector "Send test" when connector-only). `EMAIL=off` leaves the current connector and methods intact.
+(check the real sign-in/reset settings first: exercise a code/reset flow only if they enable it, else use
+the console connector "Send test"; connector-only keeps whatever methods a restored DB had). `EMAIL=off` leaves the current connector and methods intact.
 
 **Delegated SES for Logto (checked against the Logto 1.46.0 image):** the `aws-ses-mail`
 connector has an optional `emailAddressIdentityArn` (it becomes SESv2

@@ -543,7 +543,7 @@ touched. `connector` = only the SES connector (nothing changes for users). `ses`
 AND the email becomes mandatory. Before the connector is written or the email made mandatory,
 the provisioner does ONE real send through SES (Logto's connector test, to the SES mailbox
 simulator `success@simulator.amazonses.com`, or `EMAIL_TEST_TO`). If it fails (domain not verified
-yet, bad key, IAM), or the key is missing, the run FAILS (sync shows failed) and Logto stays as it was.
+yet, bad key, IAM), or the key is missing, the run FAILS (sync shows failed) and the email connector and sign-up settings stay as they were (the idempotent resource/app/JWT steps run before this check for SES, so those may already be in place).
 
 What a user sees with `EMAIL=ses`: sign-up asks for username, password **and email**, then a
 6-digit code mailed from SnatcherSeal. **Existing username-only users** are asked by Logto at
@@ -615,7 +615,7 @@ That is why prod waits for production access, and staging users must be sandbox-
 
 SMTP fails closed like SES: a missing / `__UNSET__` / half credential or no `EMAIL_TEST_TO` fails the
 run before Logto is called; the test send goes through Logto's connector test route with the NEW
-config; if it fails nothing is written (for SMTP the test runs before any write; for SES it runs at the
+config; if it fails nothing is written for email (for SMTP the test runs before any write; for SES it runs at the
 connector step as it always did, after the idempotent resource/app/JWT steps; the email settings stay
 untouched either way). A rerun with nothing changed makes no write and no test send.
 
@@ -648,13 +648,17 @@ providers, so users see only a different sender path.
    during the run, step 5 refuses and says rerun; resource/app/JWT steps that already ran are idempotent.) A failure AFTER the swap (the sign-in patch, or the Kubernetes delivery at the
    end) leaves SMTP active but the Job red: the rerun is idempotent and finishes the rest; check the Job
    log and the console (Connectors → Email) rather than assuming SES is still in place.
-4. **Verify real delivery** (same bar as step 3 of the rollout). With `EMAIL: smtp`: sign in with an
-   existing user → code mail; "forgot password" mail. With connector-only (`EMAIL: connector`) users
-   have no email flow yet, so use Logto console → Connectors → Email → "Send test" to your mailbox.
-   Either way check the headers (`dkim=pass`, `spf=pass`, `dmarc=pass`).
+4. **Verify real delivery** (same bar as step 3 of the rollout). First check the real settings (Logto
+   console → Sign-in experience): which of email sign-up, email-code sign-in and "forgot password" by
+   email are on. `EMAIL: smtp` enables all three (an existing username-only user is asked to add and verify
+   an email: that is the code mail). Connector-only keeps whatever the tenant already had (a restored DB
+   may have none): then rely on Connectors → Email → "Send test" to your mailbox, and exercise a flow only
+   if the settings enable it. Either way check the headers (`dkim=pass`, `spf=pass`, `dmarc=pass`).
 5. **Unfreeze, then tidy:** remove `EMAIL_REPLACE_CONNECTOR` (a rerun with it set is harmless but the
-   guard is better on). Only after the rollback window: retire the SES key (see "Turning email
-   sign-up OFF again" step 3 for the order) and the SES DNS.
+   guard is better on). The SES connector needs no deleting: the swap already replaced it. Only after the
+   rollback window, and only if nothing else sends through SES: revoke Logto's SES key. Do NOT remove the
+   env from `email_envs` while zinc still sends through SES (it also owns zinc's SES permission), and keep
+   the SES identity and its DNS until every SES sender has moved.
 
 Why the freeze matters: Logto's Management API has no transactions or compare-and-swap, and `POST
 /connectors` replaces the email connector unconditionally. The provisioner re-reads the connector list
