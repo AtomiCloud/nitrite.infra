@@ -3,4 +3,4 @@
 # Chart defaults: gitops/charts/quote/values.yaml. Secrets: gitops/nitrite-staging/secrets/quote.
 source:
   repo: git@github.com:AtomiCloud/snatcherseal.oracle.git # PRIVATE; read-only deploy key (terraform staging:quote/DEPLOY_KEY)
-  commit: f8e0ff5b16b6101e5905f72fbf6753414f50c21f # commit-pin:quote (a reviewed bump per release)
+  commit: b810b6960e4f66b02668f54da286819d03853728 # commit-pin:quote (a reviewed bump per release)
