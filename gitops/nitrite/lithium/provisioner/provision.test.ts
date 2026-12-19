@@ -1207,6 +1207,20 @@ describe('email sign-up via SMTP (EMAIL=smtp | EMAIL=connector + EMAIL_PROVIDER=
     expect(f.writes().filter((x) => x.path === '/connectors' || x.path === '/sign-in-exp')).toEqual([]);
   });
 
+  test('EMAIL off: the sign-in experience is read fresh at the end, so a console edit mid-run is still corrected', async () => {
+    const f = new FakeLogto();
+    await run(f, WANT_NO_ZINC); // SignIn
+    f.calls = [];
+    const orig = f.fetch;
+    f.fetch = (async (url: string, init: any) => {
+      if (String(url).includes('/configs/jwt-customizer/') && init?.method === 'GET') f.sie.signInMode = 'SignInAndRegister';
+      return orig(url, init);
+    }) as any;
+    await run(f, WANT_NO_ZINC);
+    expect(f.sie.signInMode).toBe('SignIn');
+    expect(f.writes().map((x) => `${x.method} ${x.path}`)).toEqual(['PATCH /sign-in-exp']);
+  });
+
   test('Logto changes under us after the preflight: an UNTESTED connector or sign-up change is never written late', async () => {
     const only = desired('https://api.snatcherseal.com', 'https://snatcherseal.com', 'SignInAndRegister', { ...SMTP, enforce: false });
     // 1. connector config changed by someone else between the preflight read and the write

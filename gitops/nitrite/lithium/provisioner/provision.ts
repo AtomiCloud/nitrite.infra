@@ -701,10 +701,11 @@ export async function reconcile(api: Logto, want: Desired, log: Log, now = Date.
   //    users (the mailbox simulator works in the sandbox too; sandbox / production access is
   //    checked by hand, RUNBOOK "Email (SES)"). SMTP: it goes to EMAIL_TEST_TO, a real mailbox.
   const email = want.email;
-  const sie = await api.req('GET', '/sign-in-exp');
   const methods: Json = {};
   if (email?.enforce) {
-    for (const k of ['signUp', 'signIn', 'forgotPasswordMethods'] as const) if (canon(sie[k]) !== canon(email[k])) methods[k] = email[k];
+    // EMAIL=off never reads the sign-in experience here: step 6 reads it fresh, as before
+    const sie0 = await api.req('GET', '/sign-in-exp');
+    for (const k of ['signUp', 'signIn', 'forgotPasswordMethods'] as const) if (canon(sie0[k]) !== canon(email[k])) methods[k] = email[k];
   }
   let tested = false;
   /** Logto allows ONE email connector: another provider's is refused unless EMAIL_REPLACE_CONNECTOR. */
@@ -953,9 +954,9 @@ export async function reconcile(api: Logto, want: Desired, log: Log, now = Date.
   // 6. sign-in experience (tenant-wide): who may sign up, the brand colour, logo,
   //    favicon and CSS, the terms a new user must accept and (EMAIL=ses) the
   //    sign-up/sign-in methods. Only differing fields are patched.
-  // read again: the settings may have moved since step 0; a method change that was NOT test-sent
-  // in step 0 is never applied late (rerun instead)
-  const sie2 = email ? await api.req('GET', '/sign-in-exp') : sie;
+  // read now (fresh): the settings may have moved since step 0; a method change that was NOT
+  // test-sent in step 0 is never applied late (rerun instead)
+  const sie2 = await api.req('GET', '/sign-in-exp');
   const methods2: Json = {};
   if (email?.enforce) {
     for (const k of ['signUp', 'signIn', 'forgotPasswordMethods'] as const) if (canon(sie2[k]) !== canon(email[k])) methods2[k] = email[k];
