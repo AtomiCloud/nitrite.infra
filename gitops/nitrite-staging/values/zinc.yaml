@@ -44,6 +44,10 @@ appSettings: &settings
     PartyTogetherEnabled: true
     MaxSlotsPerLine: 3
     SlotAwareBuyerConfirmed: true
+    # Unclear KTMB payment on a multi-slot / party booking: accept tin's proven "KTMB kept no money" resolution
+    # (machine/ktmb-not-paid: wallet unchanged + clean ticket scans) and reopen the row. Staging only; prod renders
+    # nothing (zinc default: off). Pairs with tin recoverer.walletCheckEnable below.
+    KtmbNotPaidEnabled: true
   # Customer email (receipts, refunds, card notices) ON in staging only, over AWS
   # SES (Pod Identity role zinc_api_staging may only ses:SendEmail From
   # noreply@snatcherseal.com = Brand:SenderEmail from the base). SES is in its
@@ -75,7 +79,7 @@ api:
   configChecksum:
     enabled: true
   image:
-    tag: 1.89.5 # image-tag:zinc (scripts/set-image-tags --env staging)
+    tag: 1.90.0 # image-tag:zinc (scripts/set-image-tags --env staging)
   ingress:
     hosts:
       - host: api.staging.snatcherseal.com
@@ -86,4 +90,4 @@ api:
 migration:
   appSettings: *settings
   image:
-    tag: 1.89.5 # image-tag:zinc (scripts/set-image-tags --env staging)
+    tag: 1.90.0 # image-tag:zinc (scripts/set-image-tags --env staging)

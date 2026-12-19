@@ -176,7 +176,7 @@ spec:
     # start, which is fine while tin is synced by hand after RUNBOOK 6.
     - repoURL: ghcr.io/atomicloud/nitrite.tin
       chart: root-chart
-      targetRevision: 1.64.0 # chart-version:tin (staging pin) (= image tag without a leading "v")
+      targetRevision: 1.65.0 # chart-version:tin (staging pin) (= image tag without a leading "v")
       helm:
         releaseName: tin
         valueFiles: [$values/gitops/nitrite/values/tin.yaml, $values/gitops/nitrite-staging/values/tin.yaml]

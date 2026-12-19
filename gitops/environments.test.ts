@@ -603,6 +603,34 @@ describe.skipIf(!R || !existsSync(join(R ?? '', 'staging')))('rendered envs', ()
     expect(JSON.stringify(stg)).not.toContain('payEnabled');
   });
 
+  // Unclear KTMB payment check: tin recoverer.walletCheckEnable + zinc Booking:KtmbNotPaidEnabled travel together,
+  // staging only; prod renders neither (both default off).
+  test('unclear-payment check: ON in staging (tin + zinc together), never on in prod', () => {
+    const stg = Bun.YAML.parse(read('gitops/nitrite-staging/values/tin.yaml')) as any;
+    const base = Bun.YAML.parse(read('gitops/nitrite/values/tin.yaml')) as any;
+    expect(stg.appSettings.recoverer.walletCheckEnable).toBe(true);
+    expect(base.appSettings?.recoverer?.walletCheckEnable ?? false).toBe(false);
+    const zincFlag = (env: 'prod' | 'staging') => {
+      const found: unknown[] = [];
+      for (const d of rendered(env).filter((r) => r.app.endsWith('-zinc.yaml')).flatMap((r) => docsOf(r.text))) {
+        if (d?.kind === 'ConfigMap' && /^zinc-.*-config$/.test(d.metadata.name)) {
+          for (const v of Object.values(d.data ?? {})) {
+            const s = Bun.YAML.parse(String(v)) as any;
+            if (s?.Booking && 'KtmbNotPaidEnabled' in s.Booking) found.push(s.Booking.KtmbNotPaidEnabled);
+          }
+        }
+        if (d?.kind === 'ExternalSecret' && d.metadata.name === 'zinc') {
+          const data = d.spec.target.template.data;
+          if ('ATOMI_Booking__KtmbNotPaidEnabled' in data) found.push(data.ATOMI_Booking__KtmbNotPaidEnabled);
+        }
+      }
+      return found;
+    };
+    expect(zincFlag('staging').length).toBeGreaterThan(0);
+    expect(zincFlag('staging').map(truthy)).toEqual(zincFlag('staging').map(() => true));
+    expect(zincFlag('prod').map(truthy)).toEqual(zincFlag('prod').map(() => false));
+  });
+
   // zinc Payment:PayNow:{Enabled,BookingsEnabled,AutoRefundEnabled}. Staging ON (DEMO sandbox),
   // prod OFF until the owner approves the batch. The ES env wins, so both sources must agree.
   const payNowFlags = (env: 'prod' | 'staging') => {
