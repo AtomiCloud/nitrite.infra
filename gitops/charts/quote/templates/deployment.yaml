@@ -40,6 +40,11 @@ spec:
             - { name: REPO, value: {{ required "source.repo is required" .Values.source.repo | quote }} }
             - { name: COMMIT, value: {{ include "quote.commit" . | quote }} }
             - { name: HOME, value: /tmp }
+            # /app is an emptyDir owned by root (group = fsGroup), not by this uid: without this
+            # git refuses it ("dubious ownership"). Only /app, through env (no config file to write).
+            - { name: GIT_CONFIG_COUNT, value: "1" }
+            - { name: GIT_CONFIG_KEY_0, value: safe.directory }
+            - { name: GIT_CONFIG_VALUE_0, value: /app }
             - name: GIT_SSH_COMMAND
               value: >-
                 ssh -F /dev/null -i /tmp/deploy_key -o IdentitiesOnly=yes -o BatchMode=yes
