@@ -1,4 +1,4 @@
-| Add a generated key to the running envs | "Add a generated key" below |
+| Read-only DB role `quote_ro` | CNPG managed role on staging `zinc-maindb` (`gitops/nitrite-staging/data`): `pg_read_all_data`, LOGIN, connection limit 5, nothing else. Password Secret `quote-maindb-role` (ESO). PUBLIC has no CONNECT on `nitrite-zinc`, so the Sync hook Job `quote-db-grant` (wave -1 of the quote app, as the DB owner) grants CONNECT only.| Add a generated key to the running envs | "Add a generated key" below |
 # RUNBOOK — SnatcherSeal starter cluster `raichu-emerald`
 
 Everything is code. The target is: **clean checkout + sops key + AWS creds →

@@ -841,6 +841,7 @@ describe.skipIf(!R || !existsSync(join(R ?? '', 'staging')))('rendered envs', ()
       'ExternalSecret/quote',
       'ExternalSecret/quote-deploy-key',
       'ExternalSecret/quote-maindb-role',
+      'Job/quote-db-grant',
       'Service/quote',
     ]);
     expect([...p].filter((x) => !s.has(x)).sort()).toEqual([
@@ -1009,6 +1010,14 @@ describe.skipIf(!R || !existsSync(join(R ?? '', 'staging')))('rendered: quote se
       'postgres://quote_ro:{{ .dbPassword }}@zinc-maindb-rw.nitrite-staging.svc.cluster.local:5432/nitrite-zinc',
     );
     expect(es.spec.data).toContainEqual({ secretKey: 'dbPassword', remoteRef: { key: 'quote/DB_PASSWORD' } });
+    // PUBLIC has no CONNECT on nitrite-zinc: a Sync hook grants CONNECT (only) to that role, as the DB owner, before the pod rolls
+    const job = quote().find((d) => d.kind === 'Job' && d.metadata.name === 'quote-db-grant');
+    expect(job.metadata.annotations['argocd.argoproj.io/hook']).toBe('Sync');
+    expect(Number(job.metadata.annotations['argocd.argoproj.io/sync-wave'])).toBeLessThan(0);
+    const c = job.spec.template.spec.containers[0];
+    expect(c.env.find((e: any) => e.name === 'ROLE').value).toBe(r.name);
+    expect(c.env.find((e: any) => e.name === 'PGUSER').valueFrom.secretKeyRef.name).toBe('zinc-maindb-app');
+    expect([...c.args[0].matchAll(/GRANT (\w+)/g)].map((m) => m[1])).toEqual(['CONNECT']);
   });
 
   test('zinc (staging): Guarantee Mode Shadow, QuoteUrl = the quote Service; token from the shared parameter', () => {

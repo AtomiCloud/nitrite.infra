@@ -35,3 +35,11 @@ resources:
 initResources:
   requests: {cpu: 20m, memory: 32Mi}
   limits: {memory: 128Mi}
+# The zinc database gives PUBLIC no CONNECT, so the read-only role (a CNPG managed role in the
+# data app) also needs CONNECT on that database. A Sync hook Job grants exactly that (and
+# nothing else) as the DB owner, before the Deployment rolls. Same pattern as lithium-connect-grant.
+dbGrant:
+  enabled: true
+  appSecret: zinc-maindb-app # CNPG app secret of the DB owner (host, port, dbname, user, password)
+  role: quote_ro
+  image: ghcr.io/cloudnative-pg/postgresql:17.11-minimal-trixie # psql only; same major as zinc-maindb
