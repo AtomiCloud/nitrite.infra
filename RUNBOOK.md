@@ -381,7 +381,7 @@ there, then prod.**
 | Logto | own, provisioner run, sign-up OPEN (2026-12-17) | own, own provisioner run, sign-up OPEN (2026-12-19) |
 | Email (SES, one `snatcherseal.com` identity) | OFF: `EMAIL=off`, not in terraform `email_envs` (its own PR) | ON: `EMAIL=ses`, sign-up asks for a verified email (SES production access granted 2026-12-19: any address receives) |
 | Google sign-in | OFF: `GOOGLE` unset (own draft PR) | ON: `GOOGLE=on`, client from the staging SSM tree |
-| Logto fork image | chart v1.4.0, image tag `1.46.0` (CI never moves this tag) | chart v1.5.0, image `sha-<aldehyde.logto commit>` with `image.alterationTarget: 1.46.0` (migrations stay on the upstream version; the migrate/setup Jobs get a hash suffix). Promote by copying both to prod in the owner batch |
+| Logto fork image | chart v1.4.0, image tag `1.46.0` (CI never moves this tag) | chart v1.6.0 (v1.5.0+ needed), image `sha-<aldehyde.logto commit>` with `image.alterationTarget: 1.46.0` (migrations stay on the upstream version; the migrate/setup Jobs get a hash suffix); `app.testAccount` (audit@snatcherseal.com, code 123456) ON. Promote image + chart to prod in the owner batch; the test account stays OFF in prod until the owner says yes |
 | Ticket bucket | `…-raichu-store` | `…-raichu-staging-store` |
 | Airwallex | sandbox (DEMO) until launch, then live (launch PR, `airwallex.live_*`, owner only). The webhook stays on prod's `api.` host | the same sandbox keys, permanently |
 | KTMB login (ONE session per account: never shared) | until launch: `ktmb.*` (the current account; prod is the test bed). At launch: `ktmb_prod.*` | OFF until launch (`ktmbLoginReplicas: 0`); after the launch swap: `ktmb.*` |

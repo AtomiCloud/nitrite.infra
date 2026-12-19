@@ -404,7 +404,9 @@ const PROD_REFS = [/\bnitrite\.svc\b/, /\/nitrite\/raichu\//, /snatcherseal-nitr
 describe.skipIf(!R || !existsSync(join(R ?? '', 'staging')))('rendered envs', () => {
   test('staging never points at prod (hosts, namespace, store, bucket, in-cluster URLs)', () => {
     for (const { app, text } of rendered('staging')) {
-      expect({ app, hit: text.match(PROD_HOST)?.[0] }).toEqual({ app, hit: undefined });
+      // the test account's DOMAIN (TEST_ACCOUNT_DOMAIN: the address must be on a domain we control) is not a host
+      const hosts = text.replace(/name: TEST_ACCOUNT_DOMAIN\n\s+value: "?snatcherseal\.com"?\n/g, '');
+      expect({ app, hit: hosts.match(PROD_HOST)?.[0] }).toEqual({ app, hit: undefined });
       for (const re of PROD_REFS) expect({ app, hit: text.match(re)?.[0] }).toEqual({ app, hit: undefined });
     }
   });
@@ -743,6 +745,19 @@ describe.skipIf(!R || !existsSync(join(R ?? '', 'staging')))('rendered envs', ()
       .find((d: any) => d?.kind === 'Ingress' && d.metadata.name === 'lithium');
     expect(ing.metadata.annotations['alb.ingress.kubernetes.io/healthcheck-path']).toBe('/api/status');
     expect(ing.metadata.annotations['alb.ingress.kubernetes.io/success-codes'].split(',')).toContain('204');
+  });
+
+  // Fixed-code test account (RUNBOOK "Test account"): the Logto pod gets it in staging only.
+  test('test account: staging Logto pod has TEST_ACCOUNT_EMAIL/DOMAIN; prod has none', () => {
+    const podEnv = (env: 'prod' | 'staging') => {
+      const dep = rendered(env).filter((r) => r.app.endsWith('-lithium.yaml')).flatMap((r) => docsOf(r.text))
+        .find((d: any) => d?.kind === 'Deployment' && d.metadata.name === 'lithium');
+      return Object.fromEntries((dep.spec.template.spec.containers[0].env ?? []).map((e: any) => [e.name, e.value]));
+    };
+    const p = podEnv('prod');
+    const s = podEnv('staging');
+    expect([p.TEST_ACCOUNT_EMAIL, p.TEST_ACCOUNT_DOMAIN]).toEqual([undefined, undefined]);
+    expect([s.TEST_ACCOUNT_EMAIL, s.TEST_ACCOUNT_DOMAIN]).toEqual(['audit@snatcherseal.com', 'snatcherseal.com']);
   });
 
   // Sign in with Google (RUNBOOK "Google sign-in"): staging first, prod off until the owner approves the batch.

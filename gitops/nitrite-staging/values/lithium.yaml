@@ -7,6 +7,13 @@
 # if a prod host, prod namespace or prod bucket leaks into staging.
 app:
   endpoint: https://auth.staging.snatcherseal.com
+  # Fixed-code test account (aldehyde.logto PR 4, chart v1.6.0): the fork lets
+  # exactly this address sign in with code 123456 (sign-in codes only, read-only,
+  # rate-limited, logged). STAGING ONLY: prod stays off until the owner says yes.
+  # The provisioner creates/flags the user (TEST_ACCOUNT_* in nitrite-staging/lithium).
+  testAccount:
+    email: audit@snatcherseal.com
+    domain: snatcherseal.com
 ingress:
   annotations:
     # Logto /api/status answers 204, not 200: with the ALB default (200) every target
@@ -18,9 +25,9 @@ ingress:
       paths:
         - path: /
           pathType: Prefix
-# Fork build pinned by commit (aldehyde.logto merge 5ea4c0b2bfce8e83ccc79811d5c9cd6f6ce8896e, chart v1.5.0+).
+# Fork build pinned by commit (aldehyde.logto merge 8f73f07450dad578d6da31cb27fb8dc68c63ba90 (PR 4: fixed-code test account), chart v1.5.0+).
 # CI publishes sha-<full commit> for every aldehyde push and never moves the
 # 1.46.0 tag prod runs. Migrations still target the upstream version.
 image:
-  tag: sha-5ea4c0b2bfce8e83ccc79811d5c9cd6f6ce8896e
+  tag: sha-8f73f07450dad578d6da31cb27fb8dc68c63ba90
   alterationTarget: 1.46.0
