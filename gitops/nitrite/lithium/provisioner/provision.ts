@@ -958,9 +958,7 @@ export async function reconcile(api: Logto, want: Desired, log: Log, now = Date.
       await api.req('PATCH', `/connectors/${cur.id}`, { config: { ...cur.config, ...g.config } });
       log('updated Google connector (config)');
     }
-    const targets: string[] = sie.socialSignInConnectorTargets ?? [];
-    if (!targets.includes(g.target)) methods.socialSignInConnectorTargets = [...targets, g.target];
-    if (sie.socialSignIn?.automaticAccountLinking !== true) methods.socialSignIn = { ...(sie.socialSignIn ?? {}), automaticAccountLinking: true };
+    // the sign-in page's social list + account linking are set in step 6, from its fresh read
   }
 
   // 6. sign-in experience (tenant-wide): who may sign up, the brand colour, logo,
@@ -977,6 +975,12 @@ export async function reconcile(api: Logto, want: Desired, log: Log, now = Date.
     throw new Error('the sign-in experience changed in Logto while reconciling: sign-up methods were NOT changed, rerun');
   }
   const sPatch: Json = { ...methods2 };
+  if (want.google) {
+    // other social targets stay, in order; Google is appended once (not an email method: no test-send guard)
+    const targets: string[] = sie2.socialSignInConnectorTargets ?? [];
+    if (!targets.includes(want.google.target)) sPatch.socialSignInConnectorTargets = [...targets, want.google.target];
+    if (sie2.socialSignIn?.automaticAccountLinking !== true) sPatch.socialSignIn = { ...(sie2.socialSignIn ?? {}), automaticAccountLinking: true };
+  }
   if (sie2.signInMode !== want.experience.signInMode) sPatch.signInMode = want.experience.signInMode;
   const c = sie2.color ?? {};
   if (Object.entries(want.experience.color).some(([k, v]) => String(c[k]).toLowerCase() !== String(v).toLowerCase())) {
