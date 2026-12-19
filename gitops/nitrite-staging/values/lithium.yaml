@@ -8,6 +8,11 @@
 app:
   endpoint: https://auth.staging.snatcherseal.com
 ingress:
+  annotations:
+    # Logto /api/status answers 204, not 200: with the ALB default (200) every target
+    # is unhealthy, the ALB fails open, and a new pod never passes its
+    # target-health readiness gate, so a rollout hangs. Staging first; prod next.
+    alb.ingress.kubernetes.io/success-codes: "200,204"
   hosts:
     - host: auth.staging.snatcherseal.com
       paths:
