@@ -26,6 +26,11 @@ appSettings: &appSettings
   # itself stays OFF in staging, this only makes the deployed code slot-aware). Prod: base default false.
   buyer:
     slotAware: true
+  # Settle "payment to KTMB unclear" on multi-slot / party bookings from KTMB (ticket list + e-wallet ledger) on a
+  # backoff instead of parking them for staff (nitrite.tin docs/contributor/recovery/features/unclear-payment-check.mdx).
+  # Staging only; prod: base default false. Pairs with zinc Booking:KtmbNotPaidEnabled.
+  recoverer:
+    walletCheckEnable: true
   poller:
     pollee:
       namespace: nitrite-staging
