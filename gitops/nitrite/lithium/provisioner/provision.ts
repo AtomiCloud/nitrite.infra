@@ -325,6 +325,9 @@ export function desired(
     throw new Error(`SIGN_IN_MODE must be one of ${SIGN_IN_MODES.join(', ')}`);
   }
   const policy = opts.signInPolicy ?? 'password';
+  // the test user has no username or password: under the password policy Logto would ask it for a username at
+  // sign-in, which the fork's read-only guard refuses, locking the account out
+  if (opts.testAccount && policy !== 'code') throw new Error('TEST_ACCOUNT_* needs SIGN_IN_POLICY=code');
   if (policy === 'code' && (!email || email.enforce === false)) {
     throw new Error('SIGN_IN_POLICY=code needs EMAIL=ses or EMAIL=smtp (everyone signs in with an email code)');
   }

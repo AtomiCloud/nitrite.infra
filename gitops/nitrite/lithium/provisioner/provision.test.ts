@@ -1520,7 +1520,12 @@ describe('SIGN_IN_POLICY=code (staging: every sign-in is an email code or Google
 
 describe('TEST_ACCOUNT_* (the one audit / app-store review account)', () => {
   const T = { email: 'audit@snatcherseal.com' };
-  const ON = desired('https://api.snatcherseal.com', 'https://snatcherseal.com', 'SignIn', null, { testAccount: T });
+  const KEY = { accessKeyId: 'AKIAEXAMPLEKEY000001', secretAccessKey: 'ses-secret-value-0001', region: 'ap-southeast-1', from: 'noreply@snatcherseal.com', fromName: 'SnatcherSeal' };
+  const ON = desired('https://api.snatcherseal.com', 'https://snatcherseal.com', 'SignIn', KEY, { testAccount: T, signInPolicy: 'code' });
+
+  test('needs SIGN_IN_POLICY=code (the code-only user would be asked for a username and locked out)', () => {
+    expect(() => desired('https://api.snatcherseal.com', 'https://snatcherseal.com', 'SignIn', KEY, { testAccount: T })).toThrow(/needs SIGN_IN_POLICY=code/);
+  });
   const run = (f: FakeLogto, want = ON) => reconcile(new Logto('http://l', 'mgmt-token', f.fetch as any), want, () => {});
 
   test('parsing: both or neither, the address must be on the domain', () => {
@@ -1621,7 +1626,8 @@ describe('LOGTO_I18N (Malay sign-in pages + localized emails)', () => {
 });
 
 describe('TEST_ACCOUNT_*: drift', () => {
-  const ON = desired('https://api.snatcherseal.com', 'https://snatcherseal.com', 'SignIn', null, { testAccount: { email: 'audit@snatcherseal.com' } });
+  const KEY = { accessKeyId: 'AKIAEXAMPLEKEY000001', secretAccessKey: 'ses-secret-value-0001', region: 'ap-southeast-1', from: 'noreply@snatcherseal.com', fromName: 'SnatcherSeal' };
+  const ON = desired('https://api.snatcherseal.com', 'https://snatcherseal.com', 'SignIn', KEY, { testAccount: { email: 'audit@snatcherseal.com' }, signInPolicy: 'code' });
   test('fails when the test user has a password or a linked identity (it signs in by code only)', async () => {
     for (const extra of [{ hasPassword: true }, { identities: { google: { userId: 'g' } } }]) {
       const f = new FakeLogto();
