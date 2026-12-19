@@ -67,7 +67,7 @@ approved DurianCloud design (`ProtoDurian/diene-corpus` origin/main:
 - **DNS-only (grey cloud) by default** (external-dns default; no `proxied` annotation).
   - This matches DurianCloud's "gray by default" posture (ARCHITECTURE §4).
   - It keeps TLS simple, ending at the ALB with ACM.
-  - Orange-cloud later is one annotation (`external-dns.alpha.kubernetes.io/cloudflare-proxied`). Set SSL mode Full (strict) when you do.
+  - Orange-cloud later is one annotation (`external-dns.kubernetes.io/cloudflare-proxied: "true"`; external-dns v0.24 ignores the old `external-dns.alpha.kubernetes.io/` prefix unless `--enable-legacy-annotation-prefix` is set, so the existing `…alpha…/ttl` annotations are ignored too). Set SSL mode Full (strict) when you do. Staging is proxied first (slow-network work).
 - **App wiring**:
   - Logto `app.endpoint`; zinc issuer and audience.
   - zinc CORS origins `https://snatcherseal.com` + `https://www.snatcherseal.com`.

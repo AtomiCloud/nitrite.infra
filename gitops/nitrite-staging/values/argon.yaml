@@ -25,4 +25,6 @@ ingress:
     # NEEDS zone snatcherseal.com SSL/TLS mode "Full (strict)" (the ALB has the ACM cert): with
     # "Flexible" Cloudflare would call the ALB on :80 and its HTTPS redirect would loop.
     # Prod (gitops/nitrite/values/argon.yaml) stays DNS-only until the owner's batch.
-    external-dns.alpha.kubernetes.io/cloudflare-proxied: "true"
+    # external-dns v0.24 reads only the external-dns.kubernetes.io/ prefix (the legacy
+    # external-dns.alpha.kubernetes.io/ one needs --enable-legacy-annotation-prefix, which is off).
+    external-dns.kubernetes.io/cloudflare-proxied: "true"

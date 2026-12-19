@@ -532,7 +532,7 @@ describe.skipIf(!R || !existsSync(join(R ?? '', 'staging')))('rendered envs', ()
       rendered(env).flatMap((r) => docsOf(r.text)).filter((d: any) => d?.kind === 'Ingress');
     const proxied = (env: 'prod' | 'staging') =>
       ingresses(env)
-        .filter((d: any) => d.metadata.annotations?.['external-dns.alpha.kubernetes.io/cloudflare-proxied'] === 'true')
+        .filter((d: any) => d.metadata.annotations?.['external-dns.kubernetes.io/cloudflare-proxied'] === 'true')
         .flatMap((d: any) => d.spec.rules.map((r: any) => r.host));
     expect(ingresses('prod').length).toBeGreaterThan(0);
     expect({ prod: proxied('prod'), staging: proxied('staging') }).toEqual({ prod: [], staging: ['staging.snatcherseal.com'] });
