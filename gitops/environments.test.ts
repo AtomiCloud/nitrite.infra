@@ -446,6 +446,64 @@ describe.skipIf(!R || !existsSync(join(R ?? '', 'staging')))('rendered envs', ()
     expect(zincFlags('staging').require3ds.every(truthy)).toBe(true);
   });
 
+  // zinc Payment:Card:BookingsEnabled (card checkout). Staging ON so customers can
+  // buy by card on the sandbox; prod OFF until the owner approves the batch.
+  // The ES env wins at runtime, so it must agree with the settings ConfigMaps.
+  const cardBookings = (env: 'prod' | 'staging') => {
+    const all = rendered(env).filter((r) => r.app.endsWith('-zinc.yaml')).flatMap((r) => docsOf(r.text));
+    const out: unknown[] = [];
+    for (const d of all) {
+      if (d?.kind === 'ConfigMap' && /^zinc-.*-config$/.test(d.metadata.name)) {
+        for (const v of Object.values(d.data ?? {})) {
+          const s = Bun.YAML.parse(String(v)) as any;
+          if (s?.Payment?.Card && 'BookingsEnabled' in s.Payment.Card) out.push(s.Payment.Card.BookingsEnabled);
+        }
+      }
+      if (d?.kind === 'ExternalSecret' && d.metadata.name === 'zinc') {
+        const data = d.spec.target.template.data;
+        if ('ATOMI_Payment__Card__BookingsEnabled' in data) out.push(data.ATOMI_Payment__Card__BookingsEnabled);
+      }
+    }
+    return out;
+  };
+
+  test('zinc card bookings: ON everywhere in staging, OFF everywhere in prod, and never on with Airwallex live', () => {
+    const st = cardBookings('staging');
+    const pr = cardBookings('prod');
+    expect(st.length).toBeGreaterThan(0);
+    expect(pr.length).toBeGreaterThan(0);
+    expect(st.map(truthy)).toEqual(st.map(() => true));
+    expect(pr.map(truthy)).toEqual(pr.map(() => false));
+    expect(zincFlags('staging').allowLive.some(truthy)).toBe(false);
+  });
+
+  test('zinc email: staging ON over SES from noreply@snatcherseal.com (ES env agrees); prod stays OFF', () => {
+    const docs = (env: 'prod' | 'staging') => rendered(env).filter((r) => r.app.endsWith('-zinc.yaml')).flatMap((r) => docsOf(r.text));
+    const es = (env: 'prod' | 'staging') => docs(env).find((d: any) => d?.kind === 'ExternalSecret' && d.metadata.name === 'zinc');
+    const api = (env: 'prod' | 'staging') =>
+      docs(env)
+        .filter((d: any) => d?.kind === 'ConfigMap' && d.metadata.name === 'zinc-api-config')
+        .flatMap((d: any) => Object.values(d.data ?? {}).map((v) => Bun.YAML.parse(String(v)) as any))
+        .filter((s: any) => s?.Notification);
+    expect(es('staging').spec.target.template.data.ATOMI_Notification__Enabled).toBe('true');
+    // zinc rejects every recipient when AllowAnyRecipient is false (empty allowlists)
+    expect(es('staging').spec.target.template.data.ATOMI_Notification__AllowAnyRecipient).toBe('true');
+    expect(es('prod').spec.target.template.data.ATOMI_Notification__Enabled).toBe('false');
+    expect(es('prod').spec.target.template.data.ATOMI_Notification__AllowAnyRecipient).toBe('false');
+    const st = api('staging');
+    expect(st.length).toBeGreaterThan(0);
+    for (const s of st) {
+      expect(s.Notification.Enabled).toBe(true);
+      expect(s.Notification.AllowAnyRecipient).toBe(true);
+      expect(s.Smtp.TRANSACTIONAL.Transport).toBe('Ses');
+      // zinc refuses to start SES without a Region; IAM pins the sender address
+      expect(s.Smtp.TRANSACTIONAL.Region).toBe('ap-southeast-1');
+      expect(s.Smtp.TRANSACTIONAL.FromEmail).toBe('noreply@snatcherseal.com');
+      expect(s.Brand.SenderEmail).toBe('noreply@snatcherseal.com');
+    }
+    for (const s of api('prod')) expect(s.Notification.Enabled).toBe(false);
+  });
+
   test('zinc PII config lands in both envs: KnownNetworks in the api settings, ReferenceKey from the env\'s own SSM tree', () => {
     for (const env of ['prod', 'staging'] as const) {
       const all = rendered(env).filter((r) => r.app.endsWith('-zinc.yaml')).flatMap((r) => docsOf(r.text));
