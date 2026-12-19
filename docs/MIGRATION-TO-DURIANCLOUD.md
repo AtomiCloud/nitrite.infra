@@ -51,6 +51,12 @@ additions and the remaining portability gaps are listed below.
     preserving recipient/notification and money fences. Until then, pikachu must
     use permitted loopback SMTP; a real relay or SES fails startup even with
     `Notification.Enabled: false` (sources under "zinc" below).
+  - **Airwallex binding follows the landscape too.** zinc's
+    `AirwallexEndpointPolicy.cs` requires `Payment.Airwallex.TargetLandscape` to
+    equal `App.Landscape` (today `raichu`, `gitops/nitrite/values/zinc.yaml`;
+    staging inherits it). Wherever `App.Landscape` changes, set `TargetLandscape`
+    to the same value. Keep `Binding: sandbox`, the demo endpoint and
+    `AllowLive: false`. Loopback SMTP alone does not get pikachu past startup.
 
 ## What state exists, and how to read or move it
 
@@ -202,15 +208,20 @@ plaintext.
       writes too; keep admin access only for rotation.
       **4.1b:** only now rotate the Logto M2M secrets (tin, helium, zinc where enabled) and the site app
       secret, in Logto (step 2.5.4). Logto stays running for admin rotation;
-      public writers and deletion workers stay stopped through the snapshots.
-   2. `pg_dump -Fc` zinc (`nitrite-zinc`) and Logto (`logto`) from CNPG, then
-      `pg_restore` into the Neon branches. Or restore the latest barman base
-      backup + WAL from `s3://<backup bucket>/cnpg/…` into a CNPG cluster and dump from there.
+      public writers and deletion workers stay stopped **until the traffic flip**
+      (through target verification), not just through the snapshots. This applies
+      to a data-preserving (prod) move; fresh staging stays disposable.
+   2. `pg_dump -Fc` zinc (`nitrite-zinc`) and Logto (`logto`) from CNPG, from the
+      live, quiesced DBs, then `pg_restore` into the Neon branches. Or, from barman
+      (`s3://<backup bucket>/cnpg/…`): replay BOTH DBs to a confirmed recovery point
+      taken after the rotation and while quiesced (not just "the latest" backup),
+      then dump from there. Both DBs must come from the same quiesced point.
       Preserve zinc's `LogtoUserDeletionJobs`, including unfinished leases and
       retry state, with the matching Logto snapshot. Restore both DBs; resume the
       worker only against restored Logto. Copying just Logto's app/role is not
-      enough. If zinc PR 39 is deployed, preserve its email snapshot columns and
-      apply matching migrations before startup ("zinc" below).
+      enough. Resume writes and deletion jobs only on the target, after both
+      restores and the provisioner have run. If zinc PR 39 is deployed, preserve
+      its email snapshot columns and apply matching migrations before startup ("zinc" below).
    3. Copy the ticket PDFs: `aws s3 sync s3://<store bucket> <tigris bucket>`. Object keys are unchanged.
    4. Streams/KV: drain the queues first (cdc/poller idle). The Dragonfly
       snapshots are disposable. Queued `Reserver` items are just expired holds.
@@ -310,9 +321,9 @@ Staging SES and the Logto connector are merged
 staging configuration requires verified email (`EMAIL=ses`,
 [enforcement change](https://github.com/AtomiCloud/nitrite.infra/pull/76)).
 **Live, verified 2026-12-19:** the staging provisioner applied `signUp` email
-verification; existing users get `user.missing_profile [email]`. The staging
-tester address is verified in the SES sandbox. The account is still in the
-sandbox; production access has not been requested. Production email remains
+verification; existing users without a verified email are asked to add and verify
+one (`user.missing_profile [email]`). The staging tester address is verified in
+the SES sandbox, and SES is still in the sandbox. Production email remains
 off ([draft](https://github.com/AtomiCloud/nitrite.infra/pull/67)).
 Sources: `terraform/cluster/ses.tf`,
 `gitops/nitrite-staging/lithium/email-externalsecret.yaml`,
@@ -325,8 +336,8 @@ to an AWS account **and region** (today `ap-southeast-1`). Choose one route:
 
 | Route | What moves / stays | Before traffic moves |
 |---|---|---|
-| New AWS account or region | Create and verify a new `snatcherseal.com` identity; generate new Easy DKIM CNAMEs; configure MAIL FROM again; mint new send credentials | Publish the new DKIM records, check the returned `SigningHostedZone`, obtain production access and verify real delivery. Privately export/import suppressed recipients and preserve `BOUNCE` / `COMPLAINT` suppression; they do not follow the domain |
-| Keep SES in this account and region | Keep identity, DNS, sandbox/production status and suppression list. DurianCloud can send from another cluster/cloud using an IAM user key from the identity-owning account | Deliver a send-only key through Infisical, update the connector/app, verify delivery, then revoke the old key. Keep these SES/IAM resources out of the old stack's teardown |
+| New AWS account or region | Create and verify a new `snatcherseal.com` identity; generate new Easy DKIM CNAMEs; configure MAIL FROM again; mint new send credentials | Publish the new DKIM records, check the returned `SigningHostedZone` and verify real delivery. Production access is needed before mailing unverified recipients (any real users); verified sandbox recipients are enough for a staging check. Privately export/import suppressed recipients and preserve `BOUNCE` / `COMPLAINT` suppression; they do not follow the domain |
+| Keep SES in this account and region | Keep identity, DNS, sandbox/production status and suppression list. DurianCloud can send from another cluster/cloud using an IAM user key from the identity-owning account | Deliver a send-only key through Infisical, update the connector/app, verify delivery from the target, then revoke the old key only once the old cluster has stopped sending. Keep these SES/IAM resources out of the old stack's teardown |
 | Delegate to DurianCloud's AWS identity | Keep the old SES identity; attach a sending authorization policy for the new account/role and grant the caller permission to send | Use the identity owner's regional endpoint; both accounts need production access there for unverified recipients. Establish the delegate's sending quota, bounce/complaint monitoring and account suppression policy/list. Preserve the sender restriction and support the identity ARN explicitly; see "Not portable today" |
 
 SES regional rules: [AWS regions and SES](https://docs.aws.amazon.com/ses/latest/dg/regions.html).
@@ -412,6 +423,9 @@ on the pending branch. `OptionsExtensions.cs` validates this at startup even
 with notifications disabled. Update landscape/SMTP validation before using a
 real relay in pikachu, or use permitted loopback SMTP. Preserve recipient,
 notification and money fences; renaming the current raichu coordinate is insufficient.
+Also set `Payment.Airwallex.TargetLandscape` to the new landscape
+(`AirwallexEndpointPolicy.cs` requires it to equal `App.Landscape`), keeping the
+sandbox binding, demo endpoint and `AllowLive: false`.
 
 Keep `Brand.SenderEmail: noreply@snatcherseal.com` in
 `gitops/nitrite/values/zinc.yaml` aligned with provisioner `EMAIL_FROM` and
@@ -494,6 +508,7 @@ identity system. Outside AWS, choose the alternatives below.
 |---|---|
 | Provisioner only reconciles Amazon SES email | `gitops/nitrite/lithium/provisioner/provision.ts`: add SMTP connector/config/templates and its test-send path; update Job/overlay secret inputs. Rehearse the single-connector switch for a restored required-email DB, with freeze, rollback and real-delivery checks. `EMAIL=off` leaves connector/methods intact |
 | pikachu fails zinc's real-relay validation | `App/StartUp/Options/{LandscapePolicy,SmtpTransportPolicy,OptionsExtensions}.cs`: approve pikachu's effect policy and update validation, keeping recipient/notification and money fences; otherwise use permitted loopback SMTP |
+| zinc's Airwallex binding is tied to the landscape | Config, not code: `gitops/nitrite/values/zinc.yaml` `Payment.Airwallex.TargetLandscape` must equal `App.Landscape` (`AirwallexEndpointPolicy.cs`). Set it per env when the landscape changes; keep sandbox binding, demo endpoint, `AllowLive: false` |
 | Delegated SES sending is not exposed | zinc `App/StartUp/Options/SmtpOption.cs` and `App/StartUp/Smtp/SesEmailClient.cs` on pending SES branch: add identity ARN config and populate `FromEmailAddressIdentityArn`. Infra `provision.ts` hardcodes the SES connector config too; verify/extend Logto for delegation. Logto needs a scoped static IAM user key or connector changes for assumed roles/default chain. Use the owner's regional endpoint; check both accounts' production access, delegate quota/metrics and suppression state |
 | Non-AWS storage/SMTP secret delivery is not wired | `gitops/nitrite/secrets/zinc/externalsecret.yaml` forces `ATOMI_BlockStorage__MAIN__AccessKey` / `SecretKey` empty and has no SMTP credentials. Replace these with Infisical/Secret references and add `ATOMI_Smtp__TRANSACTIONAL__Username` / `Password`; update both envs' endpoints/transport. The app already supports static S3-compatible keys and SMTP |
 | EKS/EBS/ALB configuration and pending EC2 volume tools | `terraform/cluster/`, `gitops/platform/config/storage-ingress.yaml`, `gitops/platform/nodes/nodepool.yaml`, pending `scripts/move-pv-az`: replace provider infrastructure, storage class and AZ pins. Service charts need Gateway API routes for DurianCloud's kgateway (as above); no app AWS rewrite follows from this |
@@ -520,10 +535,10 @@ pending `feat/ses-transport` branch. Findings:
 
 | Component | AWS-specific today? | How to move | Blocking code change (if any) |
 |---|---|---|---|
-| Logto DB, users, zinc M2M app + deletion jobs | No | Stop/drain deletion workers and quiesce public Logto writes before rotation and both dumps; restore both DBs with leases/retries; resume only against restored Logto | None; repoint internal endpoint if renamed |
+| Logto DB, users, zinc M2M app + deletion jobs | No | Stop/drain deletion workers and quiesce public Logto writes before rotation; keep the source frozen until the traffic flip; dump (or barman-replay) both DBs at the same post-rotation quiesced point; resume writes and jobs only on the target | None; repoint internal endpoint if renamed |
 | Logto email | SES connector today | Separately issue and deliver a replacement owning-account pair per enabled env; update region; verify real delivery before old-key retirement. Provider swap needs a frozen single-connector switch and rollback | SMTP provisioning or delegated identity support if choosing those routes; connector changes for assumed roles/default chain |
 | SES delivery state and email DNS | Yes | Gate teardown on retained SES/IAM/email DNS handoff or working replacements. Separate MAIL FROM subdomains during regional overlap, or coordinate one MX switch; verify production access and suppression state | None for new identity or owning-account key; delegation needs ARN support and both accounts' access/quota checks |
-| zinc email + PR 39 email snapshot | Main: SMTP; pending: optional SES API | Configure transport/secrets and verified From fallback; preserve email snapshot columns, apply matching migrations and test token verification + verified-recipient delivery under existing fences | pikachu effect policy/validation before real relay; secret wiring; delegated SES ARN support if needed |
+| zinc email + PR 39 email snapshot | Main: SMTP; pending: optional SES API | Configure transport/secrets and verified From fallback; preserve email snapshot columns, apply matching migrations and test token verification + verified-recipient delivery under existing fences | pikachu effect policy/validation before real relay; `Payment.Airwallex.TargetLandscape` = new landscape; secret wiring; delegated SES ARN support if needed |
 | Ticket objects | Current endpoint/identity: yes; app: S3-compatible | Copy objects; change bucket, read/write endpoints, TLS and static keys, or retain S3 with AWS credentials | Secret delivery wiring; no app rewrite |
 | CNPG databases + pending standby | Current EBS/backups: yes; Postgres: no | Logical restore to Neon, or new CNPG storage class/placement; replace backup policy | None in app; replace cluster manifests |
 | barman backup/WAL history | Current S3 IAM: yes | Keep readable through fallback; IRSA or new endpoint + Secret keys; rehearse restore | None in app; replace ObjectStore auth/config |
