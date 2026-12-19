@@ -510,6 +510,48 @@ describe.skipIf(!R || !existsSync(join(R ?? '', 'staging')))('rendered envs', ()
     expect(zincFlags('staging').allowLive.some(truthy)).toBe(false);
   });
 
+  // zinc multi-slot booking (several acceptable times on one trip). Staging ON, prod renders none of it (zinc
+  // default off). zinc refuses to start with the flags on unless SlotAwareBuyerConfirmed, so they must travel together;
+  // it also needs the cart gate (multi-trip submit + card bookings).
+  const multiSlot = (env: 'prod' | 'staging') => {
+    const all = rendered(env).filter((r) => r.app.endsWith('-zinc.yaml')).flatMap((r) => docsOf(r.text));
+    const out: Record<string, unknown[]> = { MultiSlotEnabled: [], PartyTogetherEnabled: [], SlotAwareBuyerConfirmed: [] };
+    for (const d of all) {
+      if (d?.kind === 'ConfigMap' && /^zinc-.*-config$/.test(d.metadata.name)) {
+        for (const v of Object.values(d.data ?? {})) {
+          const s = Bun.YAML.parse(String(v)) as any;
+          for (const k of Object.keys(out)) if (s?.Booking && k in s.Booking) out[k].push(s.Booking[k]);
+        }
+      }
+      if (d?.kind === 'ExternalSecret' && d.metadata.name === 'zinc') {
+        const data = d.spec.target.template.data;
+        for (const k of Object.keys(out)) if (`ATOMI_Booking__${k}` in data) out[k].push(data[`ATOMI_Booking__${k}`]);
+      }
+    }
+    return out;
+  };
+
+  test('zinc multi-slot: ON in staging with the slot-aware buyer confirmed and the cart gate; never on in prod', () => {
+    const st = multiSlot('staging');
+    const pr = multiSlot('prod');
+    for (const k of Object.keys(st)) {
+      expect({ k, found: st[k].length > 0 }).toEqual({ k, found: true });
+      expect({ k, v: st[k].map(truthy) }).toEqual({ k, v: st[k].map(() => true) });
+      expect({ k, v: pr[k].map(truthy) }).toEqual({ k, v: pr[k].map(() => false) });
+    }
+    expect(multiTrip('staging').map(truthy)).toEqual(multiTrip('staging').map(() => true));
+    expect(cardBookings('staging').map(truthy)).toEqual(cardBookings('staging').map(() => true));
+  });
+
+  test('tin buyer.slotAware: true in staging only; the buyer itself stays OFF and payEnabled is never touched', () => {
+    const stg = Bun.YAML.parse(read('gitops/nitrite-staging/values/tin.yaml')) as any;
+    const base = Bun.YAML.parse(read('gitops/nitrite/values/tin.yaml')) as any;
+    expect(stg.appSettings.buyer.slotAware).toBe(true);
+    expect(base.appSettings?.buyer?.slotAware ?? false).toBe(false);
+    expect(base.buyer.enabled).toBe(false);
+    expect(JSON.stringify(stg)).not.toContain('payEnabled');
+  });
+
   test('zinc email: staging ON over SES from noreply@snatcherseal.com (ES env agrees); prod stays OFF', () => {
     const docs = (env: 'prod' | 'staging') => rendered(env).filter((r) => r.app.endsWith('-zinc.yaml')).flatMap((r) => docsOf(r.text));
     const es = (env: 'prod' | 'staging') => docs(env).find((d: any) => d?.kind === 'ExternalSecret' && d.metadata.name === 'zinc');

@@ -22,6 +22,10 @@ appSettings: &appSettings
     logto:
       tokenEndpoint: https://auth.staging.snatcherseal.com/oidc/token
       resource: https://api.staging.snatcherseal.com
+  # Multi-slot: claim bookings on any of their accepted times and fence KTMB Pay in zinc (staging only; the buyer
+  # itself stays OFF in staging, this only makes the deployed code slot-aware). Prod: base default false.
+  buyer:
+    slotAware: true
   poller:
     pollee:
       namespace: nitrite-staging
