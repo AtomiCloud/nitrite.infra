@@ -362,6 +362,19 @@ describe('KTMB: one session per account (owner 2026-12-16: prod is the test bed 
   });
 });
 
+// zinc mounts its settings ConfigMap via subPath, so a config-only change is never seen
+// by a running pod and Reloader ignores ConfigMaps: the chart's checksum/config pod
+// annotation (api.configChecksum.enabled) is what rolls it. Staging opts in; prod keeps the
+// chart default so its pod template does not change.
+describe('zinc config checksum (staging only)', () => {
+  const zincValues = (rel: string) => Bun.YAML.parse(read(rel)) as any;
+  test('staging api opts in; prod sets nothing; the migration Job has no such value', () => {
+    expect(zincValues('gitops/nitrite-staging/values/zinc.yaml').api.configChecksum).toEqual({ enabled: true });
+    expect(zincValues('gitops/nitrite-staging/values/zinc.yaml').migration.configChecksum).toBeUndefined();
+    expect(JSON.stringify(zincValues('gitops/nitrite/values/zinc.yaml')).includes('configChecksum')).toBe(false);
+  });
+});
+
 // ---------------- rendered output (RENDER_DIR) ----------------
 const R = process.env.RENDER_DIR;
 const rendered = (env: 'prod' | 'staging') =>
@@ -680,5 +693,21 @@ describe.skipIf(!R || !existsSync(join(R ?? '', 'staging')))('rendered envs', ()
         .sort();
     expect(names('staging')).toEqual(names('prod'));
     expect(names('staging').some((n) => n.includes('buyer'))).toBe(false);
+  });
+
+  // Needs nitrite.zinc main to carry api.configChecksum (zinc chart PR merged first).
+  test('zinc api: staging pod template carries checksum/config (sha256); prod renders none', () => {
+    const apiDeploy = (env: 'prod' | 'staging') =>
+      rendered(env)
+        .filter((r) => r.app.endsWith('-zinc.yaml'))
+        .flatMap((r) => docsOf(r.text))
+        .find((d: any) => d?.kind === 'Deployment' && d.metadata.name === 'zinc-api');
+    expect(apiDeploy('staging').spec.template.metadata.annotations['checksum/config']).toMatch(/^[0-9a-f]{64}$/);
+    expect(Object.keys(apiDeploy('prod').spec.template.metadata.annotations ?? {}).filter((k) => k.startsWith('checksum/'))).toEqual([]);
+    // the migration is a Job: no checksum annotation anywhere in zinc besides the api pod template
+    for (const env of ['prod', 'staging'] as const)
+      for (const r of rendered(env).filter((r) => r.app.endsWith('-zinc.yaml')))
+        for (const d of docsOf(r.text).filter((d: any) => d?.kind === 'Job'))
+          expect({ env, job: d.metadata.name, ann: d.spec.template.metadata.annotations?.['checksum/config'] }).toEqual({ env, job: d.metadata.name, ann: undefined });
   });
 });
