@@ -534,6 +534,39 @@ describe.skipIf(!R || !existsSync(join(R ?? '', 'staging')))('rendered envs', ()
     expect(zincFlags('staging').allowLive.some(truthy)).toBe(false);
   });
 
+  // zinc Booking:MultiTripSubmitEnabled (the cart: several trips, ONE checkout). Staging ON; prod is not touched
+  // at all (no Booking settings rendered, so zinc's own default false applies). It only works with card bookings,
+  // so it may never be on where those are off.
+  const multiTrip = (env: 'prod' | 'staging') => {
+    const all = rendered(env).filter((r) => r.app.endsWith('-zinc.yaml')).flatMap((r) => docsOf(r.text));
+    const out: unknown[] = [];
+    for (const d of all) {
+      if (d?.kind === 'ConfigMap' && /^zinc-.*-config$/.test(d.metadata.name)) {
+        for (const v of Object.values(d.data ?? {})) {
+          const s = Bun.YAML.parse(String(v)) as any;
+          if (s?.Booking && 'MultiTripSubmitEnabled' in s.Booking) out.push(s.Booking.MultiTripSubmitEnabled);
+        }
+      }
+      if (d?.kind === 'ExternalSecret' && d.metadata.name === 'zinc') {
+        const data = d.spec.target.template.data;
+        if ('ATOMI_Booking__MultiTripSubmitEnabled' in data) out.push(data.ATOMI_Booking__MultiTripSubmitEnabled);
+      }
+    }
+    return out;
+  };
+
+  test('zinc multi-trip cart: ON everywhere in staging (with card bookings on), never on in prod', () => {
+    const st = multiTrip('staging');
+    const pr = multiTrip('prod');
+    expect(st.length).toBeGreaterThan(0);
+    expect(st.map(truthy)).toEqual(st.map(() => true));
+    // prod renders no Booking setting at all (default off); if one is ever written it must be false
+    expect(pr.map(truthy)).toEqual(pr.map(() => false));
+    // the cart needs card bookings: staging has them on everywhere the cart is
+    expect(cardBookings('staging').map(truthy)).toEqual(cardBookings('staging').map(() => true));
+    expect(zincFlags('staging').allowLive.some(truthy)).toBe(false);
+  });
+
   test('zinc email: staging ON over SES from noreply@snatcherseal.com (ES env agrees); prod stays OFF', () => {
     const docs = (env: 'prod' | 'staging') => rendered(env).filter((r) => r.app.endsWith('-zinc.yaml')).flatMap((r) => docsOf(r.text));
     const es = (env: 'prod' | 'staging') => docs(env).find((d: any) => d?.kind === 'ExternalSecret' && d.metadata.name === 'zinc');
