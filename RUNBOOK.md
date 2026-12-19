@@ -543,7 +543,7 @@ touched. `connector` = only the SES connector (nothing changes for users). `ses`
 AND the email becomes mandatory. Before the connector is written or the email made mandatory,
 the provisioner does ONE real send through SES (Logto's connector test, to the SES mailbox
 simulator `success@simulator.amazonses.com`, or `EMAIL_TEST_TO`). If it fails (domain not verified
-yet, bad key, IAM), or the key is missing, the run FAILS (sync shows failed) and the email connector and sign-up settings stay as they were (the idempotent resource/app/JWT steps run before this check for SES, so those may already be in place).
+yet, bad key, IAM) the run FAILS (sync shows failed) and the email connector and sign-up settings stay as they were; the idempotent resource/app/JWT steps run before this check for SES, so those may already be in place. A missing key fails earlier, while the env is validated, before Logto is contacted at all.
 
 What a user sees with `EMAIL=ses`: sign-up asks for username, password **and email**, then a
 6-digit code mailed from SnatcherSeal. **Existing username-only users** are asked by Logto at
@@ -634,7 +634,7 @@ providers, so users see only a different sender path.
 2. **Freeze (a quiet 10 minutes):** announce it; merge nothing else touching `nitrite[-staging]-lithium`;
    pause that app's auto-sync if you want it explicit. Prod only: take a Logto DB backup first,
    `scripts/ss kubectl cnpg backup lithium-maindb -n nitrite --method plugin --plugin-name barman-cloud.cloudnative-pg.io`
-   (staging has no backups: its data is disposable, so there the connector note below is the only record). Note the current connector: Logto console →
+   and wait until that `Backup` shows phase `completed` (`scripts/ss kubectl -n nitrite get backup`) before step 3 (staging has no backups: its data is disposable, so there the connector note below is the only record). Note the current connector: Logto console →
    Connectors → Email.
 3. **Switch (one reviewed PR):** in that env's Job/overlay keep the mode you run today and change only
    the provider: `EMAIL: ses` → `EMAIL: smtp` (mandatory email stays), `EMAIL: connector` → `EMAIL: connector`

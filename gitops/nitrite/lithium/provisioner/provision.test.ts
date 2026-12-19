@@ -1136,8 +1136,8 @@ describe('email sign-up via SMTP (EMAIL=smtp | EMAIL=connector + EMAIL_PROVIDER=
     });
     const t = (c.config as any).templates as any[];
     // the same branded templates as SES, every usage type, as html
-    expect(t.map((x) => x.usageType).sort()).toEqual(ON.email!.connector.config.templates.map((x) => x.usageType).sort());
     const ses = desired('https://api.snatcherseal.com', 'https://snatcherseal.com', 'SignIn', { accessKeyId: 'a', secretAccessKey: 'b', region: 'ap-southeast-1', from: SMTP.from, fromName: 'SnatcherSeal' });
+    expect(t.map((x) => x.usageType).sort()).toEqual(ses.email!.connector.config.templates.map((x) => x.usageType).sort());
     for (const x of t) {
       expect(x.contentType).toBe('text/html');
       const same = ses.email!.connector.config.templates.find((y) => y.usageType === x.usageType)!;
