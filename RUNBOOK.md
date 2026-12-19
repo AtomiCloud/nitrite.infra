@@ -647,6 +647,13 @@ providers, so users see only a different sender path.
    guard is better on). Only after the rollback window: retire the SES key (see "Turning email
    sign-up OFF again" step 3 for the order) and the SES DNS.
 
+Why the freeze matters: Logto's Management API has no transactions or compare-and-swap, and `POST
+/connectors` replaces the email connector unconditionally. The provisioner re-reads the connector list
+right before its write and refuses an unexpected provider, but a console edit in the milliseconds
+between that read and the write cannot be detected. So during the switch nobody edits Connectors or
+Sign-in experience in the Logto console, and no second provisioner Job runs (Argo `BeforeHookCreation`
+already makes the Job single). Any failure leaves a state a rerun converges from.
+
 **Rollback** (any time after step 3): set `EMAIL: ses` (the `SES_*` env and key are still there) with
 `EMAIL_REPLACE_CONNECTOR: "true"`, sync: a test send through SES, then the swap back. **Also remove
 `EMAIL_TEST_TO`** (or set an address verified in the SES sandbox): for SES it overrides the mailbox
