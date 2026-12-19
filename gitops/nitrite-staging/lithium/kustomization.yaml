@@ -26,6 +26,8 @@
 # (or Google); no password sign-in, sign-up = email + code (owner: no email + password
 # sign-in without a code; Logto cannot add an email-code step to password sign-ins while
 # code sign-in is on). Prod leaves it unset = password (today's methods).
+# LOGTO_I18N: staging only. "on" = Malay (ms-MY) sign-in pages (Logto custom phrases) and
+# every Logto email in en / ms-MY / zh-CN in the SnatcherSeal email theme. Prod: unset = off.
 # TEST_ACCOUNT_*: staging only. The one audit / app-store review user (no roles, flagged
 # customData.testAccount). Its fixed sign-in code needs the Logto fork + chart
 # app.testAccount too (separate PR). Prod: unset = no test user, until the owner says yes.
@@ -58,6 +60,7 @@ patches:
                   - { name: SIGN_IN_MODE, value: SignInAndRegister } # staging: sign-up OPEN (2026-12-19), like prod
                   - { name: ZINC_APP, value: "on" } # staging: nitrite-zinc (prod: unset = off)
                   - { name: SIGN_IN_ASSETS, value: light } # staging: light sign-in page (prod: unset = classic)
+                  - { name: LOGTO_I18N, value: "on" } # staging: Malay sign-in pages + emails in en/ms-MY/zh-CN, SnatcherSeal email theme (prod: unset = off)
                   - { name: SIGN_IN_POLICY, value: code } # staging: email code (or Google) only, no passwords (prod: unset = password)
                   - { name: TEST_ACCOUNT_EMAIL, value: audit@snatcherseal.com } # staging: the audit / review test user (prod: unset = none)
                   - { name: TEST_ACCOUNT_DOMAIN, value: snatcherseal.com }

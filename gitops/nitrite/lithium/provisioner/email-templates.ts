@@ -3,7 +3,7 @@
  * argon src/app/{palettes,globals}.css. Keep styles inline and layout in tables.
  * Zinc's booking marketing claims and placeholder support contacts do not apply here.
  */
-export const EMAIL_LANGS = ['en', 'ms', 'zh-CN'] as const;
+export const EMAIL_LANGS = ['en', 'ms-MY', 'zh-CN'] as const;
 
 type Language = (typeof EMAIL_LANGS)[number];
 const USAGE_TYPES = [
@@ -25,7 +25,7 @@ const TEXT: Record<Language, Record<UsageType, Copy>> = {
     OrganizationInvitation: { subject: "You're invited to SnatcherSeal", title: "You're invited", lead: 'Open the link below to accept the invitation.' },
     Generic: { subject: 'Your SnatcherSeal code', title: 'Your code', lead: 'Here is your SnatcherSeal verification code.' },
   },
-  ms: {
+  'ms-MY': {
     Register: { subject: 'Sahkan e-mel anda untuk SnatcherSeal', title: 'Sahkan e-mel anda', lead: 'Selamat datang! Masukkan kod ini untuk melengkapkan pendaftaran akaun SnatcherSeal anda.' },
     SignIn: { subject: 'Kod log masuk SnatcherSeal anda', title: 'Kod log masuk anda', lead: 'Masukkan kod ini untuk log masuk ke SnatcherSeal.' },
     ForgotPassword: { subject: 'Tetapkan semula kata laluan SnatcherSeal anda', title: 'Tetapkan semula kata laluan', lead: 'Masukkan kod ini untuk memilih kata laluan baharu.' },
@@ -63,7 +63,7 @@ const LABELS: Record<Language, {
     policies: 'Policies', privacy: 'Privacy', terms: 'Terms', rights: 'All rights reserved.',
     transactional: 'This is an account security email from SnatcherSeal.',
   },
-  ms: {
+  'ms-MY': {
     tagline: 'Jangan terlepas tiket tren KTMB', accept: 'Terima jemputan', expiry: 'Kod ini sah selama 10 minit.',
     safetyTitle: 'Lindungi akaun anda', safety: 'Jangan kongsi kod ini dengan sesiapa. SnatcherSeal tidak akan meminta kod ini daripada anda.',
     invitationSafety: 'Jangan kongsi jemputan ini. Terima hanya jika anda mengenali pengirimnya.',

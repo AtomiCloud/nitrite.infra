@@ -34,6 +34,8 @@ import {
   reconcile,
   signInPolicyFromEnv,
   testAccountFromEnv,
+  logtoI18nFromEnv,
+  deepMerge,
   TEST_ACCOUNT_NAME,
 } from './provision';
 
@@ -77,6 +79,8 @@ class FakeLogto {
   appSie: Record<string, any> = {};
   users: any[] = [];
   userRoles: Record<string, any[]> = {};
+  phrases: Record<string, any> = {};
+  emailTemplates: any[] = [];
   calls: Call[] = [];
   m2m = { id: 'bootstrapm2m', secret: 'boot-secret' };
 
@@ -216,6 +220,21 @@ class FakeLogto {
       return json(x, 200);
     }
     if ((m = path.match(/^\/users\/([^/]+)\/roles$/)) && method === 'GET') return json(this.userRoles[m[1]] ?? []);
+    if ((m = path.match(/^\/custom-phrases\/([^/]+)$/))) {
+      // Logto validates the tag against its own list: Malay is ms-MY, never ms
+      if (!['en', 'ms-MY', 'zh-CN'].includes(m[1])) return json({ code: 'guard.invalid_input' }, 400);
+      if (method === 'GET') return this.phrases[m[1]] ? json({ languageTag: m[1], translation: this.phrases[m[1]] }) : json({ code: 'entity.not_found' }, 404);
+      this.phrases[m[1]] = body;
+      return json({ languageTag: m[1], translation: body });
+    }
+    if (path === '/email-templates' && method === 'GET') return json(this.emailTemplates);
+    if (path === '/email-templates' && method === 'PUT') {
+      for (const t of body.templates) {
+        this.emailTemplates = this.emailTemplates.filter((x) => !(x.languageTag === t.languageTag && x.templateType === t.templateType));
+        this.emailTemplates.push({ id: nid(), ...t });
+      }
+      return json(body.templates);
+    }
     if ((m = path.match(/^\/users\/([^/]+)\/custom-data$/)) && method === 'PATCH') {
       const x = this.users.find((y) => y.id === m![1]);
       x.customData = body.customData;
@@ -1543,5 +1562,71 @@ describe('TEST_ACCOUNT_* (the one audit / app-store review account)', () => {
     f.userRoles.u1 = [{ id: 'r', name: 'admin' }];
     await expect(run(f)).rejects.toThrow(/holds 1 role\(s\)/);
     expect(f.users[0].customData).toEqual({});
+  });
+});
+
+describe('LOGTO_I18N (Malay sign-in pages + localized emails)', () => {
+  const KEY = { accessKeyId: 'AKIAEXAMPLEKEY000001', secretAccessKey: 'ses-secret-value-0001', region: 'ap-southeast-1', from: 'noreply@snatcherseal.com', fromName: 'SnatcherSeal' };
+  const ON = desired('https://api.snatcherseal.com', 'https://snatcherseal.com', 'SignIn', KEY, { i18n: true });
+  const run = (f: FakeLogto, want = ON) => reconcile(new Logto('http://l', 'mgmt-token', f.fetch as any), want, () => {});
+
+  test('parsing: default off, only on/off', () => {
+    expect(logtoI18nFromEnv({})).toBe(false);
+    expect(logtoI18nFromEnv({ LOGTO_I18N: 'on' })).toBe(true);
+    expect(() => logtoI18nFromEnv({ LOGTO_I18N: 'yes' })).toThrow(/LOGTO_I18N must be on or off/);
+  });
+
+  test('off (default): phrases and email templates are never read', async () => {
+    const f = new FakeLogto();
+    await run(f, WANT);
+    expect(f.calls.some((c) => c.path.startsWith('/custom-phrases') || c.path.startsWith('/email-templates'))).toBe(false);
+  });
+
+  test('on: Malay phrases (ms-MY) + 27 email templates; the connector fallback is the new English look; a rerun writes nothing', async () => {
+    const f = new FakeLogto();
+    await run(f);
+    expect(Object.keys(f.phrases)).toEqual(['ms-MY']);
+    expect(f.emailTemplates).toHaveLength(27);
+    expect(new Set(f.emailTemplates.map((t) => t.languageTag))).toEqual(new Set(['en', 'ms-MY', 'zh-CN']));
+    const en = f.emailTemplates.find((t) => t.languageTag === 'en' && t.templateType === 'SignIn');
+    const conn = f.connectors[0].config.templates.find((t: any) => t.usageType === 'SignIn');
+    expect(conn.content).toBe(en.details.content);
+    f.calls = [];
+    await run(f);
+    expect(f.writes()).toEqual([]);
+  });
+
+  test('phrases set elsewhere (console) stay; ours win on the same key', async () => {
+    const f = new FakeLogto();
+    f.phrases['ms-MY'] = { custom_only: 'kept', action: { sign_in: 'lama' } };
+    await run(f);
+    expect(f.phrases['ms-MY'].custom_only).toBe('kept');
+    expect(f.phrases['ms-MY'].action.sign_in).not.toBe('lama');
+  });
+
+  test('only a changed email template is written', async () => {
+    const f = new FakeLogto();
+    await run(f);
+    f.emailTemplates[0].details = { ...f.emailTemplates[0].details, subject: 'edited by hand' };
+    f.calls = [];
+    await run(f);
+    const puts = f.writes().filter((x) => x.path === '/email-templates');
+    expect(puts).toHaveLength(1);
+    expect(puts[0]!.body.templates).toHaveLength(1);
+  });
+
+  test('deepMerge: b wins, a-only keys stay, arrays replace', () => {
+    expect(deepMerge({ a: 1, n: { x: 1, y: 2 }, l: [1] }, { n: { y: 3 }, l: [2] })).toEqual({ a: 1, n: { x: 1, y: 3 }, l: [2] });
+  });
+});
+
+describe('TEST_ACCOUNT_*: drift', () => {
+  const ON = desired('https://api.snatcherseal.com', 'https://snatcherseal.com', 'SignIn', null, { testAccount: { email: 'audit@snatcherseal.com' } });
+  test('fails when the test user has a password or a linked identity (it signs in by code only)', async () => {
+    for (const extra of [{ hasPassword: true }, { identities: { google: { userId: 'g' } } }]) {
+      const f = new FakeLogto();
+      f.users.push({ id: 'u1', primaryEmail: 'audit@snatcherseal.com', customData: { testAccount: true }, ...extra });
+      await expect(reconcile(new Logto('http://l', 'mgmt-token', f.fetch as any), ON, () => {})).rejects.toThrow(/password or a linked social identity/);
+    }
   });
 });

@@ -9,7 +9,7 @@ const templates = logtoEmailTemplates('https://staging.snatcherseal.com/');
 
 describe('localized Logto email templates', () => {
   test('covers each of the nine usage types once in each language', () => {
-    expect(EMAIL_LANGS).toEqual(['en', 'ms', 'zh-CN']);
+    expect(EMAIL_LANGS).toEqual(['en', 'ms-MY', 'zh-CN']);
     expect(templates).toHaveLength(27);
     for (const language of EMAIL_LANGS) {
       expect(templates.filter((t) => t.languageTag === language).map((t) => t.templateType).sort()).toEqual([...TYPES].sort());
@@ -47,7 +47,7 @@ describe('localized Logto email templates', () => {
   test('keeps code privacy, expiry and unsolicited email guidance in each language', () => {
     const guidance = {
       en: ['Never share this code.', 'SnatcherSeal will never ask you for it.', "Didn&#39;t ask for this?", '10 minutes'],
-      ms: ['Jangan kongsi kod ini', 'SnatcherSeal tidak akan meminta kod ini', 'Abaikan sahaja e-mel ini.', '10 minit'],
+      'ms-MY': ['Jangan kongsi kod ini', 'SnatcherSeal tidak akan meminta kod ini', 'Abaikan sahaja e-mel ini.', '10 minit'],
       'zh-CN': ['请勿向任何人透露此验证码。', 'SnatcherSeal 绝不会向您索取验证码。', '请忽略此邮件。', '10 分钟'],
     };
     for (const template of templates.filter((t) => t.templateType !== 'OrganizationInvitation')) {

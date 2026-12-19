@@ -56,6 +56,8 @@
 //
 // Never prints a secret, an app id or a token: names and counts only.
 import { readFileSync } from 'node:fs';
+import { logtoEmailTemplates } from './email-templates';
+import { MS_PHRASES } from './phrases-ms';
 
 export const UNSET = '__UNSET__';
 /** Keys of Secret nitrite-logto-apps (made by ensureSecret, never by Argo). */
@@ -126,6 +128,20 @@ export const testAccountFromEnv = (env: Record<string, string | undefined>): Tes
   }
   return { email };
 };
+/**
+ * LOGTO_I18N=on|off (default off). on = the sign-in pages in Malay too (Logto has no Malay: custom phrases
+ * for ms-MY, ./phrases-ms.ts) and every Logto email in en / ms-MY / zh-CN in the SnatcherSeal email theme
+ * (Logto's per-language email templates, ./email-templates.ts; the email connector's own templates become the
+ * same English ones). Set per env (the job env). off = phrases and email templates are not read or changed.
+ */
+export const logtoI18nFromEnv = (env: Record<string, string | undefined>): boolean => {
+  const v = (env.LOGTO_I18N ?? 'off').trim();
+  if (v !== 'on' && v !== 'off') throw new Error('LOGTO_I18N must be on or off');
+  return v === 'on';
+};
+/** Custom phrases by Logto language tag (Logto's list: Malay is ms-MY). Ours win over the live ones; other keys stay. */
+export const CUSTOM_PHRASES: Record<string, Json> = { 'ms-MY': MS_PHRASES };
+export type EmailTemplateRow = { languageTag: string; templateType: string; details: { subject: string; content: string; contentType: 'text/html' } };
 /** The Logto OSS Management API resource (its only scope is `all`). */
 export const DEFAULT_MGMT_RESOURCE = 'https://default.logto.app/api';
 export type Creds = Record<(typeof BASE_KEYS)[number], string> & Partial<Record<(typeof ZINC_KEYS)[number], string>>;
@@ -278,6 +294,8 @@ export type Desired = {
   email: EmailSpec | null;
   /** null = GOOGLE=off: the Google connector and the social settings are left as they are. */
   google: GoogleSpec | null;
+  /** null = LOGTO_I18N off: custom phrases and per-language email templates are not touched. */
+  i18n: { phrases: Record<string, Json>; emailTemplates: EmailTemplateRow[] } | null;
   /** null = no test account (TEST_ACCOUNT_* unset): no user is made or changed. */
   testAccount: { email: string; name: string } | null;
 };
@@ -294,6 +312,7 @@ export function desired(
     signInAssets?: SignInAssets;
     signInPolicy?: SignInPolicy;
     testAccount?: TestAccountInput | null;
+    i18n?: boolean;
   } = {},
 ): Desired {
   const mgmtResource = opts.mgmtResource ?? DEFAULT_MGMT_RESOURCE;
@@ -310,7 +329,17 @@ export function desired(
     throw new Error('SIGN_IN_POLICY=code needs EMAIL=ses or EMAIL=smtp (everyone signs in with an email code)');
   }
   return {
-    email: email ? emailSpec(email, site, policy) : null,
+    email: email ? emailSpec(email, site, policy, opts.i18n === true) : null,
+    i18n: opts.i18n
+      ? {
+          phrases: CUSTOM_PHRASES,
+          emailTemplates: logtoEmailTemplates(site).map((t) => ({
+            languageTag: t.languageTag,
+            templateType: t.templateType,
+            details: { subject: t.subject, content: t.content, contentType: 'text/html' as const },
+          })),
+        }
+      : null,
     testAccount: opts.testAccount ? { email: opts.testAccount.email, name: TEST_ACCOUNT_NAME } : null,
     google: opts.google ? googleSpec(opts.google) : null,
     experience: {
@@ -489,10 +518,15 @@ ${body}
 </td></tr></table></body></html>`;
 }
 
-export function emailSpec(e: EmailInput, site: string, policy: SignInPolicy = 'password'): EmailSpec {
+export function emailSpec(e: EmailInput, site: string, policy: SignInPolicy = 'password', i18n = false): EmailSpec {
   if (!/^[^\s@<>"]+@[^\s@<>"]+$/.test(e.from)) throw new Error('EMAIL_FROM must be a bare address (local@domain)');
   if (/[<>"\r\n]/.test(e.fromName)) throw new Error('EMAIL_FROM_NAME may not hold <, >, " or a line break');
-  const templates = Object.entries(TEMPLATE_TEXT).map(([usageType, t]) => ({ usageType, subject: t.subject, content: emailHtml(site, t) }));
+  // LOGTO_I18N=on: the connector's own (fallback) templates are the English ones of the email theme too
+  const templates = i18n
+    ? logtoEmailTemplates(site)
+        .filter((t) => t.languageTag === 'en')
+        .map((t) => ({ usageType: t.templateType, subject: t.subject, content: t.content }))
+    : Object.entries(TEMPLATE_TEXT).map(([usageType, t]) => ({ usageType, subject: t.subject, content: emailHtml(site, t) }));
   const sender = `${e.fromName} <${e.from}>`;
   let connector: EmailSpec['connector'];
   let testTo: string;
@@ -659,6 +693,14 @@ export function googleFromEnv(env: Record<string, string | undefined>): GoogleIn
   }
   return { clientId, clientSecret };
 }
+
+/** Deep merge of plain objects: `b` wins; keys only in `a` stay. */
+export const deepMerge = (a: Json, b: Json): Json => {
+  if (!a || typeof a !== 'object' || Array.isArray(a) || !b || typeof b !== 'object' || Array.isArray(b)) return b;
+  const out: Json = { ...a };
+  for (const [k, v] of Object.entries(b)) out[k] = deepMerge(a[k], v);
+  return out;
+};
 
 /** Stable JSON (sorted keys) to compare configs. */
 const canon = (v: Json): string =>
@@ -1072,11 +1114,40 @@ export async function reconcile(api: Logto, want: Desired, log: Log, now = Date.
       user = await api.req('POST', '/users', { primaryEmail: t.email, name: t.name });
       log('created the test account user');
     }
+    // read-only from sign-in (Logto fork): a password or a linked identity means someone changed it by hand
+    if (user.hasPassword === true || Object.keys(user.identities ?? {}).length > 0) {
+      throw new Error('the test account user has a password or a linked social identity: a test account signs in by code only; remove them by hand (console)');
+    }
     const roles = (await api.req('GET', `/users/${user.id}/roles`)) as Json[];
     if (roles.length > 0) throw new Error(`the test account user holds ${roles.length} role(s): a test account is never admin or staff; remove them by hand`);
     if (user.customData?.testAccount !== true) {
       await api.req('PATCH', `/users/${user.id}/custom-data`, { customData: { ...(user.customData ?? {}), testAccount: true } });
       log('test account user: flagged customData.testAccount');
+    }
+  }
+
+  // 8. LOGTO_I18N: custom phrases (deep-merged: ours win, keys set elsewhere stay) and the per-language
+  //    email templates (only the changed ones are written). Off = neither is read.
+  if (want.i18n) {
+    for (const [lang, ours] of Object.entries(want.i18n.phrases)) {
+      const cur = await api.req('GET', `/custom-phrases/${lang}`, undefined, [404]);
+      const live = cur?.__status ? {} : (cur?.translation ?? {});
+      const merged = deepMerge(live, ours);
+      if (canon(merged) !== canon(live)) {
+        await api.req('PUT', `/custom-phrases/${lang}`, merged);
+        log(`custom phrases ${lang}: set`);
+      }
+    }
+    const live = (await api.req('GET', '/email-templates')) as Json[];
+    const key = (t: { languageTag: string; templateType: string }) => `${t.languageTag}/${t.templateType}`;
+    const have = new Map(live.map((t) => [key(t), t]));
+    const changed = want.i18n.emailTemplates.filter((t) => {
+      const h = have.get(key(t));
+      return !h || h.details?.subject !== t.details.subject || h.details?.content !== t.details.content || h.details?.contentType !== t.details.contentType;
+    });
+    if (changed.length > 0) {
+      await api.req('PUT', '/email-templates', { templates: changed });
+      log(`email templates: set ${changed.length}`);
     }
   }
 
@@ -1368,6 +1439,7 @@ export async function main(
     signInAssets: signInAssetsFromEnv(env),
     signInPolicy: signInPolicyFromEnv(env),
     testAccount: testAccountFromEnv(env),
+    i18n: logtoI18nFromEnv(env),
   });
   await waitForLogto(endpoint, fetchFn, log);
   const token = await mgmtToken(
