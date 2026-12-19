@@ -477,7 +477,7 @@ describe.skipIf(!R || !existsSync(join(R ?? '', 'staging')))('rendered envs', ()
     expect(zincFlags('staging').allowLive.some(truthy)).toBe(false);
   });
 
-  // zinc Booking:MultiTripSubmitEnabled (the cart: several trips, ONE card payment). Staging ON; prod is not touched
+  // zinc Booking:MultiTripSubmitEnabled (the cart: several trips, ONE checkout). Staging ON; prod is not touched
   // at all (no Booking settings rendered, so zinc's own default false applies). It only works with card bookings,
   // so it may never be on where those are off.
   const multiTrip = (env: 'prod' | 'staging') => {

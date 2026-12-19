@@ -25,7 +25,7 @@ appSettings: &settings
       Require3ds: true
       # Card checkout ON in staging only (Airwallex DEMO sandbox); prod stays false.
       BookingsEnabled: true
-  # The cart (several trips, ONE card payment) ON in staging only; prod renders nothing here (zinc default: off). zinc also needs
+  # The cart (several trips, ONE checkout) ON in staging only; prod renders nothing here (zinc default: off). zinc also needs
   # Payment:Card:BookingsEnabled (true above), else the cart answers 404 and argon hides it.
   Booking:
     MultiTripSubmitEnabled: true
