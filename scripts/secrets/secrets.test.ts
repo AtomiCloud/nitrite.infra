@@ -75,7 +75,8 @@ describe('sops round trip', () => {
   t('tfenv flattens to TF_VAR_<ns>_<key> and feeds derived back', () => {
     writeback(
       { zinc: { encryption_secret: 'a'.repeat(32), email_token_key: 'b'.repeat(32), pii_reference_key: 'p'.repeat(64) }, tin: { encryptor_key: 'c'.repeat(32) }, argon: { logto_cookie_secret: 'd'.repeat(48) },
-        staging_zinc: { encryption_secret: 'e'.repeat(32), email_token_key: 'f'.repeat(32), pii_reference_key: 'q'.repeat(64), passport_key_secret: 'k'.repeat(64) }, staging_tin: { encryptor_key: 'g'.repeat(32) }, staging_argon: { logto_cookie_secret: 'h'.repeat(48) } },
+        staging_zinc: { encryption_secret: 'e'.repeat(32), email_token_key: 'f'.repeat(32), pii_reference_key: 'q'.repeat(64), passport_key_secret: 'k'.repeat(64) }, staging_tin: { encryptor_key: 'g'.repeat(32) }, staging_argon: { logto_cookie_secret: 'h'.repeat(48) },
+        staging_quote: { quote_token: 't'.repeat(48), db_password: 'w'.repeat(40), deploy_key: 'fake-ssh-key-line-1\nline-2\n' } },
       dir,
     );
     expect(checkSopsFile(files(dir).derived, 'derived.sops.yaml')).toEqual([]);
@@ -85,6 +86,8 @@ describe('sops round trip', () => {
     expect(env.TF_VAR_airwallex_demo_client_id).toBe('aw-id');
     expect(env.AWS_ACCESS_KEY_ID).toBeUndefined();
     expect(JSON.parse(env.TF_VAR_derived_secrets!).zinc.encryption_secret).toBe('a'.repeat(32));
+    // a multi-line value (the OpenSSH deploy key) survives the SOPS round trip byte for byte
+    expect(JSON.parse(env.TF_VAR_derived_secrets!).staging_quote.deploy_key).toBe('fake-ssh-key-line-1\nline-2\n');
   });
 
   t('writeback refuses an output that does not match the derived schema', () => {

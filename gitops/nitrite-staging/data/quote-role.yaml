@@ -1,0 +1,33 @@
+# STAGING ONLY: the password of quote_ro, the READ-ONLY Postgres role of the internal quote
+# service on zinc-maindb (managed role: the Cluster patch in kustomization.yaml). From the
+# STAGING SSM tree (terraform generated key staging:quote/DB_PASSWORD); the quote app's own
+# ExternalSecret reads the same parameter for its connection URL.
+# CNPG needs basic-auth (username + password); the cnpg.io/reload label makes it re-apply
+# the password when this Secret changes.
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: quote-maindb-role
+  namespace: nitrite-staging
+  annotations:
+    argocd.argoproj.io/sync-wave: "-5" # before the Cluster that references it
+  labels:
+    durian.cloud/landscape: raichu
+    durian.cloud/platform: nitrite
+    durian.cloud/service: quote
+spec:
+  refreshInterval: 1h
+  secretStoreRef: { kind: ClusterSecretStore, name: aws-ssm-staging }
+  target:
+    name: quote-maindb-role
+    creationPolicy: Owner
+    template:
+      type: kubernetes.io/basic-auth
+      metadata:
+        labels:
+          cnpg.io/reload: "true"
+      data:
+        username: quote_ro
+        password: "{{ .password }}"
+  data:
+    - { secretKey: password, remoteRef: { key: quote/DB_PASSWORD } }

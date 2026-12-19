@@ -1,0 +1,10 @@
+apiVersion: v2
+name: nitrite-quote
+description: >-
+  Deploy chart for the internal quote service (zinc calls it in-cluster; no
+  Ingress). Its code lives in a PRIVATE repo, so there is no image: an init
+  container clones ONE pinned commit with a read-only deploy key, then the
+  pinned Bun image runs it. STAGING ONLY for now (gitops/clusters/raichu-emerald/staging/apps.yaml).
+type: application
+version: 0.1.0
+appVersion: "0.0.0"

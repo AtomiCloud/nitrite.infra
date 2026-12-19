@@ -154,6 +154,7 @@ silently mint a new zinc data key. Two more hard stops (`ssm.tf` preconditions):
 | `tin.encryptor_key` | `tin/ATOMI_ENCRYPTOR__KEY` | encrypts FindStore/ReserveDto in KV |
 | `argon.logto_cookie_secret` | `argon/LOGTO_COOKIE_SECRET` | site session cookie |
 | `staging_zinc.encryption_secret`, `staging_zinc.email_token_key`, `staging_tin.encryptor_key`, `staging_argon.logto_cookie_secret` | the same 4 under `/nitrite-staging/raichu/` | STAGING's OWN keys (D19), never prod's. Terraform keys `staging:<svc>/<KEY>` |
+| `staging_quote.quote_token`, `staging_quote.db_password`, `staging_quote.deploy_key` | `/nitrite-staging/raichu/quote/{QUOTE_TOKEN,DB_PASSWORD,DEPLOY_KEY}` | STAGING ONLY: the internal quote service (RUNBOOK "Quote service"). The token is ALSO zinc's `Guarantee:QuoteToken` (the staging zinc ExternalSecret reads the same parameter). `DB_PASSWORD`: its read-only Postgres role `quote_ro`. `DEPLOY_KEY`: an ed25519 OpenSSH private key (`tls_private_key`, not `random_password`); its public half is the output `generated_ssh_public_keys` |
 
 Adding staging to a running prod: its 4 keys are not in `derived.sops.yaml` and not in SSM
 yet, so the apply needs `-var allow_new_generated_secrets=true` once (RUNBOOK "Environments").
@@ -218,3 +219,5 @@ To add a secret, make a data change in three places:
 - **lithium** (Secret `lithium`): `DB_URL`. Secret `lithium-email` (`SES_ACCESS_KEY_ID`, `SES_SECRET_ACCESS_KEY`): env of the `lithium-provisioner` Job only.
   Secret `lithium-google` (`GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, staging): env of the `lithium-provisioner` Job only.
 - **external-dns** (Secret `cloudflare-dns`, namespace `external-dns`): `CF_API_TOKEN`.
+- **quote** (staging only; Secret `quote`): `QUOTE_TOKEN`, `ZINC_DB_URL`. Secret `quote-deploy-key` (`DEPLOY_KEY`): the clone init container only.
+  Secret `quote-maindb-role` (basic-auth `quote_ro`): CNPG's managed role password. zinc (staging): `ATOMI_Guarantee__QuoteToken`.

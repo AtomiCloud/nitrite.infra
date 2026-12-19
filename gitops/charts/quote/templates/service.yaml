@@ -1,0 +1,13 @@
+# In-cluster only (no Ingress): zinc calls http://quote.<namespace>.svc.cluster.local:<port>.
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "quote.name" . }}
+  labels: {{- include "quote.labels" . | nindent 4 }}
+spec:
+  type: ClusterIP
+  selector: {{- include "quote.selectorLabels" . | nindent 4 }}
+  ports:
+    - name: http
+      port: {{ .Values.service.port }}
+      targetPort: http

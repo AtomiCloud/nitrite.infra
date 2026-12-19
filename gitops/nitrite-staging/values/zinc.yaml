@@ -58,6 +58,13 @@ appSettings: &settings
       Region: ap-southeast-1
       FromEmail: noreply@snatcherseal.com
       FromName: SnatcherSeal
+  # Group guarantee: SHADOW in staging only (quote and store silently, never offer or sell).
+  # zinc asks the internal quote service (gitops/charts/quote, staging only) over the cluster
+  # network; its token is Guarantee:QuoteToken in the zinc Secret (the same SSM parameter as
+  # the service's own). Prod renders nothing here (zinc default: Off, no calls at all).
+  Guarantee:
+    Mode: Shadow
+    QuoteUrl: http://quote.nitrite-staging.svc.cluster.local:8080
 
 api:
   appSettings: *settings
