@@ -11,7 +11,7 @@
 #      rebuild or a move reuses the SAME keys (losing the zinc key loses data).
 
 variable "derived_secrets" {
-  description = "MACHINE secrets from SOPS secrets/derived.sops.yaml (TF_VAR_derived_secrets, set by scripts/secrets/tfenv.ts). Empty = use the random values. Shape: {zinc = {encryption_secret, email_token_key, pii_reference_key}, tin = {encryptor_key}, argon = {logto_cookie_secret}} and the same under staging_zinc / staging_tin / staging_argon."
+  description = "MACHINE secrets from SOPS secrets/derived.sops.yaml (TF_VAR_derived_secrets, set by scripts/secrets/tfenv.ts). Empty = use the random values. Shape: {zinc = {encryption_secret, email_token_key, pii_reference_key}, tin = {encryptor_key}, argon = {logto_cookie_secret}} and the same under staging_zinc (plus passport_key_secret, staging only) / staging_tin / staging_argon."
   type        = map(map(string))
   default     = {}
   sensitive   = true
@@ -56,8 +56,12 @@ locals {
     "staging:zinc/ATOMI_Encryption__Secret"           = { length = 32, derived = ["staging_zinc", "encryption_secret"] }
     "staging:zinc/ATOMI_Payment__Card__EmailTokenKey" = { length = 32, derived = ["staging_zinc", "email_token_key"] }
     "staging:zinc/ATOMI_Pii__ReferenceKey"            = { length = 64, derived = ["staging_zinc", "pii_reference_key"] }
-    "staging:tin/ATOMI_ENCRYPTOR__KEY"                = { length = 32, derived = ["staging_tin", "encryptor_key"] }
-    "staging:argon/LOGTO_COOKIE_SECRET"               = { length = 48, derived = ["staging_argon", "logto_cookie_secret"] }
+    # zinc: multi-slot passport-key HMAC (Booking:PassportKeySecret, zinc PR 51). STAGING ONLY for now:
+    # prod gets its own key in the prod activation PR. Same value on every replica; rotating it needs the
+    # zinc runbook (docs/contributor/booking/features/multi-slot-runbook.mdx "Rotating the secret").
+    "staging:zinc/ATOMI_Booking__PassportKeySecret" = { length = 64, derived = ["staging_zinc", "passport_key_secret"] }
+    "staging:tin/ATOMI_ENCRYPTOR__KEY"              = { length = 32, derived = ["staging_tin", "encryptor_key"] }
+    "staging:argon/LOGTO_COOKIE_SECRET"             = { length = 48, derived = ["staging_argon", "logto_cookie_secret"] }
   }
 
   # SSM name per key ("staging:" -> the staging prefix).
