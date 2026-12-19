@@ -29,7 +29,7 @@
 variable "email_envs" {
   description = "Envs whose Logto gets an SES send key (email sign-up codes) and whose zinc may send through SES. \"staging\" first; \"prod\" is added by its own reviewed PR (owner decision)."
   type        = set(string)
-  default     = ["staging"]
+  default     = ["staging", "prod"] # prod on: owner OK after staging + SES production access
   validation {
     condition     = length(setsubtract(var.email_envs, ["staging", "prod"])) == 0
     error_message = "email_envs may only hold \"staging\" and \"prod\"."
@@ -153,7 +153,7 @@ resource "aws_sesv2_email_identity" "sandbox_recipient" {
 
 # ---------------------------------------------------------------- Logto key
 # One IAM user + key per env in var.email_envs. The key goes to SSM (below),
-# then ExternalSecret lithium-email (staging: gitops/nitrite-staging/lithium; prod: added with prod email) -> the
+# then ExternalSecret lithium-email (gitops/nitrite/lithium, staging overlay: own store) -> the
 # lithium-provisioner Job, which writes it into Logto's SES connector.
 # Not in SOPS / derived.sops.yaml on purpose: it is not data. A rebuild makes a
 # new key and the provisioner hands it to Logto.

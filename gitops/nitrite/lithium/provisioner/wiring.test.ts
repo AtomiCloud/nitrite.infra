@@ -21,7 +21,7 @@ const find = (rel: string, kind: string, name: string) => {
 describe('Secret nitrite-logto-apps: never rendered by Argo', () => {
   test('no manifest in the repo renders it (an Argo sync would reset its data)', () => {
     const k = Bun.YAML.parse(readFileSync(join(root, 'gitops/nitrite/lithium/kustomization.yaml'), 'utf8')) as any;
-    expect(k.resources.sort()).toEqual(['connect-grant.yaml', 'provisioner/job.yaml', 'provisioner/rbac.yaml', 'provisioner/seed-job.yaml']);
+    expect(k.resources.sort()).toEqual(['connect-grant.yaml', 'email-externalsecret.yaml', 'provisioner/job.yaml', 'provisioner/rbac.yaml', 'provisioner/seed-job.yaml']);
     expect(k.configMapGenerator[0].files).toEqual(['provisioner/provision.ts']);
     const all = Bun.spawnSync(['git', '-C', root, 'grep', '-l', '-E', 'name: nitrite-logto-apps$', '--', 'gitops']).stdout.toString().trim();
     expect(all).toBe('');
@@ -101,11 +101,11 @@ describe('provisioner Job + RBAC', () => {
     expect(env.SIGN_IN_MODE).toBe('SignInAndRegister');
   });
 
-  test('email: PROD has none of it yet (EMAIL unset = off, no SES env, no lithium-email); staging has its own', () => {
-    for (const k of ['EMAIL', 'SES_ACCESS_KEY_ID', 'SES_SECRET_ACCESS_KEY', 'EMAIL_FROM']) expect(env[k]).toBeUndefined();
-    const es = find('gitops/nitrite-staging/lithium/email-externalsecret.yaml', 'ExternalSecret', 'lithium-email');
-    expect(es.metadata.namespace).toBe('nitrite-staging');
-    expect(es.spec.secretStoreRef).toEqual({ kind: 'ClusterSecretStore', name: 'aws-ssm-staging' });
+  test('email: prod EMAIL ses; the SES key comes only from Secret lithium-email (SSM lithium/*), optional', () => {
+    expect(env.EMAIL).toBe('ses');
+    for (const k of ['SES_ACCESS_KEY_ID', 'SES_SECRET_ACCESS_KEY']) expect(env[k].secretKeyRef).toEqual({ name: 'lithium-email', key: k, optional: true });
+    const es = find('gitops/nitrite/lithium/email-externalsecret.yaml', 'ExternalSecret', 'lithium-email');
+    expect(es.spec.secretStoreRef).toEqual({ kind: 'ClusterSecretStore', name: 'aws-ssm' });
     expect(es.spec.data.map((d: any) => d.remoteRef.key).sort()).toEqual(['lithium/SES_ACCESS_KEY_ID', 'lithium/SES_SECRET_ACCESS_KEY']);
   });
 

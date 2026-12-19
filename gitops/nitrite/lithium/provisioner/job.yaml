@@ -52,6 +52,19 @@ spec:
             # (agreeToTermsPolicy ManualRegistrationOnly). SignIn = existing users only.
             # Staging pins SignIn in its overlay (gitops/nitrite-staging/lithium).
             - { name: SIGN_IN_MODE, value: SignInAndRegister }
+            # EMAIL sign-up (RUNBOOK "Email (SES)"). PROD ON (owner OK after staging
+            # + SES production access; terraform email_envs has "prod", applied first).
+            # off = Logto's connectors and sign-up methods are left as they are.
+            # connector = the SES connector only. ses = connector + sign-up asks
+            # for a VERIFIED email; existing users add one at their next sign-in.
+            # Both test-send through SES first (EMAIL_TEST_TO, default the SES
+            # mailbox simulator) and FAIL the run if SES or the key is not ready.
+            - { name: EMAIL, value: ses }
+            - { name: SES_REGION, value: ap-southeast-1 }
+            - { name: EMAIL_FROM, value: noreply@snatcherseal.com } # IAM allows only this From (terraform ses.tf)
+            - { name: EMAIL_FROM_NAME, value: SnatcherSeal }
+            - { name: SES_ACCESS_KEY_ID, valueFrom: { secretKeyRef: { name: lithium-email, key: SES_ACCESS_KEY_ID, optional: true } } }
+            - { name: SES_SECRET_ACCESS_KEY, valueFrom: { secretKeyRef: { name: lithium-email, key: SES_SECRET_ACCESS_KEY, optional: true } } }
             - { name: TARGET_SECRET, value: nitrite-logto-apps }
             - { name: CONSUMERS, value: "zinc,argon,tin,helium" }
             # Bootstrap master M2M (gitops/nitrite/data/secrets.yaml, seeded by

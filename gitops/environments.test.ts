@@ -486,8 +486,8 @@ describe.skipIf(!R || !existsSync(join(R ?? '', 'staging')))('rendered envs', ()
     }
   });
 
-  // Email sign-up (RUNBOOK "Email (SES)"): staging first (email required), prod off.
-  test('email sign-up: staging EMAIL=ses from the staging SSM tree; prod renders NO email bits', () => {
+  // Email sign-up (RUNBOOK "Email (SES)"): on in both envs (prod after staging).
+  test('email sign-up: EMAIL=ses in both envs, each from its own SSM tree', () => {
     const docs = (env: 'prod' | 'staging') => rendered(env).filter((r) => r.app.endsWith('-lithium.yaml')).flatMap((r) => docsOf(r.text));
     const env_ = (env: 'prod' | 'staging') => {
       const job = docs(env).find((d: any) => d?.kind === 'Job' && d.metadata.name === 'lithium-provisioner');
@@ -495,19 +495,22 @@ describe.skipIf(!R || !existsSync(join(R ?? '', 'staging')))('rendered envs', ()
     };
     const p = env_('prod');
     const s = env_('staging');
-    expect({ prod: p.EMAIL, staging: s.EMAIL }).toEqual({ prod: undefined, staging: 'ses' });
-    expect([p.SES_ACCESS_KEY_ID, p.SES_SECRET_ACCESS_KEY, p.EMAIL_FROM]).toEqual([undefined, undefined, undefined]);
-    expect(s.EMAIL_FROM).toBe('noreply@snatcherseal.com'); // the only From IAM allows (terraform ses.tf)
-    expect(s.SES_ACCESS_KEY_ID.secretKeyRef).toEqual({ name: 'lithium-email', key: 'SES_ACCESS_KEY_ID', optional: true });
-    expect(s.SES_SECRET_ACCESS_KEY.secretKeyRef).toEqual({ name: 'lithium-email', key: 'SES_SECRET_ACCESS_KEY', optional: true });
+    expect({ prod: p.EMAIL, staging: s.EMAIL }).toEqual({ prod: 'ses', staging: 'ses' });
+    for (const e of [p, s]) {
+      expect(e.EMAIL_FROM).toBe('noreply@snatcherseal.com'); // the only From IAM allows (terraform ses.tf)
+      expect(e.SES_ACCESS_KEY_ID.secretKeyRef).toEqual({ name: 'lithium-email', key: 'SES_ACCESS_KEY_ID', optional: true });
+      expect(e.SES_SECRET_ACCESS_KEY.secretKeyRef).toEqual({ name: 'lithium-email', key: 'SES_SECRET_ACCESS_KEY', optional: true });
+    }
+    expect({ prod: p.EMAIL_FROM_NAME, staging: s.EMAIL_FROM_NAME }).toEqual({ prod: 'SnatcherSeal', staging: 'SnatcherSeal Staging' });
     // zinc's per-message sender = the same IAM-pinned address
     for (const env of ['prod', 'staging'] as const) {
       const z = rendered(env).filter((r) => r.app.endsWith('-zinc.yaml')).map((r) => r.text).join('\n');
       expect({ env, sender: z.includes('SenderEmail: noreply@snatcherseal.com') }).toEqual({ env, sender: true });
     }
-    expect(docs('prod').some((d: any) => d?.kind === 'ExternalSecret' && d.metadata.name === 'lithium-email')).toBe(false);
-    const es = docs('staging').find((d: any) => d?.kind === 'ExternalSecret' && d.metadata.name === 'lithium-email');
-    expect(es.spec.secretStoreRef.name).toBe('aws-ssm-staging');
+    for (const env of ['prod', 'staging'] as const) {
+      const es = docs(env).find((d: any) => d?.kind === 'ExternalSecret' && d.metadata.name === 'lithium-email');
+      expect(es.spec.secretStoreRef.name).toBe(env === 'prod' ? 'aws-ssm' : 'aws-ssm-staging');
+    }
   });
 
   // zinc's Logto user deletion (nitrite-zinc app): staging first, prod off until the owner approves the batch.
@@ -543,7 +546,7 @@ describe.skipIf(!R || !existsSync(join(R ?? '', 'staging')))('rendered envs', ()
     expect(hosts('prod').some((h) => h.includes('staging'))).toBe(false);
   });
 
-  test('same objects in both envs, except: no backups and no www redirect in staging; Logto SES key staging-only until prod email', () => {
+  test('same objects in both envs, except: no backups and no www redirect in staging', () => {
     const ids = (env: 'prod' | 'staging') =>
       new Set(
         rendered(env).flatMap(({ text }) =>
@@ -553,8 +556,7 @@ describe.skipIf(!R || !existsSync(join(R ?? '', 'staging')))('rendered envs', ()
       );
     const p = ids('prod');
     const s = ids('staging');
-    // lithium-email: staging only until prod email is turned on (its own PR adds it to prod)
-    expect([...s].filter((x) => !p.has(x))).toEqual(['ExternalSecret/lithium-email']);
+    expect([...s].filter((x) => !p.has(x))).toEqual([]);
     expect([...p].filter((x) => !s.has(x)).sort()).toEqual([
       'Ingress/nitrite-argon-redirect',
       'ObjectStore/lithium-maindb',
