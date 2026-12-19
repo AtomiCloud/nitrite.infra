@@ -224,8 +224,8 @@ What the provisioner makes (same names and shapes as zinc `infra/local/logto/see
 | Roles `admin`, `owner` | User | zinc policies: `admin` (OnlyAdmin/AdminOrTin), `owner` (full P&L history) |
 | `nitrite-site` | Traditional web | redirect URI `https://snatcherseal.com/callback`; post sign-out `https://snatcherseal.com`; CORS allowed origin `https://snatcherseal.com` |
 | `nitrite-tin`, `nitrite-helium` | Machine-to-machine | role `tin` |
-| Role `zinc-user-delete` (only with `ZINC_APP=on`: staging now, prod after the owner approves the staging batch) | Machine-to-machine | grants the **Logto Management API** scope `all` (Logto OSS has no narrower scope, so this is NOT least privilege; zinc only calls `DELETE /api/users/{id}`) |
-| `nitrite-zinc` (only with `ZINC_APP=on`) | Machine-to-machine | role `zinc-user-delete`: zinc deletes the Logto user when an account is erased (flag below) |
+| Role `zinc-user-delete` (`ZINC_APP=on`, both envs) | Machine-to-machine | grants the **Logto Management API** scope `all` (Logto OSS has no narrower scope, so this is NOT least privilege; zinc only calls `DELETE /api/users/{id}`) |
+| `nitrite-zinc` | Machine-to-machine | role `zinc-user-delete`: zinc deletes the Logto user when an account is erased (flag below) |
 | Custom JWT claim `roles` | access token + client credentials | users: their role names; machines: `["tin"]` when the `tin` scope is granted |
 | Sign-in experience | tenant-wide | **PROD: `signInMode: SignInAndRegister`, sign-up OPEN** (owner decision 2026-12-17; username + password, new users must tick the Terms/Privacy). **STAGING: `SignIn`, sign-up closed.** Brand colour `#15295A` (argon palette "seal"). `nitrite-site` shows the name "SnatcherSeal" |
 | Email connector + sign-up methods | tenant-wide | `EMAIL=ses` (**STAGING now**; prod by its own PR): the Amazon SES connector (`aws-ses-mail`, branded code emails) and sign-up = username + password + a **verified email** (code); sign-in by username or email; "forgot password" by email code. Section "Email (SES)" |
@@ -238,17 +238,17 @@ sync applies it (one write). Sign-up is username + password, plus a verified ema
 `AUTO_ONBOARDING: "true"`, both envs); Terms acceptance is Logto's checkbox (`ManualRegistrationOnly`).
 CI (`gitops/environments.test.ts`) checks prod open, staging closed, onboarding on.
 
-**Logto user deletion on account erasure (STAGING ONLY for now):** zinc `LogtoUserDeletion`
+**Logto user deletion on account erasure (both envs):** zinc `LogtoUserDeletion`
 (env `ATOMI_LogtoUserDeletion__*`) uses the `nitrite-zinc` M2M app (`ZINC_CLIENT_ID/SECRET` in
-`nitrite-logto-apps`, made by the provisioner with `ZINC_APP=on`). Staging: ON once both creds
-are real (template guard in `gitops/nitrite-staging/secrets/zinc/kustomization.yaml`). Prod renders
-none of it until the owner approves the staging batch; the prod PR then sets `ZINC_APP=on` for
-prod lithium first, and only after that sync wires zinc (ESO fails on a key that does not exist).
+`nitrite-logto-apps`, made by the provisioner with `ZINC_APP=on`). ON once both creds
+are real, in both envs (template guard in `gitops/nitrite/secrets/zinc/externalsecret.yaml`; staging
+only swaps the Endpoint). Prod was turned on after the owner approved the staging batch:
+`ZINC_APP=on` for prod lithium first, then this zinc wiring (ESO fails on a key that does not exist).
 Erasures done while it is off are queued in zinc and run once it is on. CI checks both.
 
 Delivery (no SSM, no SOPS, no human): the creds never leave the cluster.
 
-1. `nitrite-logto-apps` keys `SITE_APP_ID/SECRET`, `TIN_CLIENT_ID/SECRET`, `HELIUM_CLIENT_ID/SECRET` (and, with `ZINC_APP=on` (staging for now), `ZINC_CLIENT_ID/SECRET`,
+1. `nitrite-logto-apps` keys `SITE_APP_ID/SECRET`, `TIN_CLIENT_ID/SECRET`, `HELIUM_CLIENT_ID/SECRET` (and `ZINC_CLIENT_ID/SECRET`,
    read by zinc only once the step-2 wiring PR is merged)
    are read by the zinc, argon, tin and helium ExternalSecrets through the `local` store.
    Their templates still turn `__UNSET__` into EMPTY, so before the first provisioning argon

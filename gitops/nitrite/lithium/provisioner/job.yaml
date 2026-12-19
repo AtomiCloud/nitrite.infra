@@ -53,6 +53,7 @@ spec:
             # Staging pins SignIn in its overlay (gitops/nitrite-staging/lithium).
             - { name: SIGN_IN_MODE, value: SignInAndRegister }
             - { name: TARGET_SECRET, value: nitrite-logto-apps }
+            - { name: ZINC_APP, value: "on" } # nitrite-zinc + zinc-user-delete (zinc deletes erased users' Logto accounts)
             - { name: CONSUMERS, value: "zinc,argon,tin,helium" }
             # Bootstrap master M2M (gitops/nitrite/data/secrets.yaml, seeded by
             # the chart's lithium-bootstrap-m2m Job).

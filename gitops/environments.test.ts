@@ -177,17 +177,11 @@ const ALB_CIDRS = Array.from({ length: Number(tfDefault('az_count')) }, (_, i) =
 
 const GUARD_RENDERED =
   '{{ if and (trim .zincLogtoClientId) (trim .zincLogtoClientSecret) (ne .zincLogtoClientId "__UNSET__") (ne .zincLogtoClientSecret "__UNSET__") }}true{{ else }}false{{ end }}';
-const LOGTO_DELETION_KEYS = [
-  'ATOMI_LogtoUserDeletion__Enabled',
-  'ATOMI_LogtoUserDeletion__Endpoint',
-  'ATOMI_LogtoUserDeletion__ClientId',
-  'ATOMI_LogtoUserDeletion__ClientSecret',
-];
 
 // zinc LogtoUserDeletion: erasing an account also deletes its Logto user (M2M app
 // nitrite-zinc from the lithium provisioner, ZINC_APP=on). Owner rule 2026-12-18:
-// STAGING ONLY until the owner approves the staging batch; prod renders none of it.
-describe('zinc Logto user deletion (staging only: flag + nitrite-zinc creds)', () => {
+// staging first; prod by this PR once the owner approved the staging batch.
+describe('zinc Logto user deletion (both envs: creds-guarded flag + nitrite-zinc creds)', () => {
   // Evaluates the guard the way ESO's Go template does, for exactly this shape:
   // {{ if and ARG... }}true{{ else }}false{{ end }}, ARG = (trim .k) | (ne .k "lit").
   // `and` = every arg truthy (Go: a non-empty string). Any other shape fails the test.
@@ -211,28 +205,26 @@ describe('zinc Logto user deletion (staging only: flag + nitrite-zinc creds)', (
     return Bun.YAML.parse(ops) as { op: string; path: string; value: any }[];
   };
 
-  test('prod base: none of it (no flag, no creds, no read of ZINC_CLIENT_*)', () => {
+  test('base (prod): creds-guarded ON against the prod Logto; creds from nitrite-logto-apps', () => {
     const d = es().spec.target.template.data;
-    for (const k of LOGTO_DELETION_KEYS) expect({ k, v: d[k] }).toEqual({ k, v: undefined });
-    expect(JSON.stringify(es().spec.data).includes('ZINC_CLIENT_')).toBe(false);
-  });
-
-  test('staging: ON only once both creds are real, against the staging Logto; creds from nitrite-logto-apps', () => {
-    const ops = stagingOps();
-    const at = (k: string) => ops.find((o) => o.path === `/spec/target/template/data/${k}`);
-    expect(at('ATOMI_LogtoUserDeletion__Enabled')).toEqual({ op: 'add', path: '/spec/target/template/data/ATOMI_LogtoUserDeletion__Enabled', value: GUARD_RENDERED });
-    expect(at('ATOMI_LogtoUserDeletion__Endpoint')?.value).toBe('http://lithium.nitrite-staging.svc');
-    expect(at('ATOMI_LogtoUserDeletion__ClientId')?.value).toBe('{{ if ne .zincLogtoClientId "__UNSET__" }}{{ .zincLogtoClientId }}{{ end }}');
-    expect(at('ATOMI_LogtoUserDeletion__ClientSecret')?.value).toBe('{{ if ne .zincLogtoClientSecret "__UNSET__" }}{{ .zincLogtoClientSecret }}{{ end }}');
-    const data = ops.filter((o) => o.path === '/spec/data/-').map((o) => [o.op, o.value.secretKey, o.value.remoteRef.key, o.value.remoteRef.property, o.value.sourceRef.storeRef.name]);
+    expect(d.ATOMI_LogtoUserDeletion__Enabled).toBe(GUARD_RENDERED);
+    expect(d.ATOMI_LogtoUserDeletion__Endpoint).toBe('http://lithium.nitrite.svc');
+    expect(d.ATOMI_LogtoUserDeletion__ClientId).toBe('{{ if ne .zincLogtoClientId "__UNSET__" }}{{ .zincLogtoClientId }}{{ end }}');
+    expect(d.ATOMI_LogtoUserDeletion__ClientSecret).toBe('{{ if ne .zincLogtoClientSecret "__UNSET__" }}{{ .zincLogtoClientSecret }}{{ end }}');
+    const data = es().spec.data.filter((x: any) => x.secretKey.startsWith('zincLogto')).map((x: any) => [x.secretKey, x.remoteRef.key, x.remoteRef.property, x.sourceRef.storeRef.name]);
     expect(data).toEqual([
-      ['add', 'zincLogtoClientId', 'nitrite-logto-apps', 'ZINC_CLIENT_ID', 'local'],
-      ['add', 'zincLogtoClientSecret', 'nitrite-logto-apps', 'ZINC_CLIENT_SECRET', 'local'],
+      ['zincLogtoClientId', 'nitrite-logto-apps', 'ZINC_CLIENT_ID', 'local'],
+      ['zincLogtoClientSecret', 'nitrite-logto-apps', 'ZINC_CLIENT_SECRET', 'local'],
     ]);
   });
 
-  test('staging guard: ON only when both creds are non-blank and not "__UNSET__"', () => {
-    const v = stagingOps().find((o) => o.path.endsWith('/ATOMI_LogtoUserDeletion__Enabled'))!.value;
+  test('staging: only the Endpoint changes (its own Logto)', () => {
+    const ops = stagingOps().filter((o) => o.path.includes('LogtoUserDeletion') || o.path === '/spec/data/-');
+    expect(ops).toEqual([{ op: 'replace', path: '/spec/target/template/data/ATOMI_LogtoUserDeletion__Endpoint', value: 'http://lithium.nitrite-staging.svc' }]);
+  });
+
+  test('creds guard (both envs): ON only when both creds are non-blank and not "__UNSET__"', () => {
+    const v = es().spec.target.template.data.ATOMI_LogtoUserDeletion__Enabled;
     const cases: [string, string, string][] = [
       ['__UNSET__', '__UNSET__', 'false'],
       ['real-id', '__UNSET__', 'false'],
@@ -410,19 +402,20 @@ describe.skipIf(!R || !existsSync(join(R ?? '', 'staging')))('rendered envs', ()
   // key NAMES are plaintext in a sops file; no key needed
   const awLiveSealed = Object.keys((Bun.YAML.parse(read('secrets/secrets.sops.yaml')) as any).airwallex ?? {}).some((k) => k.startsWith('live_'));
 
-  test('zinc Logto user deletion: prod renders NONE of it; staging renders the creds-guarded ON against its own Logto', () => {
+  test('zinc Logto user deletion: both envs render the creds-guarded ON, each against its own Logto', () => {
     const esOf = (env: 'prod' | 'staging') =>
       rendered(env)
         .filter((r) => r.app.endsWith('-zinc.yaml'))
         .flatMap((r) => docsOf(r.text))
         .find((d: any) => d?.kind === 'ExternalSecret' && d.metadata.name === 'zinc');
     const p = esOf('prod');
-    for (const k of LOGTO_DELETION_KEYS) expect({ k, v: p.spec.target.template.data[k] }).toEqual({ k, v: undefined });
-    expect(JSON.stringify(p).includes('ZINC_CLIENT_')).toBe(false);
+    expect(p.spec.target.template.data.ATOMI_LogtoUserDeletion__Enabled).toBe(GUARD_RENDERED);
+    expect(p.spec.target.template.data.ATOMI_LogtoUserDeletion__Endpoint).toBe('http://lithium.nitrite.svc');
     const st = esOf('staging');
     expect(st.spec.target.template.data.ATOMI_LogtoUserDeletion__Enabled).toBe(GUARD_RENDERED);
     expect(st.spec.target.template.data.ATOMI_LogtoUserDeletion__Endpoint).toBe('http://lithium.nitrite-staging.svc');
-    expect(st.spec.data.filter((x: any) => x.remoteRef.key === 'nitrite-logto-apps').map((x: any) => x.remoteRef.property).sort()).toEqual([
+    for (const e of [p, st])
+      expect(e.spec.data.filter((x: any) => x.remoteRef.key === 'nitrite-logto-apps').map((x: any) => x.remoteRef.property).sort()).toEqual([
       'SITE_APP_ID',
       'ZINC_CLIENT_ID',
       'ZINC_CLIENT_SECRET',
@@ -510,20 +503,16 @@ describe.skipIf(!R || !existsSync(join(R ?? '', 'staging')))('rendered envs', ()
     expect(es.spec.secretStoreRef.name).toBe('aws-ssm-staging');
   });
 
-  // zinc's Logto user deletion (nitrite-zinc app): staging first, prod off until the owner approves the batch.
-  test('ZINC_APP: on for staging (seed + provisioner), absent in prod (= off: no role, app or key)', () => {
+  // zinc's Logto user deletion (nitrite-zinc app): on in both envs (prod enabled with the owner's batch).
+  test('ZINC_APP: on in both envs (seed + provisioner)', () => {
     const docs = (env: 'prod' | 'staging') => rendered(env).filter((r) => r.app.endsWith('-lithium.yaml')).flatMap((r) => docsOf(r.text));
     const jobEnv = (env: 'prod' | 'staging', job: string) => {
       const j = docs(env).find((d: any) => d?.kind === 'Job' && d.metadata.name === job);
       return Object.fromEntries(j.spec.template.spec.containers[0].env.map((e: any) => [e.name, e.value]));
     };
     for (const job of ['lithium-provisioner', 'lithium-logto-apps-seed']) {
-      expect({ job, prod: jobEnv('prod', job).ZINC_APP, staging: jobEnv('staging', job).ZINC_APP }).toEqual({ job, prod: undefined, staging: 'on' });
+      expect({ job, prod: jobEnv('prod', job).ZINC_APP, staging: jobEnv('staging', job).ZINC_APP }).toEqual({ job, prod: 'on', staging: 'on' });
     }
-    // and no prod consumer (ExternalSecret) reads the new keys yet
-    const prodEs = rendered('prod').flatMap((r) => docsOf(r.text)).filter((d: any) => d?.kind === 'ExternalSecret');
-    expect(prodEs.length).toBeGreaterThan(0);
-    expect(prodEs.filter((d: any) => JSON.stringify(d).includes('ZINC_CLIENT_')).map((d: any) => d.metadata.name)).toEqual([]);
   });
 
   test('every namespaced object sits in its env namespace', () => {
