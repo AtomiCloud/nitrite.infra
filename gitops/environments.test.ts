@@ -486,13 +486,19 @@ describe.skipIf(!R || !existsSync(join(R ?? '', 'staging')))('rendered envs', ()
         .flatMap((d: any) => Object.values(d.data ?? {}).map((v) => Bun.YAML.parse(String(v)) as any))
         .filter((s: any) => s?.Notification);
     expect(es('staging').spec.target.template.data.ATOMI_Notification__Enabled).toBe('true');
+    // zinc rejects every recipient when AllowAnyRecipient is false (empty allowlists)
+    expect(es('staging').spec.target.template.data.ATOMI_Notification__AllowAnyRecipient).toBe('true');
     expect(es('prod').spec.target.template.data.ATOMI_Notification__Enabled).toBe('false');
     expect(es('prod').spec.target.template.data.ATOMI_Notification__AllowAnyRecipient).toBe('false');
     const st = api('staging');
     expect(st.length).toBeGreaterThan(0);
     for (const s of st) {
       expect(s.Notification.Enabled).toBe(true);
+      expect(s.Notification.AllowAnyRecipient).toBe(true);
       expect(s.Smtp.TRANSACTIONAL.Transport).toBe('Ses');
+      // zinc refuses to start SES without a Region; IAM pins the sender address
+      expect(s.Smtp.TRANSACTIONAL.Region).toBe('ap-southeast-1');
+      expect(s.Smtp.TRANSACTIONAL.FromEmail).toBe('noreply@snatcherseal.com');
       expect(s.Brand.SenderEmail).toBe('noreply@snatcherseal.com');
     }
     for (const s of api('prod')) expect(s.Notification.Enabled).toBe(false);
