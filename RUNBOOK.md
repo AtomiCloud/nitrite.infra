@@ -636,8 +636,11 @@ providers, so users see only a different sender path.
 3. **Switch (one reviewed PR):** in that env's Job/overlay set `EMAIL: smtp`, the `SMTP_*` env,
    `EMAIL_TEST_TO` and `EMAIL_REPLACE_CONNECTOR: "true"`; sync `<app>-lithium`. Log must show
    `SMTP test send ok (EMAIL_TEST_TO)` then `replaced email connector aws-ses-mail with
-   simple-mail-transfer-protocol`. The test mail (code 000000) must be in the mailbox. If the run FAILS,
-   Logto still has the SES connector: fix and rerun, nothing to roll back.
+   simple-mail-transfer-protocol`. The test mail (code 000000) must be in the mailbox. A refusal or a
+   failed test send happens before any Logto write: Logto still has the SES connector, fix and rerun,
+   nothing to roll back. A failure AFTER the swap (the sign-in patch, or the Kubernetes delivery at the
+   end) leaves SMTP active but the Job red: the rerun is idempotent and finishes the rest; check the Job
+   log and the console (Connectors → Email) rather than assuming SES is still in place.
 4. **Verify real delivery** (same bar as step 3 of the rollout): sign in with an existing user →
    code mail; "forgot password" mail; check the headers (`dkim=pass`, `spf=pass`, `dmarc=pass`).
 5. **Unfreeze, then tidy:** remove `EMAIL_REPLACE_CONNECTOR` (a rerun with it set is harmless but the
@@ -645,8 +648,10 @@ providers, so users see only a different sender path.
    sign-up OFF again" step 3 for the order) and the SES DNS.
 
 **Rollback** (any time after step 3): set `EMAIL: ses` (the `SES_*` env and key are still there) with
-`EMAIL_REPLACE_CONNECTOR: "true"`, sync: a test send through SES, then the swap back. If the SES key is
-gone: Logto console → Connectors → Email → AWS Direct Mail, paste the config, or restore the DB backup
+`EMAIL_REPLACE_CONNECTOR: "true"`, sync: a test send through SES, then the swap back. **Also remove
+`EMAIL_TEST_TO`** (or set an address verified in the SES sandbox): for SES it overrides the mailbox
+simulator, and a QA mailbox outside the sandbox's verified identities would fail the test send and block
+the rollback. If the SES key is gone: Logto console → Connectors → Email → AWS Direct Mail, paste the config, or restore the DB backup
 from step 2. Switching back never needs a sign-up change: the methods are identical.
 
 ### Google sign-in

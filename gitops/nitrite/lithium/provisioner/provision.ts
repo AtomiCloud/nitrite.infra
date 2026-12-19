@@ -525,11 +525,12 @@ export function emailFromEnv(env: Record<string, string | undefined>): EmailInpu
     enforce: mode !== 'connector',
     replaceConnector: replace === 'true',
   };
-  const placeholder = (v: string | undefined) => !v || v === UNSET;
+  // blank or a (whitespace-padded) placeholder counts as missing
+  const placeholder = (v: string | undefined) => !v || v.trim() === '' || v.trim() === UNSET;
 
   if (provider === 'smtp') {
     const host = (env.SMTP_HOST ?? '').trim();
-    const user = env.SMTP_USERNAME ?? '';
+    const user = (env.SMTP_USERNAME ?? '').trim();
     const pass = env.SMTP_PASSWORD ?? '';
     if ([host, user, pass].some(placeholder) || placeholder(env.SMTP_PORT)) {
       throw new Error(`EMAIL=${mode} (smtp) but SMTP_HOST, SMTP_PORT, SMTP_USERNAME or SMTP_PASSWORD is missing or a placeholder (Secret lithium-email must sync): Logto left unchanged`);
@@ -692,6 +693,50 @@ async function appSecret(api: Logto, appId: string, now: number, log: Log, name:
 
 /** Reconcile Logto to `want`. Returns the creds for Secret nitrite-logto-apps. */
 export async function reconcile(api: Logto, want: Desired, log: Log, now = Date.now()): Promise<Creds> {
+  // 0. email preflight (EMAIL=connector|ses|smtp): READS and the test send only, BEFORE any write,
+  //    so a refusal or a failed test leaves Logto exactly as it was. Whenever the connector is
+  //    about to change, or the email is about to become mandatory, one real send through the
+  //    connector must work first (Logto's connector test route, with the NEW config). SES: it
+  //    proves SES accepts this sender, key and IAM (domain verified), not delivery to arbitrary
+  //    users (the mailbox simulator works in the sandbox too; sandbox / production access is
+  //    checked by hand, RUNBOOK "Email (SES)"). SMTP: it goes to EMAIL_TEST_TO, a real mailbox.
+  const email = want.email;
+  const sie = await api.req('GET', '/sign-in-exp');
+  const methods: Json = {};
+  if (email?.enforce) {
+    for (const k of ['signUp', 'signIn', 'forgotPasswordMethods'] as const) if (canon(sie[k]) !== canon(email[k])) methods[k] = email[k];
+  }
+  let tested = false;
+  /** Logto allows ONE email connector: another provider's is refused unless EMAIL_REPLACE_CONNECTOR. */
+  const emailState = async () => {
+    const emails = ((await api.req('GET', '/connectors')) as Json[]).filter((c) => c.type === 'Email');
+    const other = emails.find((c) => c.connectorId !== email!.connector.connectorId);
+    if (other && !email!.replaceConnector) {
+      throw new Error(`another email connector (${other.connectorId}) is set up in Logto: remove it by hand, Logto allows one (or opt in to replacing it with EMAIL_REPLACE_CONNECTOR=true, RUNBOOK "Email (SES)")`);
+    }
+    // Replacing (opted in): the other provider's connector is not "ours" to patch. Logto's POST
+    // /connectors swaps the one email connector for the new one in a single step (no gap).
+    return { other, cur: other ? undefined : emails[0] };
+  };
+  const testSend = async () => {
+    const smtp = email!.connector.connectorId === SMTP_CONNECTOR_ID;
+    try {
+      await api.req('POST', `/connectors/${email!.connector.connectorId}/test`, { email: email!.testTo, config: email!.connector.config });
+    } catch (e) {
+      throw new Error(
+        smtp
+          ? `SMTP test send failed (${(e as Error).message}): wrong host, port, TLS or credentials, or sender/recipient not allowed? the email connector and sign-up settings were NOT changed`
+          : `SES test send failed (${(e as Error).message}): SES domain not verified yet, wrong key or IAM? the email connector and sign-up settings were NOT changed`,
+      );
+    }
+    tested = true;
+    log(`${smtp ? 'SMTP' : 'SES'} test send ok (${smtp || email!.testTo !== SES_SIMULATOR ? 'EMAIL_TEST_TO' : 'mailbox simulator'})`);
+  };
+  if (email) {
+    const { cur } = await emailState();
+    if (!cur || canon(cur.config) !== canon(email.connector.config) || Object.keys(methods).length > 0) await testSend();
+  }
+
   // 1. API resource + scope
   const resources = await api.list('/resources');
   let res = one(resources, 'indicator', want.resource.indicator, 'API resources');
@@ -851,50 +896,22 @@ export async function reconcile(api: Logto, want: Desired, log: Log, now = Date.
     }
   }
 
-  // 5. email connector (EMAIL=connector|ses). It must exist BEFORE the sign-up
-  //    asks for an email: Logto refuses that sign-up without an email connector.
-  //    Whenever the connector is about to change, or the email is about to become
-  //    mandatory, one real send through SES must work first (Logto's connector
-  //    test route, with the NEW config). It proves SES accepts this sender, key
-  //    and IAM (domain verified); it does NOT prove delivery to arbitrary users:
-  //    the mailbox simulator works in the SES sandbox too. Sandbox / production
-  //    access is checked by hand before enforcing (RUNBOOK "Email (SES)").
-  const sie = await api.req('GET', '/sign-in-exp');
-  const methods: Json = {};
-  if (want.email?.enforce) {
-    for (const k of ['signUp', 'signIn', 'forgotPasswordMethods'] as const) if (canon(sie[k]) !== canon(want.email[k])) methods[k] = want.email[k];
-  }
-  if (want.email) {
-    const want_ = want.email.connector;
-    const all = (await api.req('GET', '/connectors')) as Json[];
-    const emails = all.filter((c) => c.type === 'Email');
-    const other = emails.find((c) => c.connectorId !== want_.connectorId);
-    if (other && !want.email.replaceConnector) {
-      throw new Error(`another email connector (${other.connectorId}) is set up in Logto: remove it by hand, Logto allows one (or opt in to replacing it with EMAIL_REPLACE_CONNECTOR=true, RUNBOOK "Email (SES)")`);
-    }
-    // Replacing (opted in): the other provider's connector is not "ours" to patch. Logto's POST
-    // /connectors swaps the one email connector for the new one in a single step (no gap).
-    const cur = other ? undefined : emails[0];
-    const smtp = want_.connectorId === SMTP_CONNECTOR_ID;
-    const changes = !cur || canon(cur.config) !== canon(want_.config);
-    if (changes || Object.keys(methods).length > 0) {
-      try {
-        await api.req('POST', `/connectors/${want_.connectorId}/test`, { email: want.email.testTo, config: want_.config });
-      } catch (e) {
-        throw new Error(
-          smtp
-            ? `SMTP test send failed (${(e as Error).message}): wrong host, port, TLS or credentials, or sender/recipient not allowed? the email connector and sign-up settings were NOT changed`
-            : `SES test send failed (${(e as Error).message}): SES domain not verified yet, wrong key or IAM? the email connector and sign-up settings were NOT changed`,
-        );
+  // 5. email connector (EMAIL=connector|ses|smtp): the WRITE. It must exist BEFORE the sign-up
+  //    asks for an email: Logto refuses that sign-up without an email connector. The
+  //    refusal of another provider's connector and the test send already happened in
+  //    step 0, before any write; the connector list is read again here so a connector
+  //    another writer installed meanwhile is refused too (never replaced by accident).
+  if (email) {
+    const { other, cur } = await emailState();
+    if (!cur || canon(cur.config) !== canon(email.connector.config)) {
+      if (!tested) await testSend(); // state moved since step 0: still never write untested
+      if (!cur) {
+        await api.req('POST', '/connectors', { connectorId: email.connector.connectorId, config: email.connector.config });
+        log(other ? `replaced email connector ${other.connectorId} with ${email.connector.connectorId}` : `created email connector ${email.connector.connectorId}`);
+      } else {
+        await api.req('PATCH', `/connectors/${cur.id}`, { config: email.connector.config });
+        log(`updated email connector ${email.connector.connectorId} (config)`);
       }
-      log(`${smtp ? 'SMTP' : 'SES'} test send ok (${smtp || want.email.testTo !== SES_SIMULATOR ? 'EMAIL_TEST_TO' : 'mailbox simulator'})`);
-    }
-    if (!cur) {
-      await api.req('POST', '/connectors', { connectorId: want_.connectorId, config: want_.config });
-      log(other ? `replaced email connector ${other.connectorId} with ${want_.connectorId}` : `created email connector ${want_.connectorId}`);
-    } else if (canon(cur.config) !== canon(want_.config)) {
-      await api.req('PATCH', `/connectors/${cur.id}`, { config: want_.config });
-      log(`updated email connector ${want_.connectorId} (config)`);
     }
   }
 

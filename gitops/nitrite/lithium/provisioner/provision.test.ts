@@ -1180,6 +1180,33 @@ describe('email sign-up via SMTP (EMAIL=smtp | EMAIL=connector + EMAIL_PROVIDER=
     expect(f.connectors[0].config.auth.pass).toBe('smtp-pass-value-0002');
   });
 
+  test('test send fails on a FRESH tenant: the run FAILS before ANY write (not even the API resource or JWT claims)', async () => {
+    const f = new FakeLogto();
+    f.sesWorks = false;
+    await expect(run(f)).rejects.toThrow(/SMTP test send failed/);
+    expect(f.writes().map((x) => `${x.method} ${x.path}`)).toEqual(['POST /connectors/simple-mail-transfer-protocol/test']);
+  });
+
+  test('another provider\'s connector without opt-in: refused before ANY write on a fresh tenant', async () => {
+    const f = new FakeLogto();
+    f.connectors.push({ id: 'x', connectorId: SES_CONNECTOR_ID, type: 'Email', config: {} });
+    await expect(run(f)).rejects.toThrow(/another email connector/);
+    expect(f.writes()).toEqual([]);
+  });
+
+  test('another writer installs the other provider\'s connector while the test send runs: refused, never replaced', async () => {
+    const f = new FakeLogto();
+    const orig = f.fetch;
+    f.fetch = (async (url: string, init: any) => {
+      const r = await orig(url, init);
+      if (String(url).endsWith('/test')) f.connectors.push({ id: 'late', connectorId: SES_CONNECTOR_ID, type: 'Email', config: { late: true } });
+      return r;
+    }) as any;
+    await expect(run(f)).rejects.toThrow(/another email connector \(aws-ses-mail\)/);
+    expect(f.connectors).toEqual([{ id: 'late', connectorId: SES_CONNECTOR_ID, type: 'Email', config: { late: true } }]);
+    expect(f.writes().filter((x) => x.path === '/connectors' || x.path === '/sign-in-exp')).toEqual([]);
+  });
+
   test('test send fails: the run FAILS, Logto is left exactly as it was (no connector, no sign-up change)', async () => {
     const f = new FakeLogto();
     f.sesWorks = false;
@@ -1215,6 +1242,8 @@ describe('email sign-up via SMTP (EMAIL=smtp | EMAIL=connector + EMAIL_PROVIDER=
       const e = { ...envOk, ...mode };
       expect(emailFromEnv(e)).not.toBeNull();
       for (const k of ['SMTP_HOST', 'SMTP_PORT', 'SMTP_USERNAME', 'SMTP_PASSWORD']) {
+        expect(() => emailFromEnv({ ...e, [k]: '   ' })).toThrow(/missing or a placeholder/);
+        expect(() => emailFromEnv({ ...e, [k]: ` ${UNSET}\n` })).toThrow(/missing or a placeholder/);
         expect(() => emailFromEnv({ ...e, [k]: undefined })).toThrow(/missing or a placeholder.*Logto left unchanged/);
         expect(() => emailFromEnv({ ...e, [k]: '' })).toThrow(/missing or a placeholder/);
         expect(() => emailFromEnv({ ...e, [k]: UNSET })).toThrow(/missing or a placeholder/);
