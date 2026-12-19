@@ -392,7 +392,7 @@ The provisioner uses `EMAIL_FROM` / `EMAIL_FROM_NAME` (and `SES_REGION` for SES)
   `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD` (a Secret ref, `optional: true` like
   the SES key), `SMTP_SECURE` (`true` = TLS from the start; default `true` only on port
   465, otherwise STARTTLS, which is then required: credentials never go in plaintext),
-  `EMAIL_FROM` / `EMAIL_FROM_NAME` and **`EMAIL_TEST_TO` (required: SMTP has no
+  `EMAIL_FROM`, optional `EMAIL_FROM_NAME` and **`EMAIL_TEST_TO` (required: SMTP has no
   simulator)**. The same branded templates are used. A missing, placeholder or half
   credential, or no `EMAIL_TEST_TO`, fails the run before Logto is called.
 - `EMAIL_REPLACE_CONNECTOR=true`: opt-in to replace an email connector of the other

@@ -1207,6 +1207,36 @@ describe('email sign-up via SMTP (EMAIL=smtp | EMAIL=connector + EMAIL_PROVIDER=
     expect(f.writes().filter((x) => x.path === '/connectors' || x.path === '/sign-in-exp')).toEqual([]);
   });
 
+  test('replace opted in: a THIRD provider appearing during the test send is not overwritten', async () => {
+    const f = new FakeLogto();
+    await run(f, desired('https://api.snatcherseal.com', 'https://snatcherseal.com', 'SignInAndRegister', { accessKeyId: 'a', secretAccessKey: 'b', region: 'ap-southeast-1', from: SMTP.from, fromName: 'SnatcherSeal' }));
+    const swap = desired('https://api.snatcherseal.com', 'https://snatcherseal.com', 'SignInAndRegister', emailFromEnv({ ...envOk, EMAIL_REPLACE_CONNECTOR: 'true' }));
+    const orig = f.fetch;
+    f.fetch = (async (url: string, init: any) => {
+      const r = await orig(url, init);
+      if (String(url).endsWith('/test')) f.connectors = [{ id: 'third', connectorId: 'some-third-provider', type: 'Email', config: {} }];
+      return r;
+    }) as any;
+    f.calls = [];
+    await expect(run(f, swap)).rejects.toThrow(/email connector changed in Logto while reconciling/);
+    expect(f.connectors.map((c) => c.connectorId)).toEqual(['some-third-provider']);
+    expect(f.writes().filter((x) => x.path === '/connectors' || x.path === '/sign-in-exp')).toEqual([]);
+  });
+
+  test('SES keeps its order: a failed SES test still comes AFTER the resource/role/app/JWT steps (unchanged); SMTP comes BEFORE them', async () => {
+    const SESKEY = { accessKeyId: 'a', secretAccessKey: 'b', region: 'ap-southeast-1', from: SMTP.from, fromName: 'SnatcherSeal' };
+    const ses = new FakeLogto();
+    ses.sesWorks = false;
+    await expect(run(ses, desired('https://api.snatcherseal.com', 'https://snatcherseal.com', 'SignInAndRegister', SESKEY))).rejects.toThrow(/SES test send failed/);
+    const w = ses.writes().map((x) => `${x.method} ${x.path}`);
+    expect(w).toContain('POST /resources');
+    expect(w.at(-1)).toBe('POST /connectors/aws-ses-mail/test');
+    const smtp = new FakeLogto();
+    smtp.sesWorks = false;
+    await expect(run(smtp)).rejects.toThrow(/SMTP test send failed/);
+    expect(smtp.writes().map((x) => `${x.method} ${x.path}`)).toEqual(['POST /connectors/simple-mail-transfer-protocol/test']);
+  });
+
   test('EMAIL off: the sign-in experience is read fresh at the end, so a console edit mid-run is still corrected', async () => {
     const f = new FakeLogto();
     await run(f, WANT_NO_ZINC); // SignIn

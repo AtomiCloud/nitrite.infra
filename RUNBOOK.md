@@ -607,7 +607,7 @@ That is why prod waits for production access, and staging users must be sandbox-
 
 | Env | Meaning |
 |---|---|
-| `EMAIL=smtp` | Same as `ses` (connector + mandatory verified email) but through Logto's SMTP connector (`simple-mail-transfer-protocol`). Needs `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD` (Secret ref, `optional: true`), `EMAIL_FROM`, `EMAIL_FROM_NAME` and **`EMAIL_TEST_TO`**. `SMTP_SECURE`: `true` = TLS from the start (default on port 465), else STARTTLS is **required** |
+| `EMAIL=smtp` | Same as `ses` (connector + mandatory verified email) but through Logto's SMTP connector (`simple-mail-transfer-protocol`). Needs `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD` (Secret ref, `optional: true`), `EMAIL_FROM`, optional `EMAIL_FROM_NAME` (default SnatcherSeal) and **`EMAIL_TEST_TO`**. `SMTP_SECURE`: `true` = TLS from the start (default on port 465), else STARTTLS is **required** |
 | `EMAIL_PROVIDER=ses\|smtp` | Only with `EMAIL=connector`: which connector to keep (default `ses`). With `EMAIL=ses` / `smtp` it must match or is left unset |
 | `EMAIL_TEST_TO` | The test-send recipient. SES: default the simulator. **SMTP: required** (no simulator; use a real mailbox you can read). Never put a personal address in git: use a team/QA mailbox |
 | `EMAIL_REPLACE_CONNECTOR=true` | Allow replacing an email connector of the OTHER provider. Default: the run refuses and changes nothing |

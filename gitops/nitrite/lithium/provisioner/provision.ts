@@ -693,8 +693,10 @@ async function appSecret(api: Logto, appId: string, now: number, log: Log, name:
 
 /** Reconcile Logto to `want`. Returns the creds for Secret nitrite-logto-apps. */
 export async function reconcile(api: Logto, want: Desired, log: Log, now = Date.now()): Promise<Creds> {
-  // 0. email preflight (EMAIL=connector|ses|smtp): READS and the test send only, BEFORE any write,
-  //    so a refusal or a failed test leaves Logto exactly as it was. Whenever the connector is
+  // 0. email preflight (EMAIL=connector|ses|smtp): READS and the test send only, BEFORE any email
+  //    write, so a refusal or a failed test leaves the email settings exactly as they were. For SMTP
+  //    (new) it runs FIRST, before any write at all. For SES it runs where it always did (step 5,
+  //    after the apps/roles/JWT steps): that order is unchanged. Whenever the connector is
   //    about to change, or the email is about to become mandatory, one real send through the
   //    connector must work first (Logto's connector test route, with the NEW config). SES: it
   //    proves SES accepts this sender, key and IAM (domain verified), not delivery to arbitrary
@@ -702,12 +704,10 @@ export async function reconcile(api: Logto, want: Desired, log: Log, now = Date.
   //    checked by hand, RUNBOOK "Email (SES)"). SMTP: it goes to EMAIL_TEST_TO, a real mailbox.
   const email = want.email;
   const methods: Json = {};
-  if (email?.enforce) {
-    // EMAIL=off never reads the sign-in experience here: step 6 reads it fresh, as before
-    const sie0 = await api.req('GET', '/sign-in-exp');
-    for (const k of ['signUp', 'signIn', 'forgotPasswordMethods'] as const) if (canon(sie0[k]) !== canon(email[k])) methods[k] = email[k];
-  }
   let tested = false;
+  let preflighted = false;
+  /** the other provider's connector seen by the preflight (null = none): step 5 must see the same */
+  let seen: string | null = null;
   /** Logto allows ONE email connector: another provider's is refused unless EMAIL_REPLACE_CONNECTOR. */
   const emailState = async () => {
     const emails = ((await api.req('GET', '/connectors')) as Json[]).filter((c) => c.type === 'Email');
@@ -733,10 +733,18 @@ export async function reconcile(api: Logto, want: Desired, log: Log, now = Date.
     tested = true;
     log(`${smtp ? 'SMTP' : 'SES'} test send ok (${smtp || email!.testTo !== SES_SIMULATOR ? 'EMAIL_TEST_TO' : 'mailbox simulator'})`);
   };
-  if (email) {
-    const { cur } = await emailState();
-    if (!cur || canon(cur.config) !== canon(email.connector.config) || Object.keys(methods).length > 0) await testSend();
-  }
+  const emailPreflight = async () => {
+    preflighted = true;
+    if (email?.enforce) {
+      // EMAIL=off never reads the sign-in experience here: step 6 reads it fresh, as before
+      const sie0 = await api.req('GET', '/sign-in-exp');
+      for (const k of ['signUp', 'signIn', 'forgotPasswordMethods'] as const) if (canon(sie0[k]) !== canon(email[k])) methods[k] = email[k];
+    }
+    const { other, cur } = await emailState();
+    seen = other?.connectorId ?? null;
+    if (!cur || canon(cur.config) !== canon(email!.connector.config) || Object.keys(methods).length > 0) await testSend();
+  };
+  if (email?.connector.connectorId === SMTP_CONNECTOR_ID) await emailPreflight();
 
   // 1. API resource + scope
   const resources = await api.list('/resources');
@@ -903,7 +911,11 @@ export async function reconcile(api: Logto, want: Desired, log: Log, now = Date.
   //    step 0, before any write; the connector list is read again here so a connector
   //    another writer installed meanwhile is refused too (never replaced by accident).
   if (email) {
+    if (!preflighted) await emailPreflight(); // SES: here, as always
     const { other, cur } = await emailState();
+    if ((other?.connectorId ?? null) !== seen) {
+      throw new Error('the email connector changed in Logto while reconciling: nothing was written for it, rerun');
+    }
     if (!cur || canon(cur.config) !== canon(email.connector.config)) {
       // Logto changed since step 0 (another writer): never write an untested config, and never run the
       // test after the other writes. Nothing email-related was written; the rerun starts clean.
