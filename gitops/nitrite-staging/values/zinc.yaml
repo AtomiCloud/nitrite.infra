@@ -25,6 +25,11 @@ appSettings: &settings
       Require3ds: true
       # Card checkout ON in staging only (Airwallex DEMO sandbox); prod stays false.
       BookingsEnabled: true
+  # The cart (several trips, ONE card payment) ON in staging only; prod stays false. zinc also needs
+  # Payment:Card:BookingsEnabled (true above), else the cart answers 404 and argon hides it.
+  Booking:
+    MultiTripSubmitEnabled: true
+    MaxLinesPerSubmit: 10
   # Customer email (receipts, refunds, card notices) ON in staging only, over AWS
   # SES (Pod Identity role zinc_api_staging may only ses:SendEmail From
   # noreply@snatcherseal.com = Brand:SenderEmail from the base). SES is in its
