@@ -610,12 +610,14 @@ That is why prod waits for production access, and staging users must be sandbox-
 | `EMAIL=smtp` | Same as `ses` (connector + mandatory verified email) but through Logto's SMTP connector (`simple-mail-transfer-protocol`). Needs `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD` (Secret ref, `optional: true`), `EMAIL_FROM`, optional `EMAIL_FROM_NAME` (default SnatcherSeal) and **`EMAIL_TEST_TO`**. `SMTP_SECURE`: `true` = TLS from the start (default on port 465), else STARTTLS is **required** |
 | `EMAIL_PROVIDER=ses\|smtp` | Only with `EMAIL=connector`: which connector to keep (default `ses`). With `EMAIL=ses` / `smtp` it must match or is left unset |
 | `EMAIL_TEST_TO` | The test-send recipient. SES: default the simulator. **SMTP: required** (no simulator; use a real mailbox you can read). Never put a personal address in git: use a team/QA mailbox |
-| `EMAIL_REPLACE_CONNECTOR=true` | Allow replacing an email connector of the OTHER provider. Default: the run refuses and changes nothing |
+| `EMAIL_REPLACE_CONNECTOR=true` | Allow replacing an email connector of the OTHER provider. Default: the run refuses and writes nothing for email (with `EMAIL=smtp` before any write at all; with `ses` / `connector`+SES at the connector step, after the same idempotent resource/app/JWT steps as always) |
 | `SES_IDENTITY_ARN` | SES delegated sending (`arn:<partition>:ses:<region>:<12 digits>:identity/<id>`, region = `SES_REGION`): passed to the connector as `emailAddressIdentityArn`. The key is still a static IAM user key of the delegate account |
 
 SMTP fails closed like SES: a missing / `__UNSET__` / half credential or no `EMAIL_TEST_TO` fails the
 run before Logto is called; the test send goes through Logto's connector test route with the NEW
-config; if it fails nothing is written. A rerun with nothing changed makes no write and no test send.
+config; if it fails nothing is written (for SMTP the test runs before any write; for SES it runs at the
+connector step as it always did, after the idempotent resource/app/JWT steps). A rerun with nothing
+changed makes no write and no test send.
 
 #### Switching the email provider (SES ↔ SMTP)
 
@@ -633,12 +635,15 @@ providers, so users see only a different sender path.
    `scripts/ss kubectl cnpg backup lithium-maindb -n <ns> --method plugin --plugin-name barman-cloud.cloudnative-pg.io`
    (it holds the connector row, the second rollback). Note the current connector: Logto console →
    Connectors → Email.
-3. **Switch (one reviewed PR):** in that env's Job/overlay set `EMAIL: smtp`, the `SMTP_*` env,
+3. **Switch (one reviewed PR):** in that env's Job/overlay keep the mode you run today and change only
+   the provider: `EMAIL: ses` → `EMAIL: smtp` (mandatory email stays), `EMAIL: connector` → `EMAIL: connector`
+   + `EMAIL_PROVIDER: smtp` (connector only: sign-up is NOT changed). Add the `SMTP_*` env,
    `EMAIL_TEST_TO` and `EMAIL_REPLACE_CONNECTOR: "true"`; sync `<app>-lithium`. Log must show
    `SMTP test send ok (EMAIL_TEST_TO)` then `replaced email connector aws-ses-mail with
    simple-mail-transfer-protocol`. The test mail (code 000000) must be in the mailbox. A refusal or a
    failed test send happens before any Logto write: Logto still has the SES connector, fix and rerun,
-   nothing to roll back. A failure AFTER the swap (the sign-in patch, or the Kubernetes delivery at the
+   nothing to roll back. (One exception, still no email write: if Logto's connector list changes
+   during the run, step 5 refuses and says rerun; resource/app/JWT steps that already ran are idempotent.) A failure AFTER the swap (the sign-in patch, or the Kubernetes delivery at the
    end) leaves SMTP active but the Job red: the rerun is idempotent and finishes the rest; check the Job
    log and the console (Connectors → Email) rather than assuming SES is still in place.
 4. **Verify real delivery** (same bar as step 3 of the rollout): sign in with an existing user →
@@ -654,12 +659,13 @@ between that read and the write cannot be detected. So during the switch nobody 
 Sign-in experience in the Logto console, and no second provisioner Job runs (Argo `BeforeHookCreation`
 already makes the Job single). Any failure leaves a state a rerun converges from.
 
-**Rollback** (any time after step 3): set `EMAIL: ses` (the `SES_*` env and key are still there) with
+**Rollback** (any time after step 3): restore the env values you had before step 3 (`EMAIL: ses`, or
+`EMAIL: connector` without `EMAIL_PROVIDER`; the `SES_*` env and key are still there) and set
 `EMAIL_REPLACE_CONNECTOR: "true"`, sync: a test send through SES, then the swap back. **Also remove
 `EMAIL_TEST_TO`** (or set an address verified in the SES sandbox): for SES it overrides the mailbox
 simulator, and a QA mailbox outside the sandbox's verified identities would fail the test send and block
 the rollback. If the SES key is gone: Logto console → Connectors → Email → AWS Direct Mail, paste the config, or restore the DB backup
-from step 2. Switching back never needs a sign-up change: the methods are identical.
+from step 2. Switching back never needs a sign-up change: with `EMAIL: ses`/`smtp` the methods are identical for both providers, and with `EMAIL: connector` they are never touched.
 
 ### Google sign-in
 
