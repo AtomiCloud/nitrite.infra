@@ -601,7 +601,7 @@ That is why prod waits for production access, and staging users must be sandbox-
    all three really show that.
 3. Only then retire the connector (console → Connectors → delete AWS) and the key (remove the env
    from `email_envs`, apply; `email_envs` also owns the zinc SES send permission for that env, so do
-   this only when zinc does not send through SES either, else just revoke Logto's key by hand). Doing 3 earlier breaks every email code and every password reset.
+   this only when zinc does not send through SES either; otherwise leave the env listed and do not revoke the key by hand: Terraform still manages it as Active, so a later apply would reactivate or recreate it and republish it to SSM). Doing 3 earlier breaks every email code and every password reset.
    `EMAIL: connector` is only for keeping BOTH the connector and the key; never combine it with 3.
 
 **Other email settings** (all optional; unset = exactly the behaviour above):
@@ -657,9 +657,10 @@ providers, so users see only a different sender path.
    if the settings enable it. Either way check the headers (`dkim=pass`, `spf=pass`, `dmarc=pass`).
 5. **Unfreeze, then tidy:** remove `EMAIL_REPLACE_CONNECTOR` (a rerun with it set is harmless but the
    guard is better on). The SES connector needs no deleting: the swap already replaced it. Only after the
-   rollback window, and only if nothing else sends through SES: revoke Logto's SES key. Do NOT remove the
-   env from `email_envs` while zinc still sends through SES (it also owns zinc's SES permission), and keep
-   the SES identity and its DNS until every SES sender has moved.
+   rollback window, and only if nothing else sends through SES: remove the env from `email_envs` (that is
+   what revokes Logto's key; Terraform manages it, so do not revoke by hand). While zinc still sends
+   through SES leave the env listed (it also owns zinc's SES permission), and keep the SES identity and
+   its DNS until every SES sender has moved.
 
 Why the freeze matters: Logto's Management API has no transactions or compare-and-swap, and `POST
 /connectors` replaces the email connector unconditionally. The provisioner re-reads the connector list
@@ -673,7 +674,7 @@ already makes the Job single). Any failure leaves a state a rerun converges from
 `EMAIL_REPLACE_CONNECTOR: "true"`, sync: a test send through SES, then the swap back. **Also remove
 `EMAIL_TEST_TO`** (or set an address verified in the SES sandbox): for SES it overrides the mailbox
 simulator, and a QA mailbox outside the sandbox's verified identities would fail the test send and block
-the rollback. If the SES key was already revoked, rollback needs a NEW valid key first (the old config and any DB backup carry the revoked one): issue a replacement pair, deliver it to `lithium-email`, then roll back as above. Switching back never needs a sign-up change: with `EMAIL: ses`/`smtp` the methods are identical for both providers, and with `EMAIL: connector` they are never touched.
+the rollback. If the SES key was already revoked, rollback needs a NEW valid key first (the old config and any DB backup carry the revoked one): rotate it with the existing procedure ("Rotate Logto's SES send key": `scripts/tf cluster apply -replace='aws_iam_access_key.logto_ses[...]'`, force-sync `lithium-email`), then roll back as above. Switching back never needs a sign-up change: with `EMAIL: ses`/`smtp` the methods are identical for both providers, and with `EMAIL: connector` they are never touched.
 
 ### Google sign-in
 
