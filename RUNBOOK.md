@@ -230,6 +230,8 @@ What the provisioner makes (same names and shapes as zinc `infra/local/logto/see
 | Sign-in experience | tenant-wide | **PROD: `signInMode: SignInAndRegister`, sign-up OPEN** (owner decision 2026-12-17; username + password, new users must tick the Terms/Privacy). **STAGING: `SignIn`, sign-up closed.** Brand colour `#15295A` (argon palette "seal"). `nitrite-site` shows the name "SnatcherSeal" |
 | Email connector + sign-up methods | tenant-wide | `EMAIL=ses` (**STAGING now**; prod by its own PR): the Amazon SES connector (`aws-ses-mail`, branded code emails) and sign-up = username + password + a **verified email** (code); sign-in by username or email; "forgot password" by email code. Section "Email (SES)" |
 
+| Google connector + social sign-in | tenant-wide | `GOOGLE=on` (**STAGING now**; prod by its own draft PR, the owner's batch): the Logto Google connector with the FIXED id `google` (redirect URI `<auth host>/callback/google`), scope `openid email profile`, listed on the sign-in page, with automatic account linking by verified email. Section "Google sign-in" |
+
 **Sign-up switch (OWNER ONLY):** `SIGN_IN_MODE` in `gitops/nitrite/lithium/provisioner/job.yaml`
 (prod; `SignInAndRegister` = open, `SignIn` = closed) and in `gitops/nitrite-staging/lithium/kustomization.yaml`
 (staging, pinned `SignIn`). Reviewed commit, push; the next `nitrite-lithium` / `nitrite-staging-lithium`
@@ -378,6 +380,7 @@ there, then prod.**
 | Postgres / Dragonfly | own; daily backups | own; **no backups** (disposable) |
 | Logto | own, provisioner run, sign-up OPEN (2026-12-17) | own, own provisioner run, sign-up closed |
 | Email (SES, one `snatcherseal.com` identity) | OFF: `EMAIL=off`, not in terraform `email_envs` (its own PR) | ON: `EMAIL=ses`, sign-up asks for a verified email (sandbox: staging users' addresses must be verified in SES) |
+| Google sign-in | OFF: `GOOGLE` unset (own draft PR) | ON: `GOOGLE=on`, client from the staging SSM tree |
 | Ticket bucket | `…-raichu-store` | `…-raichu-staging-store` |
 | Airwallex | sandbox (DEMO) until launch, then live (launch PR, `airwallex.live_*`, owner only). The webhook stays on prod's `api.` host | the same sandbox keys, permanently |
 | KTMB login (ONE session per account: never shared) | until launch: `ktmb.*` (the current account; prod is the test bed). At launch: `ktmb_prod.*` | OFF until launch (`ktmbLoginReplicas: 0`); after the launch swap: `ktmb.*` |
@@ -599,6 +602,52 @@ That is why prod waits for production access, and staging users must be sandbox-
 3. Only then retire the connector (console → Connectors → delete AWS) and the key (remove the env
    from `email_envs`, apply). Doing 3 earlier breaks every email code and every password reset.
    `EMAIL: connector` is only for keeping BOTH the connector and the key; never combine it with 3.
+
+### Google sign-in
+
+Logto's official Google connector (`google-universal`), created by the provisioner with the **fixed
+id `google`** (`POST /api/connectors` takes an optional id). Logto sends the browser to Google with
+the redirect URI `<origin>/callback/<connector id>`, so it is always exactly:
+
+- prod `https://auth.snatcherseal.com/callback/google`
+- staging `https://auth.staging.snatcherseal.com/callback/google`
+
+(both are registered on the ONE Google OAuth client, `SNATCHERSEAL_GOOGLE_CLIENT_ID` / `_CLIENT_SECRET`).
+A connector made by hand in the console gets a random id, so a different callback: the provisioner
+refuses it (delete it, rerun). Scope `openid email profile`.
+
+`GOOGLE` (provisioner Job env, per env): `off` (default) = no Google connector, the social
+settings are not touched. `on` = the connector (created, or its client id/secret/scope updated;
+other console-set keys are kept), `google` added to the sign-in page's social connectors, and
+**automatic account linking**: Logto's Google connector hands over the email only when Google says
+`email_verified`; if it equals an existing user's (verified) email, Google signs in AS that user,
+no second account. `GOOGLE=on` with a missing / `__UNSET__` client id or secret FAILS the run
+before Logto is touched (sync shows failed; nothing half-set).
+
+Staging `SIGN_IN_MODE` is `SignIn` (sign-up closed): there Google only signs in users whose
+verified email already has an account (linking). A brand-new Google user can register only where sign-up is open (prod).
+A new Google user on prod still has to finish the mandatory profile Logto asks for (username + password).
+
+**Order (owner stores the client first, the PR merges after):**
+
+1. Owner: `fy secret set SNATCHERSEAL_GOOGLE_CLIENT_ID` and `SNATCHERSEAL_GOOGLE_CLIENT_SECRET`.
+2. `bun scripts/secrets/import.ts google` → commit `secrets/secrets.sops.yaml`.
+3. `scripts/tf cluster apply`: writes SSM `<prefix>/lithium/GOOGLE_CLIENT_ID` + `_CLIENT_SECRET`
+   (both trees; `__UNSET__` until sealed). Plan shows only `aws_ssm_parameter.user[...]` updates.
+4. Merge the staging PR (ExternalSecret `lithium-google` + `GOOGLE=on`); `scripts/ss kubectl -n nitrite-staging
+   get externalsecret lithium-google` must be Ready, then sync `nitrite-staging-lithium`; the
+   provisioner log must say `created Google connector (id google)`.
+5. Check: `https://auth.staging.snatcherseal.com` shows "Continue with Google"; sign in with an
+   address that has a staging account → you land in THAT account.
+6. Prod: the separate draft PR (ExternalSecret `lithium-google` + `GOOGLE=on` in the prod base `gitops/nitrite/lithium`), same steps 4-5 on prod, after the owner's OK.
+
+Merging the staging PR BEFORE step 3 makes the staging provisioner fail closed on every sync (Logto
+and the app creds stay as they were; no outage) until the client is in SSM.
+Rotate the client secret: new secret in Google, `fy secret set`, steps 2-3, then
+`scripts/ss kubectl -n <ns> annotate externalsecret lithium-google force-sync=$(date +%s) --overwrite`
+and sync `<app>-lithium` (log: `updated Google connector (config)`).
+Turn it off: remove the connector in the console (Connectors → Social), the Google entry from
+Sign-in experience → Social sign-in, then `GOOGLE` unset; `off` by itself never removes anything.
 
 ### KTMB blocks AWS IPs (contingency, D9)
 
