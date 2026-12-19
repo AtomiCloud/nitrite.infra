@@ -1,8 +1,10 @@
 # STAGING lithium extras (namespace nitrite-staging, D19): the prod base
 # gitops/nitrite/lithium (CONNECT grant, seed + provisioner hooks) pointed at the
 # staging Logto and hosts. The provisioner runs on its own: its own bootstrap
-# M2M, its own Logto, its own Secret nitrite-logto-apps. Sign-up stays CLOSED on
-# staging: SIGN_IN_MODE SignIn is pinned below (prod opened sign-up, 2026-12-17).
+# M2M, its own Logto, its own Secret nitrite-logto-apps. Sign-up is OPEN on
+# staging too since 2026-12-19 (SIGN_IN_MODE SignInAndRegister below, like prod):
+# with it closed, Logto silently sent no code to a new email and refused a new
+# Google account ("social account has not been registered yet").
 # EMAIL: staging first, and ONLY here: prod renders no email settings and no
 # lithium-email ExternalSecret until its own PR (prod's provisioner then runs
 # with EMAIL unset = off). connector = the SES connector only (no user change);
@@ -46,7 +48,7 @@ patches:
                   - { name: LOGTO_ENDPOINT, value: http://lithium.nitrite-staging.svc }
                   - { name: API_RESOURCE, value: https://api.staging.snatcherseal.com }
                   - { name: SITE_URL, value: https://staging.snatcherseal.com }
-                  - { name: SIGN_IN_MODE, value: SignIn } # staging: sign-up closed
+                  - { name: SIGN_IN_MODE, value: SignInAndRegister } # staging: sign-up OPEN (2026-12-19), like prod
                   - { name: ZINC_APP, value: "on" } # staging: nitrite-zinc (prod: unset = off)
                   - { name: SIGN_IN_ASSETS, value: light } # staging: light sign-in page (prod: unset = classic)
                   # EMAIL sign-up (RUNBOOK "Email (SES)"): off | connector | ses. Both

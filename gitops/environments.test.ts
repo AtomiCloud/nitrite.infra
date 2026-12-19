@@ -684,15 +684,15 @@ describe.skipIf(!R || !existsSync(join(R ?? '', 'staging')))('rendered envs', ()
     }
   });
 
-  // Owner decision 2026-12-17: sign-up OPEN on prod, CLOSED on staging; argon
+  // Owner decisions: sign-up OPEN on prod (2026-12-17) and on staging (2026-12-19); argon
   // auto-onboarding on in both (Terms are Logto's ManualRegistrationOnly checkbox).
-  test('sign-up: prod open, staging closed; argon AUTO_ONBOARDING on in both', () => {
+  test('sign-up: open in prod and staging; argon AUTO_ONBOARDING on in both', () => {
     const jobEnv = (env: 'prod' | 'staging', name: string) => {
       const job = rendered(env).filter((r) => r.app.endsWith('-lithium.yaml')).flatMap((r) => docsOf(r.text))
         .find((d: any) => d?.kind === 'Job' && d.metadata.name === 'lithium-provisioner');
       return job.spec.template.spec.containers[0].env.find((e: any) => e.name === name)?.value;
     };
-    expect({ prod: jobEnv('prod', 'SIGN_IN_MODE'), staging: jobEnv('staging', 'SIGN_IN_MODE') }).toEqual({ prod: 'SignInAndRegister', staging: 'SignIn' });
+    expect({ prod: jobEnv('prod', 'SIGN_IN_MODE'), staging: jobEnv('staging', 'SIGN_IN_MODE') }).toEqual({ prod: 'SignInAndRegister', staging: 'SignInAndRegister' });
     for (const env of ['prod', 'staging'] as const) {
       const dep = rendered(env).filter((r) => r.app.endsWith('-argon.yaml')).flatMap((r) => docsOf(r.text))
         .find((d: any) => d?.kind === 'Deployment');
