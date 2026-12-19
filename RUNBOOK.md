@@ -600,7 +600,8 @@ That is why prod waits for production access, and staging users must be sandbox-
    Forgot password: remove **email verification code** (empty). Save, then reload the page and check
    all three really show that.
 3. Only then retire the connector (console → Connectors → delete AWS) and the key (remove the env
-   from `email_envs`, apply). Doing 3 earlier breaks every email code and every password reset.
+   from `email_envs`, apply; `email_envs` also owns the zinc SES send permission for that env, so do
+   this only when zinc does not send through SES either, else just revoke Logto's key by hand). Doing 3 earlier breaks every email code and every password reset.
    `EMAIL: connector` is only for keeping BOTH the connector and the key; never combine it with 3.
 
 **Other email settings** (all optional; unset = exactly the behaviour above):
@@ -631,9 +632,9 @@ providers, so users see only a different sender path.
    you can read is named in `EMAIL_TEST_TO`. **Keep the old SES key and `SES_*` env in place** (that is the
    rollback).
 2. **Freeze (a quiet 10 minutes):** announce it; merge nothing else touching `nitrite[-staging]-lithium`;
-   pause that app's auto-sync if you want it explicit. Take a Logto DB backup first:
-   `scripts/ss kubectl cnpg backup lithium-maindb -n <ns> --method plugin --plugin-name barman-cloud.cloudnative-pg.io`
-   (it holds the connector row, the second rollback). Note the current connector: Logto console →
+   pause that app's auto-sync if you want it explicit. Prod only: take a Logto DB backup first,
+   `scripts/ss kubectl cnpg backup lithium-maindb -n nitrite --method plugin --plugin-name barman-cloud.cloudnative-pg.io`
+   (staging has no backups: its data is disposable, so there the connector note below is the only record). Note the current connector: Logto console →
    Connectors → Email.
 3. **Switch (one reviewed PR):** in that env's Job/overlay keep the mode you run today and change only
    the provider: `EMAIL: ses` → `EMAIL: smtp` (mandatory email stays), `EMAIL: connector` → `EMAIL: connector`
@@ -672,8 +673,7 @@ already makes the Job single). Any failure leaves a state a rerun converges from
 `EMAIL_REPLACE_CONNECTOR: "true"`, sync: a test send through SES, then the swap back. **Also remove
 `EMAIL_TEST_TO`** (or set an address verified in the SES sandbox): for SES it overrides the mailbox
 simulator, and a QA mailbox outside the sandbox's verified identities would fail the test send and block
-the rollback. If the SES key is gone: Logto console → Connectors → Email → AWS Direct Mail, paste the config, or restore the DB backup
-from step 2. Switching back never needs a sign-up change: with `EMAIL: ses`/`smtp` the methods are identical for both providers, and with `EMAIL: connector` they are never touched.
+the rollback. If the SES key was already revoked, rollback needs a NEW valid key first (the old config and any DB backup carry the revoked one): issue a replacement pair, deliver it to `lithium-email`, then roll back as above. Switching back never needs a sign-up change: with `EMAIL: ses`/`smtp` the methods are identical for both providers, and with `EMAIL: connector` they are never touched.
 
 ### Google sign-in
 
