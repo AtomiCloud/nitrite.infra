@@ -24,6 +24,8 @@ import {
   GOOGLE_FACTORY_ID,
   googleFromEnv,
   googleSpec,
+  SMTP_CONNECTOR_ID,
+  checkIdentityArn,
   deliver,
   desired,
   emailFromEnv,
@@ -166,7 +168,9 @@ class FakeLogto {
       return this.sesWorks ? new Response(null, { status: 204 }) : json({ code: 'connector.invalid_response' }, 400);
     }
     if (path === '/connectors' && method === 'POST') {
-      const c = { id: nid(), type: body.connectorId === SES_CONNECTOR_ID ? 'Email' : 'Social', ...body };
+      const c = { id: nid(), type: body.connectorId === SES_CONNECTOR_ID || body.connectorId === SMTP_CONNECTOR_ID ? 'Email' : 'Social', ...body };
+      // Logto 1.46 (routes/connector/index.ts): a new email connector REPLACES the old one in one step
+      if (c.type === 'Email') this.connectors = this.connectors.filter((x) => x.type !== 'Email');
       this.connectors.push(c);
       return json(c, 200);
     }
@@ -887,7 +891,7 @@ describe('email sign-up (EMAIL=ses)', () => {
       expect(() => emailFromEnv({ EMAIL: mode, EMAIL_FROM: 'noreply@snatcherseal.com' })).toThrow(/no SES key/);
       expect(() => emailFromEnv({ EMAIL: mode, SES_ACCESS_KEY_ID: 'a', EMAIL_FROM: 'noreply@snatcherseal.com' })).toThrow(/no SES key/);
     }
-    expect(() => emailFromEnv({ EMAIL: 'smtp' })).toThrow(/EMAIL must be/);
+    expect(() => emailFromEnv({ EMAIL: 'bogus' })).toThrow(/EMAIL must be/);
     expect(() => emailFromEnv({ EMAIL: 'ses', SES_ACCESS_KEY_ID: 'a', SES_SECRET_ACCESS_KEY: 'b' })).toThrow(/EMAIL_FROM is required/);
     expect(emailFromEnv({ EMAIL: 'connector', SES_ACCESS_KEY_ID: 'a', SES_SECRET_ACCESS_KEY: 'b', EMAIL_FROM: 'noreply@snatcherseal.com' })!.enforce).toBe(false);
     const ok = emailFromEnv({ EMAIL: 'ses', SES_ACCESS_KEY_ID: 'a', SES_SECRET_ACCESS_KEY: 'b', EMAIL_FROM: 'noreply@snatcherseal.com', EMAIL_FROM_NAME: 'SnatcherSeal Staging' })!;
@@ -1055,6 +1059,248 @@ describe('Google sign-in (GOOGLE=on)', () => {
     expect(f.connectors.map((c) => c.id)).toEqual(['google']);
     expect(lines.join('\n')).toContain('created Google connector (id google)');
     for (const line of lines) for (const s of [G.clientId, G.clientSecret]) expect(line.includes(s)).toBe(false);
+  });
+});
+
+describe('email sign-up via SES identity delegation (SES_IDENTITY_ARN)', () => {
+  const KEY = { accessKeyId: 'AKIAEXAMPLEKEY000001', secretAccessKey: 'ses-secret-value-0001', region: 'ap-southeast-1', from: 'noreply@snatcherseal.com', fromName: 'SnatcherSeal' };
+  const ARN = 'arn:aws:ses:ap-southeast-1:123456789012:identity/snatcherseal.com';
+  const run = (f: FakeLogto, want: ReturnType<typeof desired>) => reconcile(new Logto('http://l', 'mgmt-token', f.fetch as any), want, () => {});
+
+  test('unset: the connector config has NO emailAddressIdentityArn key (today\'s config, unchanged)', () => {
+    const w = desired('https://a', 'https://s.example', 'SignIn', KEY);
+    expect('emailAddressIdentityArn' in w.email!.connector.config).toBe(false);
+    expect(Object.keys(w.email!.connector.config).sort()).toEqual(['accessKeyId', 'accessKeySecret', 'emailAddress', 'region', 'templates']);
+  });
+
+  test('set: passed through as the connector\'s emailAddressIdentityArn, tested, written, rerun = 0 writes', async () => {
+    const want = desired('https://a', 'https://s.example', 'SignIn', { ...KEY, identityArn: ARN });
+    expect((want.email!.connector.config as any).emailAddressIdentityArn).toBe(ARN);
+    const f = new FakeLogto();
+    await run(f, want);
+    expect(f.tests[0].config.emailAddressIdentityArn).toBe(ARN);
+    expect(f.connectors[0].config.emailAddressIdentityArn).toBe(ARN);
+    f.calls = [];
+    await run(f, want);
+    expect(f.writes()).toEqual([]);
+  });
+
+  test('validation: arn shape, partition, 12 digits, identity/, and region == SES_REGION; the ARN is never echoed', () => {
+    expect(() => checkIdentityArn(ARN, 'ap-southeast-1')).not.toThrow();
+    expect(() => checkIdentityArn('arn:aws-cn:ses:cn-north-1:123456789012:identity/a@b.cn', 'cn-north-1')).not.toThrow();
+    for (const bad of [
+      'snatcherseal.com',
+      'arn:aws:ses:ap-southeast-1:12345:identity/snatcherseal.com',
+      'arn:aws:ses:ap-southeast-1:123456789012:configuration-set/x',
+      'arn:aws:s3:ap-southeast-1:123456789012:identity/x',
+      'arn:aws:ses:ap-southeast-1:123456789012:identity/',
+      'arn:aws:ses:ap-southeast-1:123456789012:identity/a b',
+    ]) {
+      expect(() => checkIdentityArn(bad, 'ap-southeast-1')).toThrow(/SES_IDENTITY_ARN/);
+    }
+    let msg = '';
+    try {
+      checkIdentityArn(ARN, 'us-east-1');
+    } catch (e) {
+      msg = (e as Error).message;
+    }
+    expect(msg).toMatch(/region must equal SES_REGION/);
+    expect(msg).not.toContain('123456789012');
+  });
+
+  test('emailFromEnv: SES_IDENTITY_ARN is optional, validated against SES_REGION, ignored by smtp', () => {
+    const base = { EMAIL: 'ses', SES_ACCESS_KEY_ID: 'a', SES_SECRET_ACCESS_KEY: 'b', EMAIL_FROM: 'noreply@snatcherseal.com' };
+    expect((emailFromEnv(base) as any).identityArn).toBeUndefined();
+    expect((emailFromEnv({ ...base, SES_IDENTITY_ARN: ARN }) as any).identityArn).toBe(ARN);
+    expect(() => desired('https://a', 'https://s.example', 'SignIn', emailFromEnv({ ...base, SES_IDENTITY_ARN: ARN, SES_REGION: 'us-east-1' }))).toThrow(/region must equal/);
+    expect(() => desired('https://a', 'https://s.example', 'SignIn', emailFromEnv({ ...base, SES_IDENTITY_ARN: 'nope' }))).toThrow(/SES_IDENTITY_ARN must look like/);
+  });
+});
+
+describe('email sign-up via SMTP (EMAIL=smtp | EMAIL=connector + EMAIL_PROVIDER=smtp)', () => {
+  const SMTP = { provider: 'smtp' as const, host: 'smtp.example.test', port: 587, username: 'smtp-user-0001', password: 'smtp-pass-value-0001', secure: false, from: 'noreply@snatcherseal.com', fromName: 'SnatcherSeal', testTo: 'qa-inbox@example.test' };
+  const ON = desired('https://api.snatcherseal.com', 'https://snatcherseal.com', 'SignInAndRegister', SMTP);
+  const run = (f: FakeLogto, want = ON) => reconcile(new Logto('http://l', 'mgmt-token', f.fetch as any), want, () => {});
+  const envOk = { EMAIL: 'smtp', SMTP_HOST: SMTP.host, SMTP_PORT: '587', SMTP_USERNAME: SMTP.username, SMTP_PASSWORD: SMTP.password, EMAIL_FROM: SMTP.from, EMAIL_TEST_TO: SMTP.testTo };
+
+  test('connector config follows the Logto 1.46 SMTP guard: host, port, auth, fromEmail, html templates, STARTTLS required', () => {
+    const c = ON.email!.connector;
+    expect(c.connectorId).toBe('simple-mail-transfer-protocol');
+    expect(c.config).toMatchObject({
+      host: 'smtp.example.test',
+      port: 587,
+      secure: false,
+      requireTLS: true,
+      auth: { user: SMTP.username, pass: SMTP.password },
+      fromEmail: 'SnatcherSeal <noreply@snatcherseal.com>',
+    });
+    const t = (c.config as any).templates as any[];
+    // the same branded templates as SES, every usage type, as html
+    expect(t.map((x) => x.usageType).sort()).toEqual(ON.email!.connector.config.templates.map((x) => x.usageType).sort());
+    const ses = desired('https://api.snatcherseal.com', 'https://snatcherseal.com', 'SignIn', { accessKeyId: 'a', secretAccessKey: 'b', region: 'ap-southeast-1', from: SMTP.from, fromName: 'SnatcherSeal' });
+    for (const x of t) {
+      expect(x.contentType).toBe('text/html');
+      const same = ses.email!.connector.config.templates.find((y) => y.usageType === x.usageType)!;
+      expect(x.subject).toBe(same.subject);
+      expect(x.content).toBe(same.content);
+    }
+    // TLS from the start: no requireTLS key (secure covers it)
+    const tls = desired('https://a', 'https://s.example', 'SignIn', { ...SMTP, port: 465, secure: true }).email!.connector.config as any;
+    expect(tls.secure).toBe(true);
+    expect('requireTLS' in tls).toBe(false);
+  });
+
+  test('fresh: test send to EMAIL_TEST_TO, then the SMTP connector, then username + password + verified email', async () => {
+    const f = new FakeLogto();
+    await run(f);
+    expect(f.tests).toEqual([{ factoryId: 'simple-mail-transfer-protocol', email: 'qa-inbox@example.test', config: ON.email!.connector.config }]);
+    expect(f.connectors).toHaveLength(1);
+    expect(f.connectors[0].connectorId).toBe('simple-mail-transfer-protocol');
+    expect(f.connectors[0].config).toEqual(ON.email!.connector.config);
+    const w = f.writes().map((x) => `${x.method} ${x.path}`);
+    expect(w.indexOf('POST /connectors/simple-mail-transfer-protocol/test')).toBeGreaterThanOrEqual(0);
+    expect(w.indexOf('POST /connectors/simple-mail-transfer-protocol/test')).toBeLessThan(w.indexOf('POST /connectors'));
+    expect(w.indexOf('POST /connectors')).toBeLessThan(w.lastIndexOf('PATCH /sign-in-exp'));
+    expect(f.sie.signUp).toEqual({ identifiers: ['username'], password: true, verify: true, secondaryIdentifiers: [{ identifier: 'email', verify: true }] });
+    expect(f.sie.forgotPasswordMethods).toEqual(['EmailVerificationCode']);
+  });
+
+  test('rerun: ZERO writes (no test send either); a rotated password tests the NEW config then patches only the connector', async () => {
+    const f = new FakeLogto();
+    await run(f);
+    f.calls = [];
+    f.tests = [];
+    await run(f);
+    expect(f.writes()).toEqual([]);
+    expect(f.tests).toEqual([]);
+    const rotated = desired('https://api.snatcherseal.com', 'https://snatcherseal.com', 'SignInAndRegister', { ...SMTP, password: 'smtp-pass-value-0002' });
+    await run(f, rotated);
+    expect(f.writes().map((x) => `${x.method} ${x.path.replace(/id\d+/, ':id')}`)).toEqual(['POST /connectors/simple-mail-transfer-protocol/test', 'PATCH /connectors/:id']);
+    expect(f.tests.at(-1).config.auth.pass).toBe('smtp-pass-value-0002');
+    expect(f.connectors[0].config.auth.pass).toBe('smtp-pass-value-0002');
+  });
+
+  test('test send fails: the run FAILS, Logto is left exactly as it was (no connector, no sign-up change)', async () => {
+    const f = new FakeLogto();
+    f.sesWorks = false;
+    await expect(run(f)).rejects.toThrow(/SMTP test send failed .*were NOT changed/);
+    expect(f.connectors).toEqual([]);
+    expect(f.writes().filter((x) => x.path === '/sign-in-exp' || x.path === '/connectors')).toEqual([]);
+    // and the error never carries the password
+    try {
+      await run(f);
+    } catch (e) {
+      expect((e as Error).message).not.toContain(SMTP.password);
+    }
+  });
+
+  test('EMAIL=connector + EMAIL_PROVIDER=smtp: connector only, sign-up untouched; flipping to EMAIL=smtp tests again, then enforces', async () => {
+    const f = new FakeLogto();
+    f.sie.signUp = { identifiers: ['username'], password: true, verify: false };
+    const only = desired('https://api.snatcherseal.com', 'https://snatcherseal.com', 'SignInAndRegister', emailFromEnv({ ...envOk, EMAIL: 'connector', EMAIL_PROVIDER: 'smtp' }));
+    expect(only.email!.enforce).toBe(false);
+    await run(f, only);
+    expect(f.connectors).toHaveLength(1);
+    expect(f.sie.signUp).toEqual({ identifiers: ['username'], password: true, verify: false });
+    f.calls = [];
+    await run(f, only);
+    expect(f.writes()).toEqual([]);
+    await run(f);
+    expect(f.writes().map((x) => `${x.method} ${x.path}`)).toEqual(['POST /connectors/simple-mail-transfer-protocol/test', 'PATCH /sign-in-exp']);
+    expect(f.sie.signUp.secondaryIdentifiers).toEqual([{ identifier: 'email', verify: true }]);
+  });
+
+  test('missing, placeholder or half creds, or no EMAIL_TEST_TO: throws before Logto is touched', async () => {
+    for (const mode of [{ EMAIL: 'smtp' }, { EMAIL: 'connector', EMAIL_PROVIDER: 'smtp' }]) {
+      const e = { ...envOk, ...mode };
+      expect(emailFromEnv(e)).not.toBeNull();
+      for (const k of ['SMTP_HOST', 'SMTP_PORT', 'SMTP_USERNAME', 'SMTP_PASSWORD']) {
+        expect(() => emailFromEnv({ ...e, [k]: undefined })).toThrow(/missing or a placeholder.*Logto left unchanged/);
+        expect(() => emailFromEnv({ ...e, [k]: '' })).toThrow(/missing or a placeholder/);
+        expect(() => emailFromEnv({ ...e, [k]: UNSET })).toThrow(/missing or a placeholder/);
+      }
+      expect(() => emailFromEnv({ ...e, EMAIL_TEST_TO: undefined })).toThrow(/needs EMAIL_TEST_TO/);
+      expect(() => emailFromEnv({ ...e, EMAIL_TEST_TO: '  ' })).toThrow(/needs EMAIL_TEST_TO/);
+      expect(() => emailFromEnv({ ...e, EMAIL_FROM: undefined })).toThrow(/EMAIL_FROM is required/);
+    }
+    expect(() => desired('https://a', 'https://s.example', 'SignIn', emailFromEnv({ ...envOk, EMAIL_TEST_TO: 'not-an-address' }))).toThrow(/needs EMAIL_TEST_TO/);
+    expect(() => emailFromEnv({ ...envOk, SMTP_PORT: 'abc' })).toThrow(/SMTP_PORT must be/);
+    expect(() => emailFromEnv({ ...envOk, SMTP_PORT: '70000' })).toThrow(/SMTP_PORT must be/);
+    expect(() => emailFromEnv({ ...envOk, SMTP_SECURE: 'yes' })).toThrow(/SMTP_SECURE must be/);
+    // the SES key is irrelevant to smtp, an SES-only env still fails for smtp
+    expect(() => emailFromEnv({ EMAIL: 'smtp', SES_ACCESS_KEY_ID: 'a', SES_SECRET_ACCESS_KEY: 'b', EMAIL_FROM: SMTP.from, EMAIL_TEST_TO: SMTP.testTo })).toThrow(/SMTP_HOST/);
+    // main: a missing credential means no Logto call at all
+    const f = new FakeLogto();
+    await expect(
+      main({ API_RESOURCE: 'https://a', SITE_URL: 'https://s.example', LOGTO_M2M_APP_ID: 'bootstrapm2m', LOGTO_M2M_APP_SECRET: 'x', ...envOk, SMTP_PASSWORD: UNSET }, f.fetch as any, () => {}, 'provision'),
+    ).rejects.toThrow(/missing or a placeholder/);
+    expect(f.calls).toEqual([]);
+  });
+
+  test('env parsing: secure defaults to true only for port 465; EMAIL_PROVIDER conflicts and typos are refused', () => {
+    expect((emailFromEnv(envOk) as any).secure).toBe(false);
+    expect((emailFromEnv({ ...envOk, SMTP_PORT: '465' }) as any).secure).toBe(true);
+    expect((emailFromEnv({ ...envOk, SMTP_PORT: '2465', SMTP_SECURE: 'true' }) as any).secure).toBe(true);
+    expect((emailFromEnv({ ...envOk, SMTP_PORT: '465', SMTP_SECURE: 'false' }) as any).secure).toBe(false);
+    expect(emailFromEnv({ ...envOk, EMAIL_PROVIDER: 'smtp' })!.enforce).toBe(true);
+    expect(() => emailFromEnv({ ...envOk, EMAIL_PROVIDER: 'ses' })).toThrow(/conflicts with EMAIL_PROVIDER/);
+    expect(() => emailFromEnv({ ...envOk, EMAIL: 'connector', EMAIL_PROVIDER: 'smpt' })).toThrow(/EMAIL_PROVIDER must be/);
+    expect(() => emailFromEnv({ ...envOk, EMAIL_REPLACE_CONNECTOR: 'yes' })).toThrow(/EMAIL_REPLACE_CONNECTOR must be/);
+  });
+
+  test('another email connector (SES): refused unless EMAIL_REPLACE_CONNECTOR=true; refusal changes nothing', async () => {
+    const f = new FakeLogto();
+    await run(f, desired('https://api.snatcherseal.com', 'https://snatcherseal.com', 'SignInAndRegister', { accessKeyId: 'a', secretAccessKey: 'b', region: 'ap-southeast-1', from: SMTP.from, fromName: 'SnatcherSeal' }));
+    const before = JSON.stringify(f.connectors);
+    f.calls = [];
+    await expect(run(f)).rejects.toThrow(/another email connector \(aws-ses-mail\).*EMAIL_REPLACE_CONNECTOR=true/);
+    expect(f.writes()).toEqual([]);
+    expect(JSON.stringify(f.connectors)).toBe(before);
+  });
+
+  test('EMAIL_REPLACE_CONNECTOR=true: test send FIRST (fail = SES connector stays), then one swap; rerun = 0 writes', async () => {
+    const f = new FakeLogto();
+    await run(f, desired('https://api.snatcherseal.com', 'https://snatcherseal.com', 'SignInAndRegister', { accessKeyId: 'a', secretAccessKey: 'b', region: 'ap-southeast-1', from: SMTP.from, fromName: 'SnatcherSeal' }));
+    const swap = desired('https://api.snatcherseal.com', 'https://snatcherseal.com', 'SignInAndRegister', emailFromEnv({ ...envOk, EMAIL_REPLACE_CONNECTOR: 'true' }));
+    expect(swap.email!.replaceConnector).toBe(true);
+    const ses = JSON.stringify(f.connectors);
+    f.sesWorks = false;
+    await expect(run(f, swap)).rejects.toThrow(/SMTP test send failed/);
+    expect(JSON.stringify(f.connectors)).toBe(ses); // SES connector untouched
+    f.sesWorks = true;
+    f.calls = [];
+    await run(f, swap);
+    expect(f.writes().map((x) => `${x.method} ${x.path}`)).toEqual(['POST /connectors/simple-mail-transfer-protocol/test', 'POST /connectors']);
+    expect(f.connectors.map((c) => c.connectorId)).toEqual(['simple-mail-transfer-protocol']); // exactly one email connector
+    f.calls = [];
+    await run(f, swap); // the flag may stay set: nothing to replace any more
+    expect(f.writes()).toEqual([]);
+  });
+
+  test('EMAIL_REPLACE_CONNECTOR is harmless when nothing else exists, and does not weaken the SES path', async () => {
+    const f = new FakeLogto();
+    const w = desired('https://api.snatcherseal.com', 'https://snatcherseal.com', 'SignInAndRegister', { accessKeyId: 'a', secretAccessKey: 'b', region: 'ap-southeast-1', from: SMTP.from, fromName: 'SnatcherSeal', replaceConnector: true });
+    await run(f, w);
+    expect(f.connectors).toHaveLength(1);
+    expect(f.connectors[0].connectorId).toBe(SES_CONNECTOR_ID);
+    expect(f.writes().filter((x) => x.method === 'DELETE')).toEqual([]);
+  });
+
+  test('main with EMAIL=smtp: logs never hold the password, the username or the test mailbox', async () => {
+    const f = new FakeLogto();
+    const k = new FakeKube(placeholder());
+    const sa = mkdtempSync(join(tmpdir(), 'sa-'));
+    writeFileSync(join(sa, 'token'), 'sa-token\n');
+    writeFileSync(join(sa, 'namespace'), 'nitrite');
+    writeFileSync(join(sa, 'ca.crt'), 'CA');
+    const both = async (url: string, init: any) => (url.startsWith('https://kube') ? k.fetch(url, init) : f.fetch(url, init));
+    const env = { API_RESOURCE: 'https://api.snatcherseal.com', SITE_URL: 'https://snatcherseal.com', LOGTO_M2M_APP_ID: 'bootstrapm2m', LOGTO_M2M_APP_SECRET: 'boot-secret', KUBE_API: 'https://kube', SA_DIR: sa, ...envOk };
+    const { lines, log } = quiet();
+    await main(env, both as any, log, 'provision');
+    expect(f.connectors).toHaveLength(1);
+    expect(lines.join('\n')).toContain('created email connector simple-mail-transfer-protocol');
+    expect(lines.join('\n')).toContain('SMTP test send ok (EMAIL_TEST_TO)');
+    for (const line of lines) for (const s of [SMTP.password, SMTP.username, SMTP.testTo]) expect(line.includes(s)).toBe(false);
   });
 });
 

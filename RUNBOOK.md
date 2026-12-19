@@ -228,7 +228,7 @@ What the provisioner makes (same names and shapes as zinc `infra/local/logto/see
 | `nitrite-zinc` (only with `ZINC_APP=on`) | Machine-to-machine | role `zinc-user-delete`: zinc deletes the Logto user when an account is erased (flag below) |
 | Custom JWT claim `roles` | access token + client credentials | users: their role names; machines: `["tin"]` when the `tin` scope is granted |
 | Sign-in experience | tenant-wide | **PROD: `signInMode: SignInAndRegister`, sign-up OPEN** (owner decision 2026-12-17; username + password, new users must tick the Terms/Privacy). **STAGING: `SignIn`, sign-up closed.** Brand colour `#15295A` (argon palette "seal"). `nitrite-site` shows the name "SnatcherSeal" |
-| Email connector + sign-up methods | tenant-wide | `EMAIL=ses` (**STAGING now**; prod by its own PR): the Amazon SES connector (`aws-ses-mail`, branded code emails) and sign-up = username + password + a **verified email** (code); sign-in by username or email; "forgot password" by email code. Section "Email (SES)" |
+| Email connector + sign-up methods | tenant-wide | `EMAIL=ses` (**STAGING now**; prod by its own PR; `EMAIL=smtp` = the same through the SMTP connector): the Amazon SES connector (`aws-ses-mail`, branded code emails) and sign-up = username + password + a **verified email** (code); sign-in by username or email; "forgot password" by email code. Section "Email (SES)" |
 
 | Google connector + social sign-in | tenant-wide | `GOOGLE=on` (**STAGING now**; prod by its own draft PR, the owner's batch): the Logto Google connector with the FIXED id `google` (redirect URI `<auth host>/callback/google`), scope `openid email profile`, listed on the sign-in page, with automatic account linking by verified email. Section "Google sign-in" |
 
@@ -602,6 +602,52 @@ That is why prod waits for production access, and staging users must be sandbox-
 3. Only then retire the connector (console → Connectors → delete AWS) and the key (remove the env
    from `email_envs`, apply). Doing 3 earlier breaks every email code and every password reset.
    `EMAIL: connector` is only for keeping BOTH the connector and the key; never combine it with 3.
+
+**Other email settings** (all optional; unset = exactly the behaviour above):
+
+| Env | Meaning |
+|---|---|
+| `EMAIL=smtp` | Same as `ses` (connector + mandatory verified email) but through Logto's SMTP connector (`simple-mail-transfer-protocol`). Needs `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD` (Secret ref, `optional: true`), `EMAIL_FROM`, `EMAIL_FROM_NAME` and **`EMAIL_TEST_TO`**. `SMTP_SECURE`: `true` = TLS from the start (default on port 465), else STARTTLS is **required** |
+| `EMAIL_PROVIDER=ses\|smtp` | Only with `EMAIL=connector`: which connector to keep (default `ses`). With `EMAIL=ses` / `smtp` it must match or is left unset |
+| `EMAIL_TEST_TO` | The test-send recipient. SES: default the simulator. **SMTP: required** (no simulator; use a real mailbox you can read). Never put a personal address in git: use a team/QA mailbox |
+| `EMAIL_REPLACE_CONNECTOR=true` | Allow replacing an email connector of the OTHER provider. Default: the run refuses and changes nothing |
+| `SES_IDENTITY_ARN` | SES delegated sending (`arn:<partition>:ses:<region>:<12 digits>:identity/<id>`, region = `SES_REGION`): passed to the connector as `emailAddressIdentityArn`. The key is still a static IAM user key of the delegate account |
+
+SMTP fails closed like SES: a missing / `__UNSET__` / half credential or no `EMAIL_TEST_TO` fails the
+run before Logto is called; the test send goes through Logto's connector test route with the NEW
+config; if it fails nothing is written. A rerun with nothing changed makes no write and no test send.
+
+#### Switching the email provider (SES ↔ SMTP)
+
+Logto keeps ONE email connector, and creating one **replaces** the old one in a single call (no gap
+without a connector). The provisioner sends the test mail first, then makes that one call, so the
+connector is never replaced by a broken config. Sign-up/sign-in methods are the same for both
+providers, so users see only a different sender path.
+
+1. **Prepare (no change yet):** the SMTP relay exists; its DKIM/SPF for `EMAIL_FROM` pass and align (DMARC);
+   its credentials are in the secret store / ExternalSecret `lithium-email` (`SMTP_PASSWORD`); a mailbox
+   you can read is named in `EMAIL_TEST_TO`. **Keep the old SES key and `SES_*` env in place** (that is the
+   rollback).
+2. **Freeze (a quiet 10 minutes):** announce it; merge nothing else touching `nitrite[-staging]-lithium`;
+   pause that app's auto-sync if you want it explicit. Take a Logto DB backup first:
+   `scripts/ss kubectl cnpg backup lithium-maindb -n <ns> --method plugin --plugin-name barman-cloud.cloudnative-pg.io`
+   (it holds the connector row, the second rollback). Note the current connector: Logto console →
+   Connectors → Email.
+3. **Switch (one reviewed PR):** in that env's Job/overlay set `EMAIL: smtp`, the `SMTP_*` env,
+   `EMAIL_TEST_TO` and `EMAIL_REPLACE_CONNECTOR: "true"`; sync `<app>-lithium`. Log must show
+   `SMTP test send ok (EMAIL_TEST_TO)` then `replaced email connector aws-ses-mail with
+   simple-mail-transfer-protocol`. The test mail (code 000000) must be in the mailbox. If the run FAILS,
+   Logto still has the SES connector: fix and rerun, nothing to roll back.
+4. **Verify real delivery** (same bar as step 3 of the rollout): sign in with an existing user →
+   code mail; "forgot password" mail; check the headers (`dkim=pass`, `spf=pass`, `dmarc=pass`).
+5. **Unfreeze, then tidy:** remove `EMAIL_REPLACE_CONNECTOR` (a rerun with it set is harmless but the
+   guard is better on). Only after the rollback window: retire the SES key (see "Turning email
+   sign-up OFF again" step 3 for the order) and the SES DNS.
+
+**Rollback** (any time after step 3): set `EMAIL: ses` (the `SES_*` env and key are still there) with
+`EMAIL_REPLACE_CONNECTOR: "true"`, sync: a test send through SES, then the swap back. If the SES key is
+gone: Logto console → Connectors → Email → AWS Direct Mail, paste the config, or restore the DB backup
+from step 2. Switching back never needs a sign-up change: the methods are identical.
 
 ### Google sign-in
 

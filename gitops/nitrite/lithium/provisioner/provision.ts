@@ -24,13 +24,17 @@
 //    account linking by verified email; a missing client id/secret FAILS the run
 //    before Logto is touched.
 //    EMAIL (per env): off = connectors and sign-up methods are not touched.
-//    connector = only the Amazon SES email connector (branded code emails);
-//    nothing changes for users. ses = the connector AND sign-up = username +
+//    connector = only the email connector (branded code emails; Amazon SES by
+//    default, EMAIL_PROVIDER=smtp for the SMTP connector); nothing changes for
+//    users. ses | smtp = that provider's connector AND sign-up = username +
 //    password + a VERIFIED email (code); existing username-only users are asked
 //    by Logto to add + verify an email at their next sign-in (mandatory sign-up
 //    profile). Before the connector is written or the email is made mandatory,
-//    a real test send through SES must succeed (EMAIL_TEST_TO, default the SES
-//    mailbox simulator), else the run FAILS and Logto stays as it was.
+//    a real test send through the connector must succeed (EMAIL_TEST_TO; SES
+//    defaults to the SES mailbox simulator, SMTP has none so EMAIL_TEST_TO is
+//    REQUIRED for it), else the run FAILS and Logto stays as it was. Logto
+//    allows ONE email connector: another one already there is refused unless
+//    EMAIL_REPLACE_CONNECTOR=true (RUNBOOK "Email (SES)", switching provider).
 // 3. Writes the app ids + secrets into Secret nitrite-logto-apps, and when they
 //    changed, force-syncs the consumer ExternalSecrets so zinc and argon roll
 //    (Reloader) without waiting for the 1h refresh.
@@ -216,12 +220,14 @@ export type AppSpec = {
   /** privileged: refuse an adopted app that holds roles beyond `roles` */
   exclusive?: boolean;
 };
-/** Email sign-up (EMAIL=ses): the SES connector config and the sign-up/sign-in methods. */
+/** Email sign-up (EMAIL=ses|smtp): the connector config and the sign-up/sign-in methods. */
 export type EmailSpec = {
-  /** false = connector only (EMAIL=connector); true = also require the email (EMAIL=ses) */
+  /** false = connector only (EMAIL=connector); true = also require the email (EMAIL=ses|smtp) */
   enforce: boolean;
   testTo: string;
-  connector: { connectorId: typeof SES_CONNECTOR_ID; config: SesConfig };
+  /** true = EMAIL_REPLACE_CONNECTOR: an existing email connector of ANOTHER provider may be replaced */
+  replaceConnector: boolean;
+  connector: { connectorId: typeof SES_CONNECTOR_ID; config: SesConfig } | { connectorId: typeof SMTP_CONNECTOR_ID; config: SmtpConfig };
   signUp: Json;
   signIn: Json;
   forgotPasswordMethods: string[];
@@ -340,12 +346,61 @@ const ZINC_APPS: AppSpec[] = [
 // credential chain), so it gets the send-only IAM user key from terraform
 // (terraform/cluster/ses.tf -> SSM -> ExternalSecret lithium-email -> this Job).
 export const SES_CONNECTOR_ID = 'aws-ses-mail';
-export type EmailInput = { accessKeyId: string; secretAccessKey: string; region: string; from: string; fromName: string; enforce?: boolean; testTo?: string };
+// Logto's "SMTP" connector (packages/connectors/connector-smtp, id
+// simple-mail-transfer-protocol, nodemailer underneath). Config guard (1.46.0):
+// host, port, auth {user, pass}, fromEmail, templates [{usageType, contentType,
+// subject, content}] (+ optional secure, requireTLS, ...). SMTP has no sandbox
+// recipient like the SES simulator, so its test send goes to EMAIL_TEST_TO.
+export const SMTP_CONNECTOR_ID = 'simple-mail-transfer-protocol';
+type EmailCommon = { from: string; fromName: string; enforce?: boolean; testTo?: string; replaceConnector?: boolean };
+export type SesEmailInput = EmailCommon & {
+  provider?: 'ses';
+  accessKeyId: string;
+  secretAccessKey: string;
+  region: string;
+  /** Delegated sending: the identity owner's SES identity ARN (connector emailAddressIdentityArn) */
+  identityArn?: string;
+};
+export type SmtpEmailInput = EmailCommon & {
+  provider: 'smtp';
+  host: string;
+  port: number;
+  username: string;
+  password: string;
+  /** true = implicit TLS (port 465); false = STARTTLS, which is then REQUIRED (no plaintext fallback) */
+  secure: boolean;
+};
+export type EmailInput = SesEmailInput | SmtpEmailInput;
 /** SES mailbox simulator: accepted in the sandbox too, never reaches a person. */
 export const SES_SIMULATOR = 'success@simulator.amazonses.com';
-export const EMAIL_MODES = ['off', 'connector', 'ses'] as const;
+export const EMAIL_MODES = ['off', 'connector', 'ses', 'smtp'] as const;
+export const EMAIL_PROVIDERS = ['ses', 'smtp'] as const;
 type Template = { usageType: string; subject: string; content: string };
-export type SesConfig = { accessKeyId: string; accessKeySecret: string; region: string; emailAddress: string; templates: Template[] };
+export type SesConfig = {
+  accessKeyId: string;
+  accessKeySecret: string;
+  region: string;
+  emailAddress: string;
+  /** only with SES_IDENTITY_ARN (Logto 1.46 aws-ses-mail: emailAddressIdentityArn -> SESv2 FromEmailAddressIdentityArn) */
+  emailAddressIdentityArn?: string;
+  templates: Template[];
+};
+export type SmtpConfig = {
+  host: string;
+  port: number;
+  secure: boolean;
+  requireTLS?: true;
+  auth: { user: string; pass: string };
+  fromEmail: string;
+  templates: (Template & { contentType: 'text/html' })[];
+};
+
+/** arn:<partition>:ses:<region>:<12 digits>:identity/<id>, region == SES_REGION. Never echoes the ARN. */
+export function checkIdentityArn(arn: string, region: string): void {
+  const m = /^arn:aws(?:-[a-z]+)*:ses:([a-z0-9-]+):\d{12}:identity\/[^\s/]+$/.exec(arn);
+  if (!m) throw new Error('SES_IDENTITY_ARN must look like arn:<partition>:ses:<region>:<12-digit account>:identity/<identity>');
+  if (m[1] !== region) throw new Error('SES_IDENTITY_ARN region must equal SES_REGION (delegated sending uses the identity owner\'s regional endpoint)');
+}
 
 /** Every usage type Logto 1.46 sends (connector-kit TemplateType). Register,
  *  SignIn, ForgotPassword and Generic are required by the connector. */
@@ -390,20 +445,51 @@ ${body}
 export function emailSpec(e: EmailInput, site: string): EmailSpec {
   if (!/^[^\s@<>"]+@[^\s@<>"]+$/.test(e.from)) throw new Error('EMAIL_FROM must be a bare address (local@domain)');
   if (/[<>"\r\n]/.test(e.fromName)) throw new Error('EMAIL_FROM_NAME may not hold <, >, " or a line break');
-  return {
-    enforce: e.enforce ?? true,
-    testTo: e.testTo || SES_SIMULATOR,
-    connector: {
+  const templates = Object.entries(TEMPLATE_TEXT).map(([usageType, t]) => ({ usageType, subject: t.subject, content: emailHtml(site, t) }));
+  const sender = `${e.fromName} <${e.from}>`;
+  let connector: EmailSpec['connector'];
+  let testTo: string;
+  if (e.provider === 'smtp') {
+    if (!e.host || !e.username || !e.password) throw new Error('SMTP host, username and password are required');
+    if (!Number.isInteger(e.port) || e.port < 1 || e.port > 65535) throw new Error('SMTP_PORT must be a port number (1-65535)');
+    // SMTP has no simulator: the test send goes to a real mailbox the owner names, never a default
+    if (!e.testTo || !/^[^\s@<>"]+@[^\s@<>"]+$/.test(e.testTo)) throw new Error('EMAIL=smtp needs EMAIL_TEST_TO (a real mailbox: SMTP has no simulator)');
+    testTo = e.testTo;
+    connector = {
+      connectorId: SMTP_CONNECTOR_ID,
+      config: {
+        host: e.host,
+        port: e.port,
+        secure: e.secure,
+        // STARTTLS is mandatory unless the connection is TLS from the start: credentials never cross in plaintext
+        ...(e.secure ? {} : { requireTLS: true as const }),
+        auth: { user: e.username, pass: e.password },
+        fromEmail: sender,
+        templates: templates.map((t) => ({ ...t, contentType: 'text/html' as const })),
+      },
+    };
+  } else {
+    if (e.identityArn) checkIdentityArn(e.identityArn, e.region);
+    testTo = e.testTo || SES_SIMULATOR;
+    connector = {
       connectorId: SES_CONNECTOR_ID,
       config: {
         accessKeyId: e.accessKeyId,
         accessKeySecret: e.secretAccessKey,
         region: e.region,
         // The connector sends this as FromEmailAddress (IAM pins the address).
-        emailAddress: `${e.fromName} <${e.from}>`,
-        templates: Object.entries(TEMPLATE_TEXT).map(([usageType, t]) => ({ usageType, subject: t.subject, content: emailHtml(site, t) })),
+        emailAddress: sender,
+        // key present ONLY when set, so an unset SES_IDENTITY_ARN leaves today's config byte-for-byte
+        ...(e.identityArn ? { emailAddressIdentityArn: e.identityArn } : {}),
+        templates,
       },
-    },
+    };
+  }
+  return {
+    enforce: e.enforce ?? true,
+    testTo,
+    replaceConnector: e.replaceConnector === true,
+    connector,
     // username + password as before, plus an email that must be verified with a code.
     // A secondary identifier is MANDATORY profile: a user without one (everyone who
     // signed up before) is asked for it at the next sign-in, then continues.
@@ -418,26 +504,59 @@ export function emailSpec(e: EmailInput, site: string): EmailSpec {
   };
 }
 
-/** EMAIL=connector|ses -> the input for desired(); EMAIL=off -> null. A missing
+/** EMAIL=connector|ses|smtp -> the input for desired(); EMAIL=off -> null. A missing
  *  key FAILS the run (Argo/Job retries; the sync shows failed): a green sync must
- *  never mean "email asked for but not set up". */
+ *  never mean "email asked for but not set up".
+ *  EMAIL=ses | smtp: that provider's connector + a mandatory verified email.
+ *  EMAIL=connector: connector only, provider = EMAIL_PROVIDER (default ses). */
 export function emailFromEnv(env: Record<string, string | undefined>): EmailInput | null {
   const mode = env.EMAIL || 'off';
   if (!(EMAIL_MODES as readonly string[]).includes(mode)) throw new Error(`EMAIL must be one of ${EMAIL_MODES.join(', ')}`);
   if (mode === 'off') return null;
+  const asked = (env.EMAIL_PROVIDER ?? '').trim();
+  if (asked && !(EMAIL_PROVIDERS as readonly string[]).includes(asked)) throw new Error(`EMAIL_PROVIDER must be one of ${EMAIL_PROVIDERS.join(', ')}`);
+  if ((mode === 'ses' || mode === 'smtp') && asked && asked !== mode) throw new Error(`EMAIL=${mode} conflicts with EMAIL_PROVIDER=${asked}`);
+  const provider = mode === 'connector' ? asked || 'ses' : mode;
+  const replace = (env.EMAIL_REPLACE_CONNECTOR ?? '').trim() || 'false';
+  if (replace !== 'true' && replace !== 'false') throw new Error('EMAIL_REPLACE_CONNECTOR must be true or false');
+  const common = {
+    from: '',
+    fromName: env.EMAIL_FROM_NAME || 'SnatcherSeal',
+    enforce: mode !== 'connector',
+    replaceConnector: replace === 'true',
+  };
+  const placeholder = (v: string | undefined) => !v || v === UNSET;
+
+  if (provider === 'smtp') {
+    const host = (env.SMTP_HOST ?? '').trim();
+    const user = env.SMTP_USERNAME ?? '';
+    const pass = env.SMTP_PASSWORD ?? '';
+    if ([host, user, pass].some(placeholder) || placeholder(env.SMTP_PORT)) {
+      throw new Error(`EMAIL=${mode} (smtp) but SMTP_HOST, SMTP_PORT, SMTP_USERNAME or SMTP_PASSWORD is missing or a placeholder (Secret lithium-email must sync): Logto left unchanged`);
+    }
+    const port = Number(String(env.SMTP_PORT).trim());
+    if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('SMTP_PORT must be a port number (1-65535)');
+    const sec = (env.SMTP_SECURE ?? '').trim();
+    if (sec && sec !== 'true' && sec !== 'false') throw new Error('SMTP_SECURE must be true (TLS from the start, port 465) or false (STARTTLS)');
+    const testTo = (env.EMAIL_TEST_TO ?? '').trim();
+    if (!testTo) throw new Error(`EMAIL=${mode} (smtp) needs EMAIL_TEST_TO: SMTP has no simulator, so a real test send needs a real mailbox. Logto left unchanged`);
+    return { ...common, provider: 'smtp', from: need(env, 'EMAIL_FROM'), host, port, username: user, password: pass, secure: sec ? sec === 'true' : port === 465, testTo };
+  }
+
   const id = env.SES_ACCESS_KEY_ID ?? '';
   const secret = env.SES_SECRET_ACCESS_KEY ?? '';
   if (!id || !secret || id === UNSET || secret === UNSET) {
     throw new Error(`EMAIL=${mode} but Secret lithium-email has no SES key (terraform email_envs must list this env, then the ExternalSecret must sync): Logto left unchanged`);
   }
+  const arn = (env.SES_IDENTITY_ARN ?? '').trim();
   return {
+    ...common,
     accessKeyId: id,
     secretAccessKey: secret,
     region: env.SES_REGION || 'ap-southeast-1',
     from: need(env, 'EMAIL_FROM'),
-    fromName: env.EMAIL_FROM_NAME || 'SnatcherSeal',
-    enforce: mode === 'ses',
     testTo: env.EMAIL_TEST_TO || SES_SIMULATOR,
+    ...(arn ? { identityArn: arn } : {}),
   };
 }
 
@@ -750,20 +869,29 @@ export async function reconcile(api: Logto, want: Desired, log: Log, now = Date.
     const all = (await api.req('GET', '/connectors')) as Json[];
     const emails = all.filter((c) => c.type === 'Email');
     const other = emails.find((c) => c.connectorId !== want_.connectorId);
-    if (other) throw new Error(`another email connector (${other.connectorId}) is set up in Logto: remove it by hand, Logto allows one`);
-    const cur = emails[0];
+    if (other && !want.email.replaceConnector) {
+      throw new Error(`another email connector (${other.connectorId}) is set up in Logto: remove it by hand, Logto allows one (or opt in to replacing it with EMAIL_REPLACE_CONNECTOR=true, RUNBOOK "Email (SES)")`);
+    }
+    // Replacing (opted in): the other provider's connector is not "ours" to patch. Logto's POST
+    // /connectors swaps the one email connector for the new one in a single step (no gap).
+    const cur = other ? undefined : emails[0];
+    const smtp = want_.connectorId === SMTP_CONNECTOR_ID;
     const changes = !cur || canon(cur.config) !== canon(want_.config);
     if (changes || Object.keys(methods).length > 0) {
       try {
         await api.req('POST', `/connectors/${want_.connectorId}/test`, { email: want.email.testTo, config: want_.config });
       } catch (e) {
-        throw new Error(`SES test send failed (${(e as Error).message}): SES domain not verified yet, wrong key or IAM? the email connector and sign-up settings were NOT changed`);
+        throw new Error(
+          smtp
+            ? `SMTP test send failed (${(e as Error).message}): wrong host, port, TLS or credentials, or sender/recipient not allowed? the email connector and sign-up settings were NOT changed`
+            : `SES test send failed (${(e as Error).message}): SES domain not verified yet, wrong key or IAM? the email connector and sign-up settings were NOT changed`,
+        );
       }
-      log(`SES test send ok (${want.email.testTo === SES_SIMULATOR ? 'mailbox simulator' : 'EMAIL_TEST_TO'})`);
+      log(`${smtp ? 'SMTP' : 'SES'} test send ok (${smtp || want.email.testTo !== SES_SIMULATOR ? 'EMAIL_TEST_TO' : 'mailbox simulator'})`);
     }
     if (!cur) {
       await api.req('POST', '/connectors', { connectorId: want_.connectorId, config: want_.config });
-      log(`created email connector ${want_.connectorId}`);
+      log(other ? `replaced email connector ${other.connectorId} with ${want_.connectorId}` : `created email connector ${want_.connectorId}`);
     } else if (canon(cur.config) !== canon(want_.config)) {
       await api.req('PATCH', `/connectors/${cur.id}`, { config: want_.config });
       log(`updated email connector ${want_.connectorId} (config)`);
