@@ -18,6 +18,10 @@ import {
   UNSET,
   USER_JWT_SCRIPT,
   SES_CONNECTOR_ID,
+  GOOGLE_CONNECTOR_ID,
+  GOOGLE_FACTORY_ID,
+  googleFromEnv,
+  googleSpec,
   deliver,
   desired,
   emailFromEnv,
@@ -48,12 +52,15 @@ class FakeLogto {
   connectors: any[] = [];
   sesWorks = true; // the connector test route: false = SES rejects (unverified domain, bad key)
   tests: any[] = [];
+  hideSocial = new Set<string>(); // test seam: a connector Logto does not see (yet) for this target
   // Logto OSS seed: open registration, Logto's own colour
   // as Logto 1.46 ships (GET /api/sign-in-exp on a fresh tenant)
   sie: any = {
     signInMode: 'SignInAndRegister',
     color: { primaryColor: '#6139F6', isDarkModeEnabled: false, darkPrimaryColor: '#8768F8' },
     signUp: {},
+    socialSignInConnectorTargets: [],
+    socialSignIn: {},
     termsOfUseUrl: null,
     privacyPolicyUrl: null,
     agreeToTermsPolicy: 'Automatic',
@@ -172,7 +179,13 @@ class FakeLogto {
       if (body.signUp?.secondaryIdentifiers?.some((x: any) => x.identifier === 'email') && !this.connectors.some((c) => c.type === 'Email')) {
         return json({ code: 'sign_in_experiences.enabled_connector_not_found' }, 400);
       }
-      Object.assign(this.sie, body);
+      // ... and, like the real PATCH /sign-in-exp, a social target without a connector is
+      // DROPPED silently (200, no error): the provisioner must read the result back
+      const sieBody = { ...body };
+      if (body.socialSignInConnectorTargets) {
+        sieBody.socialSignInConnectorTargets = body.socialSignInConnectorTargets.filter((t: string) => !this.hideSocial.has(t) && this.connectors.some((c) => c.type === 'Social' && c.connectorId.replace(/-universal$/, '') === t));
+      }
+      Object.assign(this.sie, sieBody);
       return json(this.sie);
     }
     if ((m = path.match(/^\/applications\/([^/]+)\/sign-in-experience$/))) {
@@ -877,6 +890,138 @@ describe('email sign-up (EMAIL=ses)', () => {
     expect(lines.join('\n')).toContain('created email connector aws-ses-mail');
     expect(lines.join('\n')).toContain('SES test send ok (mailbox simulator)');
     for (const line of lines) for (const s of [KEY.accessKeyId, KEY.secretAccessKey]) expect(line.includes(s)).toBe(false);
+  });
+});
+
+describe('Google sign-in (GOOGLE=on)', () => {
+  const G = { clientId: '123456789012-abcdefghijklmnop.apps.googleusercontent.com', clientSecret: 'GOCSPX-fake-google-secret-0001' };
+  const ON = desired('https://api.snatcherseal.com', 'https://snatcherseal.com', 'SignInAndRegister', null, { google: G });
+  const run = (f: FakeLogto, want = ON) => reconcile(new Logto('http://l', 'mgmt-token', f.fetch as any), want, () => {});
+
+  test('GOOGLE off (default): no connector call, social settings never touched', async () => {
+    const f = new FakeLogto();
+    f.sie.socialSignInConnectorTargets = ['github'];
+    f.sie.socialSignIn = { automaticAccountLinking: false };
+    await run(f, WANT);
+    expect(f.calls.some((c) => c.path.startsWith('/connectors'))).toBe(false);
+    expect(f.sie.socialSignInConnectorTargets).toEqual(['github']);
+    expect(f.sie.socialSignIn).toEqual({ automaticAccountLinking: false });
+    expect(WANT.google).toBeNull();
+  });
+
+  test('fresh: connector created with the FIXED id `google` (callback /callback/google), scope, then the sign-in page lists it with account linking', async () => {
+    const f = new FakeLogto();
+    await run(f);
+    expect(f.connectors).toHaveLength(1);
+    const c = f.connectors[0];
+    expect(c.id).toBe(GOOGLE_CONNECTOR_ID);
+    expect(c.id).toBe('google');
+    expect(c.connectorId).toBe(GOOGLE_FACTORY_ID);
+    expect(c.config).toEqual({ clientId: G.clientId, clientSecret: G.clientSecret, scope: 'openid email profile' });
+    const post = f.writes().find((x) => x.method === 'POST' && x.path === '/connectors')!;
+    expect(post.body.id).toBe('google'); // the id is sent, never left to Logto's random one
+    const w = f.writes().map((x) => `${x.method} ${x.path}`);
+    expect(w.indexOf('POST /connectors')).toBeLessThan(w.lastIndexOf('PATCH /sign-in-exp'));
+    expect(f.sie.socialSignInConnectorTargets).toEqual(['google']);
+    expect(f.sie.socialSignIn).toEqual({ automaticAccountLinking: true });
+  });
+
+  test('idempotent: a rerun writes nothing', async () => {
+    const f = new FakeLogto();
+    await run(f);
+    f.calls = [];
+    await run(f);
+    expect(f.writes()).toEqual([]);
+  });
+
+  test('a rotated client secret is PATCHed in, console-set extras (prompts) are kept', async () => {
+    const f = new FakeLogto();
+    await run(f);
+    f.connectors[0].config.prompts = ['select_account'];
+    f.calls = [];
+    await run(f, desired('https://api.snatcherseal.com', 'https://snatcherseal.com', 'SignInAndRegister', null, { google: { ...G, clientSecret: 'GOCSPX-rotated-0002' } }));
+    expect(f.writes().map((x) => `${x.method} ${x.path}`)).toEqual([`PATCH /connectors/google`]);
+    expect(f.connectors[0].config).toEqual({ clientId: G.clientId, clientSecret: 'GOCSPX-rotated-0002', scope: 'openid email profile', prompts: ['select_account'] });
+  });
+
+  test('other social targets stay, in order; google is appended once', async () => {
+    const f = new FakeLogto();
+    f.sie.socialSignInConnectorTargets = ['github'];
+    f.sie.socialSignIn = { skipRequiredIdentifiers: true };
+    // the real Logto refuses a target without its connector: it is there
+    f.connectors.push({ id: 'gh', connectorId: 'github-universal', type: 'Social', config: {} });
+    await run(f);
+    expect(f.sie.socialSignInConnectorTargets).toEqual(['github', 'google']);
+    expect(f.sie.socialSignIn).toEqual({ skipRequiredIdentifiers: true, automaticAccountLinking: true });
+  });
+
+  test('Logto silently dropping the social target is NOT a green run', async () => {
+    const f = new FakeLogto();
+    f.hideSocial.add('google');
+    await expect(run(f)).rejects.toThrow(/did not keep Google on the sign-in page/);
+  });
+
+  test('a Google connector made by hand (random id = wrong callback) is refused, never replaced', async () => {
+    const f = new FakeLogto();
+    f.connectors.push({ id: 'k3j9x8w7v6u5', connectorId: GOOGLE_FACTORY_ID, type: 'Social', config: { clientId: 'x', clientSecret: 'y' } });
+    await expect(run(f)).rejects.toThrow(/another id .*not \/callback\/google/);
+    expect(f.writes().filter((x) => x.path.startsWith('/connectors') || x.path === '/sign-in-exp')).toEqual([]);
+  });
+
+  test('another connector holding the id `google` is refused', async () => {
+    const f = new FakeLogto();
+    f.connectors.push({ id: 'google', connectorId: 'github-universal', type: 'Social', config: {} });
+    await expect(run(f)).rejects.toThrow(/id google \(github-universal\) is not the Google connector/);
+  });
+
+  test('googleFromEnv: default off; on without a real client FAILS before anything is read from Logto', () => {
+    expect(googleFromEnv({})).toBeNull();
+    expect(googleFromEnv({ GOOGLE: 'off', GOOGLE_CLIENT_ID: UNSET })).toBeNull();
+    for (const env of [
+      { GOOGLE: 'on' },
+      { GOOGLE: 'on', GOOGLE_CLIENT_ID: UNSET, GOOGLE_CLIENT_SECRET: UNSET },
+      { GOOGLE: 'on', GOOGLE_CLIENT_ID: G.clientId },
+      { GOOGLE: 'on', GOOGLE_CLIENT_ID: G.clientId, GOOGLE_CLIENT_SECRET: UNSET },
+      { GOOGLE: 'on', GOOGLE_CLIENT_ID: '', GOOGLE_CLIENT_SECRET: G.clientSecret },
+    ]) {
+      expect(() => googleFromEnv(env)).toThrow(/GOOGLE=on but Secret lithium-google has no Google OAuth client/);
+    }
+    expect(() => googleFromEnv({ GOOGLE: 'yes' })).toThrow(/GOOGLE must be on or off/);
+    expect(googleFromEnv({ GOOGLE: 'on', GOOGLE_CLIENT_ID: ` ${G.clientId}\n`, GOOGLE_CLIENT_SECRET: `${G.clientSecret}\n` })).toEqual(G);
+  });
+
+  test('bad values are refused: not a Google client id, whitespace in the secret', () => {
+    expect(() => googleSpec({ clientId: 'not-a-client-id', clientSecret: 's' })).toThrow(/does not look like a Google OAuth client id/);
+    expect(() => googleSpec({ clientId: G.clientId, clientSecret: 'a b' })).toThrow(/whitespace/);
+    expect(() => googleSpec({ clientId: G.clientId, clientSecret: '' })).toThrow(/empty/);
+    expect(googleSpec(G).config.scope).toBe('openid email profile');
+  });
+
+  test('main: GOOGLE=on without creds fails before Logto is even called; with creds, logs never hold the client id or secret', async () => {
+    const f = new FakeLogto();
+    const k = new FakeKube(placeholder());
+    const sa = mkdtempSync(join(tmpdir(), 'sa-'));
+    writeFileSync(join(sa, 'token'), 'sa-token\n');
+    writeFileSync(join(sa, 'namespace'), 'nitrite');
+    writeFileSync(join(sa, 'ca.crt'), 'CA');
+    const both = async (url: string, init: any) => (url.startsWith('https://kube') ? k.fetch(url, init) : f.fetch(url, init));
+    const base = {
+      API_RESOURCE: 'https://api.snatcherseal.com',
+      SITE_URL: 'https://snatcherseal.com',
+      LOGTO_M2M_APP_ID: 'bootstrapm2m',
+      LOGTO_M2M_APP_SECRET: 'boot-secret',
+      KUBE_API: 'https://kube',
+      SA_DIR: sa,
+      GOOGLE: 'on',
+    };
+    await expect(main({ ...base, GOOGLE_CLIENT_ID: UNSET, GOOGLE_CLIENT_SECRET: UNSET }, both as any, () => {}, 'provision')).rejects.toThrow(/GOOGLE=on but/);
+    expect(f.calls).toEqual([]);
+    expect(k.calls).toEqual([]);
+    const { lines, log } = quiet();
+    await main({ ...base, GOOGLE_CLIENT_ID: G.clientId, GOOGLE_CLIENT_SECRET: G.clientSecret }, both as any, log, 'provision');
+    expect(f.connectors.map((c) => c.id)).toEqual(['google']);
+    expect(lines.join('\n')).toContain('created Google connector (id google)');
+    for (const line of lines) for (const s of [G.clientId, G.clientSecret]) expect(line.includes(s)).toBe(false);
   });
 });
 

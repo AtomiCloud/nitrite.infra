@@ -85,6 +85,8 @@ The fy secret name is always `SNATCHERSEAL_<NAMESPACE>_<KEY>`. The terraform var
 | `ktmb.request_signature` | `SNATCHERSEAL_KTMB_REQUEST_SIGNATURE` | `tin/ATOMI_KTMB__REQUESTSIGNATURE` | tin. KTMB web-app constant; helium already ships one in its public config | **REQUIRED** (strict) |
 | `ktmb.contact_number` | `SNATCHERSEAL_KTMB_CONTACT_NUMBER` | `tin/ATOMI_BUYER__CONTACTNUMBER` | tin `ATOMI_BUYER__CONTACTNUMBER`. Only the buyer (OFF) uses it, but ESO needs the key or tin's Secret is not built | **REQUIRED** (strict) |
 | `ktmb.proxy` | `SNATCHERSEAL_KTMB_PROXY` | `tin/ATOMI_KTMB__PROXY` | not wired into the ExternalSecret until needed (RUNBOOK 9, D9) | optional |
+| `google.client_id` | `SNATCHERSEAL_GOOGLE_CLIENT_ID` | `lithium/GOOGLE_CLIENT_ID` (prod AND staging tree) | → ExternalSecret `lithium-google` (staging; prod by its own PR) → env of the `lithium-provisioner` Job only → Logto's Google connector | optional (`__UNSET__`; `GOOGLE=on` fails closed without it) |
+| `google.client_secret` | `SNATCHERSEAL_GOOGLE_CLIENT_SECRET` | `lithium/GOOGLE_CLIENT_SECRET` | same | same |
 | `airwallex.demo_client_id` | `SNATCHERSEAL_AIRWALLEX_DEMO_CLIENT_ID` | `zinc/ATOMI_Payment__Airwallex__ClientId` | zinc (demo account only) | optional (placeholder) |
 | `airwallex.demo_api_key` | `SNATCHERSEAL_AIRWALLEX_DEMO_API_KEY` | `zinc/ATOMI_Payment__Airwallex__ApiKey` | zinc | optional (placeholder) |
 | `airwallex.demo_webhook_key` | `SNATCHERSEAL_AIRWALLEX_DEMO_WEBHOOK_KEY` | `zinc/ATOMI_Payment__Airwallex__WebhookKey` | zinc (≥ 16 chars) | optional (placeholder) |
@@ -214,4 +216,5 @@ To add a secret, make a data change in three places:
 - **helium** (Secret `helium`): `ATOMI_KV__LIVE__PASSWORD`, `HELIUM_NITRITE_AUTH__*` (6).
 - **argon** (Secret `argon`): `LOGTO_APP_ID`, `LOGTO_APP_SECRET`, `LOGTO_COOKIE_SECRET`.
 - **lithium** (Secret `lithium`): `DB_URL`. Secret `lithium-email` (`SES_ACCESS_KEY_ID`, `SES_SECRET_ACCESS_KEY`): env of the `lithium-provisioner` Job only.
+  Secret `lithium-google` (`GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, staging): env of the `lithium-provisioner` Job only.
 - **external-dns** (Secret `cloudflare-dns`, namespace `external-dns`): `CF_API_TOKEN`.

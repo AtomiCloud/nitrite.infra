@@ -15,6 +15,8 @@
 #             Airwallex OFF.
 #   (Logto app creds are NOT here: the in-cluster lithium-provisioner Job
 #    creates the apps and writes Secret nitrite-logto-apps; RUNBOOK 6.)
+#   OPTIONAL  google.*: always created (both envs); unset = "__UNSET__". Only the
+#             lithium-provisioner reads it (GOOGLE=on fails closed on the placeholder).
 #   OPTIONAL  ktmb.proxy: not wired into any ExternalSecret yet (D9).
 #
 # KTMB accounts (owner, 2026-12-16): UNTIL LAUNCH prod is the test bed and uses
@@ -115,6 +117,21 @@ variable "airwallex_demo_webhook_key" {
   sensitive   = true
 }
 
+# ---------- google (Logto "Sign in with Google") ----------
+variable "google_client_id" {
+  description = "Google OAuth client id (Logto social connector; ends .apps.googleusercontent.com). Redirect URIs: https://auth[.staging].snatcherseal.com/callback/google."
+  type        = string
+  default     = null
+  sensitive   = true
+}
+
+variable "google_client_secret" {
+  description = "Google OAuth client secret."
+  type        = string
+  default     = null
+  sensitive   = true
+}
+
 locals {
   unset = "__UNSET__"
 
@@ -139,6 +156,11 @@ locals {
     "zinc/ATOMI_Payment__Airwallex__ClientId"   = var.airwallex_demo_client_id
     "zinc/ATOMI_Payment__Airwallex__ApiKey"     = var.airwallex_demo_api_key
     "zinc/ATOMI_Payment__Airwallex__WebhookKey" = var.airwallex_demo_webhook_key
+    # Logto Google connector: read ONLY by the lithium-provisioner Job through the
+    # ExternalSecret lithium-google (staging now; prod by its own PR). One OAuth
+    # client serves both envs, so both trees hold the same value.
+    "lithium/GOOGLE_CLIENT_ID"     = var.google_client_id
+    "lithium/GOOGLE_CLIENT_SECRET" = var.google_client_secret
   }
 
   # STAGING (D19) gets the same user values under its own prefix, EXCEPT the

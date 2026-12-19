@@ -18,6 +18,11 @@
 //    zinc authorises on; same scripts as zinc infra/local/logto/seed.ts), and
 //    the sign-in experience: SIGN_IN_MODE (default SignIn = no self-signup),
 //    the SnatcherSeal brand colour, and "SnatcherSeal" as nitrite-site's name.
+//    GOOGLE (per env): off (default) = no Google connector, social settings untouched.
+//    on = the Google connector (id `google`, so the redirect URI is exactly
+//    <auth host>/callback/google), added to the sign-in experience with automatic
+//    account linking by verified email; a missing client id/secret FAILS the run
+//    before Logto is touched.
 //    EMAIL (per env): off = connectors and sign-up methods are not touched.
 //    connector = only the Amazon SES email connector (branded code emails);
 //    nothing changes for users. ses = the connector AND sign-up = username +
@@ -204,6 +209,8 @@ export type Desired = {
   experience: { signInMode: SignInMode; color: typeof BRAND_COLOR; terms: Terms; branding: Branding; customCss: string };
   /** null = email is off: connectors and sign-up/sign-in methods are left as they are. */
   email: EmailSpec | null;
+  /** null = GOOGLE=off: the Google connector and the social settings are left as they are. */
+  google: GoogleSpec | null;
 };
 
 export function desired(
@@ -211,7 +218,7 @@ export function desired(
   siteUrl: string,
   signInMode: string = 'SignIn',
   email: EmailInput | null = null,
-  opts: { mgmtResource?: string; zincApp?: boolean } = {},
+  opts: { mgmtResource?: string; zincApp?: boolean; google?: GoogleInput | null } = {},
 ): Desired {
   const mgmtResource = opts.mgmtResource ?? DEFAULT_MGMT_RESOURCE;
   // ZINC_APP=on: the zinc-user-delete role + nitrite-zinc app. Off (the default, prod for now):
@@ -223,6 +230,7 @@ export function desired(
   }
   return {
     email: email ? emailSpec(email, site) : null,
+    google: opts.google ? googleSpec(opts.google) : null,
     experience: {
       signInMode: signInMode as SignInMode,
       color: BRAND_COLOR,
@@ -394,6 +402,48 @@ export function emailFromEnv(env: Record<string, string | undefined>): EmailInpu
     enforce: mode === 'ses',
     testTo: env.EMAIL_TEST_TO || SES_SIMULATOR,
   };
+}
+
+
+// ------------------------------------------------------------------ Google sign-in
+// Logto's official Google connector (packages/connectors/connector-google, factory
+// id google-universal, target google). Logto builds the redirect URI the browser
+// sends to Google from the connector's DB id: <auth host>/callback/<id>. A Logto
+// POST /api/connectors takes an optional fixed id, so we create it as `google`
+// and the callback is always <auth host>/callback/google
+// (the URI registered in the Google OAuth client). A connector made by hand in the
+// console gets a random id, hence a different callback: refused below.
+export const GOOGLE_FACTORY_ID = 'google-universal';
+export const GOOGLE_CONNECTOR_ID = 'google';
+export const GOOGLE_TARGET = 'google';
+export const GOOGLE_SCOPE = 'openid email profile';
+export type GoogleInput = { clientId: string; clientSecret: string };
+export type GoogleSpec = { connectorId: typeof GOOGLE_CONNECTOR_ID; factoryId: typeof GOOGLE_FACTORY_ID; target: typeof GOOGLE_TARGET; config: { clientId: string; clientSecret: string; scope: string } };
+
+export function googleSpec(g: GoogleInput): GoogleSpec {
+  const clientId = g.clientId.trim();
+  const clientSecret = g.clientSecret.trim();
+  if (!/^[0-9A-Za-z_.-]+\.apps\.googleusercontent\.com$/.test(clientId)) {
+    throw new Error('GOOGLE_CLIENT_ID does not look like a Google OAuth client id (<digits>-<hash>.apps.googleusercontent.com): Logto left unchanged');
+  }
+  if (!clientSecret || /\s/.test(clientSecret)) throw new Error('GOOGLE_CLIENT_SECRET is empty or holds whitespace: Logto left unchanged');
+  return { connectorId: GOOGLE_CONNECTOR_ID, factoryId: GOOGLE_FACTORY_ID, target: GOOGLE_TARGET, config: { clientId, clientSecret, scope: GOOGLE_SCOPE } };
+}
+
+/** GOOGLE=on|off (default off) -> the credentials for desired(); off -> null.
+ *  `on` with a missing or placeholder credential FAILS the run before Logto is touched
+ *  (Argo/Job retries; the sync shows failed): a green sync never means "Google asked for
+ *  but not set up". Values are never put in the message. */
+export function googleFromEnv(env: Record<string, string | undefined>): GoogleInput | null {
+  const mode = (env.GOOGLE ?? 'off').trim();
+  if (mode !== 'on' && mode !== 'off') throw new Error('GOOGLE must be on or off');
+  if (mode === 'off') return null;
+  const clientId = (env.GOOGLE_CLIENT_ID ?? '').trim();
+  const clientSecret = (env.GOOGLE_CLIENT_SECRET ?? '').trim();
+  if (!clientId || !clientSecret || clientId === UNSET || clientSecret === UNSET) {
+    throw new Error('GOOGLE=on but Secret lithium-google has no Google OAuth client (fy SNATCHERSEAL_GOOGLE_CLIENT_ID/_SECRET -> import.ts google -> terraform apply -> ExternalSecret lithium-google must sync): Logto left unchanged');
+  }
+  return { clientId, clientSecret };
 }
 
 /** Stable JSON (sorted keys) to compare configs. */
@@ -683,6 +733,39 @@ export async function reconcile(api: Logto, want: Desired, log: Log, now = Date.
     }
   }
 
+
+  // 5b. Google connector (GOOGLE=on), with the fixed id `google` so Google's
+  //    redirect URI is exactly <auth host>/callback/google. It is added to the
+  //    sign-in experience's social connectors, with automatic account linking:
+  //    a Google identity whose email (Logto's Google connector hands over the
+  //    email ONLY when Google says email_verified) equals an existing user's
+  //    verified primary email signs in AS that user instead of failing or making
+  //    a second account. GOOGLE=off never touches connectors or social settings.
+  //    The connector must exist BEFORE the sign-in experience names it (step 6).
+  if (want.google) {
+    const g = want.google;
+    const all = (await api.req('GET', '/connectors')) as Json[];
+    const googles = all.filter((c) => c.connectorId === g.factoryId);
+    if (googles.length > 1) throw new Error(`${googles.length} Google connectors are set up in Logto: delete the extra ones by hand, Logto allows one`);
+    const cur = googles[0];
+    if (cur && cur.id !== g.connectorId) {
+      throw new Error(`a Google connector with another id is set up in Logto (its callback is /callback/<that id>, not /callback/${g.connectorId}): delete it by hand (console > Connectors > Social), then rerun`);
+    }
+    const clash = all.find((c) => c.id === g.connectorId && c.connectorId !== g.factoryId);
+    if (clash) throw new Error(`a connector with id ${g.connectorId} (${clash.connectorId}) is not the Google connector: delete it by hand, then rerun`);
+    if (!cur) {
+      await api.req('POST', '/connectors', { id: g.connectorId, connectorId: g.factoryId, config: g.config });
+      log(`created Google connector (id ${g.connectorId})`);
+    } else if (Object.entries(g.config).some(([k, v]) => cur.config?.[k] !== v)) {
+      // our three keys only: any other key set in the console (prompts, one-tap) is kept
+      await api.req('PATCH', `/connectors/${cur.id}`, { config: { ...cur.config, ...g.config } });
+      log('updated Google connector (config)');
+    }
+    const targets: string[] = sie.socialSignInConnectorTargets ?? [];
+    if (!targets.includes(g.target)) methods.socialSignInConnectorTargets = [...targets, g.target];
+    if (sie.socialSignIn?.automaticAccountLinking !== true) methods.socialSignIn = { ...(sie.socialSignIn ?? {}), automaticAccountLinking: true };
+  }
+
   // 6. sign-in experience (tenant-wide): who may sign up, the brand colour, logo,
   //    favicon and CSS, the terms a new user must accept and (EMAIL=ses) the
   //    sign-up/sign-in methods. Only differing fields are patched.
@@ -697,7 +780,16 @@ export async function reconcile(api: Logto, want: Desired, log: Log, now = Date.
   if (Object.entries(want.experience.branding).some(([k, v]) => b[k] !== v)) sPatch.branding = want.experience.branding;
   if (sie.customCss !== want.experience.customCss) sPatch.customCss = want.experience.customCss;
   if (Object.keys(sPatch).length > 0) {
-    await api.req('PATCH', '/sign-in-exp', sPatch);
+    const saved = await api.req('PATCH', '/sign-in-exp', sPatch);
+    // Logto SILENTLY drops a social target whose connector it does not see (no error), so a
+    // green PATCH is not proof: read the saved settings back, or the sync would be green
+    // with Google not on the sign-in page.
+    if (want.google) {
+      const kept: string[] = saved?.socialSignInConnectorTargets ?? [];
+      if (!kept.includes(want.google.target) || saved?.socialSignIn?.automaticAccountLinking !== true) {
+        throw new Error('Logto did not keep Google on the sign-in page / account linking (connector missing or not seen?): rerun after checking Connectors in the console');
+      }
+    }
     log(`sign-in experience: set ${Object.keys(sPatch).join(', ')}${sPatch.signInMode ? ` (mode ${sPatch.signInMode})` : ''}`);
   }
 
@@ -985,6 +1077,7 @@ export async function main(
   const want = desired(need(env, 'API_RESOURCE'), need(env, 'SITE_URL'), env.SIGN_IN_MODE || 'SignIn', emailFromEnv(env), {
     mgmtResource,
     zincApp,
+    google: googleFromEnv(env),
   });
   await waitForLogto(endpoint, fetchFn, log);
   const token = await mgmtToken(

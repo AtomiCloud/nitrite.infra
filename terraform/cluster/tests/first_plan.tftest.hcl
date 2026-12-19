@@ -38,8 +38,8 @@ run "first_build_plans" {
     error_message = "expected one ACM validation record per brand name"
   }
   assert {
-    condition     = length(aws_ssm_parameter.user) == 6
-    error_message = "with no KTMB values, exactly the 3 optional Airwallex parameters (placeholders) are planned, for prod AND staging"
+    condition     = length(aws_ssm_parameter.user) == 10
+    error_message = "with no KTMB values, exactly the 3 optional Airwallex + 2 optional Google parameters (placeholders) are planned, for prod AND staging"
   }
   assert {
     condition     = aws_ssm_parameter.user["staging:zinc/ATOMI_Payment__Airwallex__ClientId"].name == "/nitrite-staging/raichu/zinc/ATOMI_Payment__Airwallex__ClientId" && aws_ssm_parameter.user["zinc/ATOMI_Payment__Airwallex__ClientId"].name == "/nitrite/raichu/zinc/ATOMI_Payment__Airwallex__ClientId"
@@ -449,4 +449,36 @@ run "dkim_zone_must_be_ses" {
     ses_dkim_signing_zone       = "example.com"
   }
   expect_failures = [var.ses_dkim_signing_zone]
+}
+
+run "google_client_defaults_to_the_placeholder_in_both_trees" {
+  command = plan
+  variables {
+    allow_new_generated_secrets = true
+  }
+  assert {
+    condition     = nonsensitive(aws_ssm_parameter.user["lithium/GOOGLE_CLIENT_ID"].value) == "__UNSET__" && nonsensitive(aws_ssm_parameter.user["staging:lithium/GOOGLE_CLIENT_SECRET"].value) == "__UNSET__"
+    error_message = "unsealed Google client = the placeholder (the provisioner then fails closed), never an empty value"
+  }
+  assert {
+    condition     = aws_ssm_parameter.user["lithium/GOOGLE_CLIENT_ID"].name == "/nitrite/raichu/lithium/GOOGLE_CLIENT_ID" && aws_ssm_parameter.user["staging:lithium/GOOGLE_CLIENT_ID"].name == "/nitrite-staging/raichu/lithium/GOOGLE_CLIENT_ID"
+    error_message = "the Google client sits under lithium/ in each env's own SSM tree"
+  }
+}
+
+run "google_client_sealed_reaches_both_trees" {
+  command = plan
+  variables {
+    allow_new_generated_secrets = true
+    google_client_id            = "1234-abc.apps.googleusercontent.com"
+    google_client_secret        = "GOCSPX-test"
+  }
+  assert {
+    condition     = nonsensitive(aws_ssm_parameter.user["lithium/GOOGLE_CLIENT_ID"].value) == "1234-abc.apps.googleusercontent.com" && nonsensitive(aws_ssm_parameter.user["staging:lithium/GOOGLE_CLIENT_ID"].value) == "1234-abc.apps.googleusercontent.com"
+    error_message = "one OAuth client serves both envs: the sealed id lands in both trees"
+  }
+  assert {
+    condition     = nonsensitive(aws_ssm_parameter.user["lithium/GOOGLE_CLIENT_SECRET"].value) == "GOCSPX-test" && nonsensitive(aws_ssm_parameter.user["staging:lithium/GOOGLE_CLIENT_SECRET"].value) == "GOCSPX-test"
+    error_message = "the sealed secret lands in both trees"
+  }
 }
