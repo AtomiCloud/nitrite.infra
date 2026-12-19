@@ -1609,6 +1609,22 @@ describe('LOGTO_I18N (Malay sign-in pages + localized emails)', () => {
     expect(f.phrases['ms-MY'].action.sign_in).not.toBe('lama');
   });
 
+  test('templates provisioned before (i18n off, the old look) are REPLACED when i18n turns on', async () => {
+    const f = new FakeLogto();
+    // today's state: the connector carries the old templates; one stale per-language template exists too
+    await run(f, desired('https://api.snatcherseal.com', 'https://snatcherseal.com', 'SignIn', KEY, {}));
+    const oldConn = f.connectors[0].config.templates.find((t: any) => t.usageType === 'SignIn').content;
+    f.emailTemplates = [{ languageTag: 'en', templateType: 'SignIn', details: { subject: 'old', content: oldConn, contentType: 'text/html' } }];
+    await run(f);
+    const want = ON.i18n!.emailTemplates.find((t) => t.languageTag === 'en' && t.templateType === 'SignIn')!;
+    const conn = f.connectors[0].config.templates.find((t: any) => t.usageType === 'SignIn');
+    expect(conn.content).not.toBe(oldConn);
+    expect(conn.content).toBe(want.details.content);
+    const live = f.emailTemplates.filter((t) => t.languageTag === 'en' && t.templateType === 'SignIn');
+    expect(live).toHaveLength(1);
+    expect(live[0].details).toEqual(want.details);
+  });
+
   test('only a changed email template is written', async () => {
     const f = new FakeLogto();
     await run(f);

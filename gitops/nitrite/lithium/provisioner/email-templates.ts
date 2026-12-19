@@ -3,6 +3,9 @@
  * argon src/app/{palettes,globals}.css. Keep styles inline and layout in tables.
  * Zinc's booking marketing claims and placeholder support contacts do not apply here.
  */
+// Hi-res email seal (argon PR 96): 288x288 PNG, shown at 96x96 (3x). PNG, not WebP: Outlook desktop has no WebP;
+// its transparent palette entry is the header navy, so clients that drop alpha show no black corners.
+export const EMAIL_SEAL_PATH = '/brand/email/seal@3x.png';
 export const EMAIL_LANGS = ['en', 'ms-MY', 'zh-CN'] as const;
 
 type Language = (typeof EMAIL_LANGS)[number];
@@ -112,7 +115,7 @@ function emailHtml(site: string, language: Language, usage: UsageType): string {
 <!--[if mso]><table role="presentation" width="600" align="center" cellpadding="0" cellspacing="0"><tr><td><![endif]-->
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" align="center" bgcolor="#fffdf9" style="width:100%;max-width:600px;background-color:#fffdf9;border:2px solid #0b1a3a;border-radius:16px;border-spacing:0;box-shadow:6px 6px 0 #0b1a3a">
 <tr><td align="center" bgcolor="#15295a" style="background-color:#15295a;padding:48px 20px 40px;border-radius:13px 13px 0 0;border-bottom:6px solid #f26b5b">
-<a href="${e(site)}" style="display:inline-block;color:#fbf5ec;text-decoration:none"><img src="${e(site + '/brand/logo-384.webp')}" alt="SnatcherSeal" width="64" height="64" style="display:block;margin:0 auto 12px;width:64px;height:64px;border:0"><span style="font-family:${e(HEADING_FONT)};font-size:36px;line-height:44px;font-weight:800;letter-spacing:-1px">SnatcherSeal</span></a>
+<a href="${e(site)}" style="display:inline-block;color:#fbf5ec;text-decoration:none"><img src="${e(site + EMAIL_SEAL_PATH)}" alt="SnatcherSeal" width="96" height="96" style="display:block;margin:0 auto 12px;width:96px;height:96px;border:0"><span style="font-family:${e(HEADING_FONT)};font-size:36px;line-height:44px;font-weight:800;letter-spacing:-1px">SnatcherSeal</span></a>
 <p style="margin:12px 0 0;color:#fbf3e6;font-size:18px;line-height:26px;font-weight:500">${e(labels.tagline)}</p>
 </td></tr>
 <tr><td style="padding:40px 24px">
