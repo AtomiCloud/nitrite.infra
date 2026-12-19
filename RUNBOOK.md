@@ -230,7 +230,7 @@ What the provisioner makes (same names and shapes as zinc `infra/local/logto/see
 | Sign-in experience | tenant-wide | **PROD: `signInMode: SignInAndRegister`, sign-up OPEN** (owner decision 2026-12-17; username + password, new users must tick the Terms/Privacy). **STAGING: `SignIn`, sign-up closed.** Brand colour `#15295A` (argon palette "seal"). `nitrite-site` shows the name "SnatcherSeal" |
 | Email connector + sign-up methods | tenant-wide | `EMAIL=ses` (**STAGING now**; prod by its own PR): the Amazon SES connector (`aws-ses-mail`, branded code emails) and sign-up = username + password + a **verified email** (code); sign-in by username or email; "forgot password" by email code. Section "Email (SES)" |
 
-| Google connector + social sign-in | tenant-wide | `GOOGLE=on` (**STAGING now**; prod by its own draft PR, the owner's batch): the Logto Google connector with the FIXED id `google` (redirect URI `<auth host>/callback/google`), scope `openid email profile`, listed on the sign-in page, with automatic account linking by verified email. Section "Google sign-in" |
+| Google connector + social sign-in | tenant-wide | `GOOGLE=on` (staging and prod; each env's own client from its own SSM tree): the Logto Google connector with the FIXED id `google` (redirect URI `<auth host>/callback/google`), scope `openid email profile`, listed on the sign-in page, with automatic account linking by verified email. Section "Google sign-in" |
 
 **Sign-up switch (OWNER ONLY):** `SIGN_IN_MODE` in `gitops/nitrite/lithium/provisioner/job.yaml`
 (prod; `SignInAndRegister` = open, `SignIn` = closed) and in `gitops/nitrite-staging/lithium/kustomization.yaml`
@@ -380,7 +380,7 @@ there, then prod.**
 | Postgres / Dragonfly | own; daily backups | own; **no backups** (disposable) |
 | Logto | own, provisioner run, sign-up OPEN (2026-12-17) | own, own provisioner run, sign-up closed |
 | Email (SES, one `snatcherseal.com` identity) | OFF: `EMAIL=off`, not in terraform `email_envs` (its own PR) | ON: `EMAIL=ses`, sign-up asks for a verified email (sandbox: staging users' addresses must be verified in SES) |
-| Google sign-in | OFF: `GOOGLE` unset (own draft PR) | ON: `GOOGLE=on`, client from the staging SSM tree |
+| Google sign-in | ON: `GOOGLE=on`, client from `/nitrite/raichu/lithium/GOOGLE_*` | ON: `GOOGLE=on`, client from the staging SSM tree |
 | Ticket bucket | `…-raichu-store` | `…-raichu-staging-store` |
 | Airwallex | sandbox (DEMO) until launch, then live (launch PR, `airwallex.live_*`, owner only). The webhook stays on prod's `api.` host | the same sandbox keys, permanently |
 | KTMB login (ONE session per account: never shared) | until launch: `ktmb.*` (the current account; prod is the test bed). At launch: `ktmb_prod.*` | OFF until launch (`ktmbLoginReplicas: 0`); after the launch swap: `ktmb.*` |
@@ -639,9 +639,9 @@ A new Google user on prod still has to finish the mandatory profile Logto asks f
    provisioner log must say `created Google connector (id google)`.
 5. Check: `https://auth.staging.snatcherseal.com` shows "Continue with Google"; sign in with an
    address that has a staging account → you land in THAT account.
-6. Prod: the separate draft PR (ExternalSecret `lithium-google` + `GOOGLE=on` in the prod base `gitops/nitrite/lithium`), same steps 4-5 on prod, after the owner's OK.
+6. Prod: the same ExternalSecret + `GOOGLE=on` live in the prod base (`gitops/nitrite/lithium`; staging only re-points the store). Same steps 4-5 on prod (`nitrite-lithium`, `https://auth.snatcherseal.com`).
 
-Merging the staging PR BEFORE step 3 makes the staging provisioner fail closed on every sync (Logto
+Merging BEFORE step 3 makes the provisioner fail closed on every sync (Logto
 and the app creds stay as they were; no outage) until the client is in SSM.
 **Account linking trust (owner decision):** a Google sign-in whose email Google marks `email_verified`
 signs in as the existing account with that email, but only when EXACTLY ONE such account exists

@@ -53,6 +53,13 @@ spec:
             # Staging pins SignIn in its overlay (gitops/nitrite-staging/lithium).
             - { name: SIGN_IN_MODE, value: SignInAndRegister }
             - { name: TARGET_SECRET, value: nitrite-logto-apps }
+            # Sign in with Google (RUNBOOK "Google sign-in"): the connector (id google,
+            # callback /callback/google), listed on the sign-in page, account linking by
+            # verified email. FAILS the run while the client in Secret lithium-google is
+            # missing or __UNSET__ (Logto left as it was). off = no Google, nothing touched.
+            - { name: GOOGLE, value: "on" }
+            - { name: GOOGLE_CLIENT_ID, valueFrom: { secretKeyRef: { name: lithium-google, key: GOOGLE_CLIENT_ID, optional: true } } }
+            - { name: GOOGLE_CLIENT_SECRET, valueFrom: { secretKeyRef: { name: lithium-google, key: GOOGLE_CLIENT_SECRET, optional: true } } }
             - { name: CONSUMERS, value: "zinc,argon,tin,helium" }
             # Bootstrap master M2M (gitops/nitrite/data/secrets.yaml, seeded by
             # the chart's lithium-bootstrap-m2m Job).

@@ -21,7 +21,7 @@ const find = (rel: string, kind: string, name: string) => {
 describe('Secret nitrite-logto-apps: never rendered by Argo', () => {
   test('no manifest in the repo renders it (an Argo sync would reset its data)', () => {
     const k = Bun.YAML.parse(readFileSync(join(root, 'gitops/nitrite/lithium/kustomization.yaml'), 'utf8')) as any;
-    expect(k.resources.sort()).toEqual(['connect-grant.yaml', 'provisioner/job.yaml', 'provisioner/rbac.yaml', 'provisioner/seed-job.yaml']);
+    expect(k.resources.sort()).toEqual(['connect-grant.yaml', 'google-externalsecret.yaml', 'provisioner/job.yaml', 'provisioner/rbac.yaml', 'provisioner/seed-job.yaml']);
     expect(k.configMapGenerator[0].files).toEqual(['provisioner/provision.ts']);
     const all = Bun.spawnSync(['git', '-C', root, 'grep', '-l', '-E', 'name: nitrite-logto-apps$', '--', 'gitops']).stdout.toString().trim();
     expect(all).toBe('');
