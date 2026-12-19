@@ -97,7 +97,7 @@ describe('provisioner Job + RBAC', () => {
   });
 
   test('prod sign-up is open (SIGN_IN_MODE SignInAndRegister, owner decision 2026-12-17)', () => {
-    // staging pins SignIn in its overlay; gitops/environments.test.ts checks both rendered envs
+    // staging sets SignInAndRegister too in its overlay; gitops/environments.test.ts checks both rendered envs
     expect(env.SIGN_IN_MODE).toBe('SignInAndRegister');
   });
 

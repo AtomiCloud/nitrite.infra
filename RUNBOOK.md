@@ -227,18 +227,18 @@ What the provisioner makes (same names and shapes as zinc `infra/local/logto/see
 | Role `zinc-user-delete` (only with `ZINC_APP=on`: staging now, prod after the owner approves the staging batch) | Machine-to-machine | grants the **Logto Management API** scope `all` (Logto OSS has no narrower scope, so this is NOT least privilege; zinc only calls `DELETE /api/users/{id}`) |
 | `nitrite-zinc` (only with `ZINC_APP=on`) | Machine-to-machine | role `zinc-user-delete`: zinc deletes the Logto user when an account is erased (flag below) |
 | Custom JWT claim `roles` | access token + client credentials | users: their role names; machines: `["tin"]` when the `tin` scope is granted |
-| Sign-in experience | tenant-wide | **PROD: `signInMode: SignInAndRegister`, sign-up OPEN** (owner decision 2026-12-17; username + password, new users must tick the Terms/Privacy). **STAGING: `SignIn`, sign-up closed.** Brand colour `#15295A` (argon palette "seal"). `nitrite-site` shows the name "SnatcherSeal" |
+| Sign-in experience | tenant-wide | **PROD: `signInMode: SignInAndRegister`, sign-up OPEN** (owner decision 2026-12-17; username + password, new users must tick the Terms/Privacy). **STAGING: `SignInAndRegister`, sign-up OPEN too** (2026-12-19: closed, Logto sent no code to a new email and refused new Google accounts). Brand colour `#15295A` (argon palette "seal"). `nitrite-site` shows the name "SnatcherSeal" |
 | Email connector + sign-up methods | tenant-wide | `EMAIL=ses` (**STAGING now**; prod by its own PR; `EMAIL=smtp` = the same through the SMTP connector): the Amazon SES connector (`aws-ses-mail`, branded code emails) and sign-up = username + password + a **verified email** (code); sign-in by username or email; "forgot password" by email code. Section "Email (SES)" |
 
 | Google connector + social sign-in | tenant-wide | `GOOGLE=on` (**STAGING now**; prod by its own draft PR, the owner's batch): the Logto Google connector with the FIXED id `google` (redirect URI `<auth host>/callback/google`), scope `openid email profile`, listed on the sign-in page, with automatic account linking by verified email. Section "Google sign-in" |
 
 **Sign-up switch (OWNER ONLY):** `SIGN_IN_MODE` in `gitops/nitrite/lithium/provisioner/job.yaml`
 (prod; `SignInAndRegister` = open, `SignIn` = closed) and in `gitops/nitrite-staging/lithium/kustomization.yaml`
-(staging, pinned `SignIn`). Reviewed commit, push; the next `nitrite-lithium` / `nitrite-staging-lithium`
+(staging, `SignInAndRegister` since 2026-12-19). Reviewed commit, push; the next `nitrite-lithium` / `nitrite-staging-lithium`
 sync applies it (one write). Sign-up is username + password, plus a verified email where
-`EMAIL=ses` (staging, then prod, each by its own PR: "Email (SES)" below). No social yet (Google later, !A109). A new user's first sign-in creates their zinc profile (argon
+`EMAIL=ses` (staging, then prod, each by its own PR: "Email (SES)" below). Google sign-in: `GOOGLE=on` (staging now; prod by its own PR). A new user's first sign-in creates their zinc profile (argon
 `AUTO_ONBOARDING: "true"`, both envs); Terms acceptance is Logto's checkbox (`ManualRegistrationOnly`).
-CI (`gitops/environments.test.ts`) checks prod open, staging closed, onboarding on.
+CI (`gitops/environments.test.ts`) checks prod and staging open, onboarding on.
 
 **Logto user deletion on account erasure (STAGING ONLY for now):** zinc `LogtoUserDeletion`
 (env `ATOMI_LogtoUserDeletion__*`) uses the `nitrite-zinc` M2M app (`ZINC_CLIENT_ID/SECRET` in
@@ -378,8 +378,8 @@ there, then prod.**
 | SSM tree / store | `/nitrite/raichu/`, `aws-ssm` | `/nitrite-staging/raichu/`, `aws-ssm-staging` |
 | Generated keys | own (`derived.sops.yaml` `zinc/tin/argon`) | own (`staging_zinc/tin/argon`) |
 | Postgres / Dragonfly | own; daily backups | own; **no backups** (disposable) |
-| Logto | own, provisioner run, sign-up OPEN (2026-12-17) | own, own provisioner run, sign-up closed |
-| Email (SES, one `snatcherseal.com` identity) | OFF: `EMAIL=off`, not in terraform `email_envs` (its own PR) | ON: `EMAIL=ses`, sign-up asks for a verified email (sandbox: staging users' addresses must be verified in SES) |
+| Logto | own, provisioner run, sign-up OPEN (2026-12-17) | own, own provisioner run, sign-up OPEN (2026-12-19) |
+| Email (SES, one `snatcherseal.com` identity) | OFF: `EMAIL=off`, not in terraform `email_envs` (its own PR) | ON: `EMAIL=ses`, sign-up asks for a verified email (SES production access granted 2026-12-19: any address receives) |
 | Google sign-in | OFF: `GOOGLE` unset (own draft PR) | ON: `GOOGLE=on`, client from the staging SSM tree |
 | Ticket bucket | `…-raichu-store` | `…-raichu-staging-store` |
 | Airwallex | sandbox (DEMO) until launch, then live (launch PR, `airwallex.live_*`, owner only). The webhook stays on prod's `api.` host | the same sandbox keys, permanently |
@@ -577,8 +577,8 @@ That is why prod waits for production access, and staging users must be sandbox-
    does NOT prove a real user gets the code).
 4. Staging enforcement (PR "staging email sign-up ON", `EMAIL: ses` in the staging overlay): merge,
    sync. Then on `staging.snatcherseal.com`: sign in with an existing user → asked for an email →
-   code arrives → continue. New registration: staging sign-up is closed, so test it by briefly
-   setting staging `SIGN_IN_MODE: SignInAndRegister` (or in prod after step 6) → username +
+   code arrives → continue. New registration (staging sign-up is open since 2026-12-19):
+   "Create account" → username +
    password + email → code → account made, zinc profile has the email.
 5. **Owner (AWS console, only you can do this):** request SES production access with the text in
    `docs/SES-PRODUCTION-ACCESS.md`. AWS answers within about a day. Sandbox = 200 mails/day, verified recipients only.
@@ -697,9 +697,9 @@ other console-set keys are kept), `google` added to the sign-in page's social co
 no second account. `GOOGLE=on` with a missing / `__UNSET__` client id or secret FAILS the run
 before Logto is touched (sync shows failed; nothing half-set).
 
-Staging `SIGN_IN_MODE` is `SignIn` (sign-up closed): there Google only signs in users whose
-verified email already has an account (linking). A brand-new Google user can register only where sign-up is open (prod).
-A new Google user on prod still has to finish the mandatory profile Logto asks for (username + password).
+Both envs run `SIGN_IN_MODE: SignInAndRegister` (staging since 2026-12-19): an existing account
+with the same verified email is linked; a brand-new Google user registers. (With `SignIn`, Logto refuses a new Google user: "The social account has not been registered yet.")
+A new Google user still has to finish the mandatory profile Logto asks for (username + password).
 
 **Order (owner stores the client first, the PR merges after):**
 
