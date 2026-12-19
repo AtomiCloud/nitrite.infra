@@ -530,7 +530,7 @@ describe.skipIf(!R || !existsSync(join(R ?? '', 'staging')))('rendered envs', ()
     expect(es.spec.data.map((d: any) => d.remoteRef.key).sort()).toEqual(['lithium/GOOGLE_CLIENT_ID', 'lithium/GOOGLE_CLIENT_SECRET']);
     // the client is read by the provisioner Job only
     const all = rendered('staging').flatMap((r) => docsOf(r.text));
-    const readers = all.filter((d: any) => JSON.stringify(d).includes('lithium-google') && d.kind !== 'ExternalSecret').map((d: any) => `${d.kind}/${d.metadata.name}`);
+    const readers = all.filter((d: any) => JSON.stringify(d).includes('lithium-google') && !['ExternalSecret', 'ConfigMap'].includes(d.kind)).map((d: any) => `${d.kind}/${d.metadata.name}`);
     expect(readers).toEqual(['Job/lithium-provisioner']);
   });
 

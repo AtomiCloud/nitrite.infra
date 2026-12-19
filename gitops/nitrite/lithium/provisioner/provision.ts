@@ -410,7 +410,7 @@ export function emailFromEnv(env: Record<string, string | undefined>): EmailInpu
 // id google-universal, target google). Logto builds the redirect URI the browser
 // sends to Google from the connector's DB id: <auth host>/callback/<id>. A Logto
 // POST /api/connectors takes an optional fixed id, so we create it as `google`
-// and the callback is always https://auth[.staging].snatcherseal.com/callback/google
+// and the callback is always <auth host>/callback/google
 // (the URI registered in the Google OAuth client). A connector made by hand in the
 // console gets a random id, hence a different callback: refused below.
 export const GOOGLE_FACTORY_ID = 'google-universal';
