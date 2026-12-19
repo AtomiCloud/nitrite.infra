@@ -7,7 +7,8 @@ Goal: SnatcherSeal becomes ordinary DurianCloud infrastructure:
 - data on the platform's external vendors.
 
 This starter cluster was built so the move is mostly a re-point, not a rewrite.
-Everything here is code with state in one place, so "where are we" is always readable from the repo plus two state objects.
+Some AWS services must be rebuilt or kept as external dependencies. The recent
+additions and the remaining portability gaps are listed below.
 
 ## What already lines up (no change at the move)
 
@@ -112,7 +113,10 @@ plaintext.
 
 1. DurianCloud brings up its raichu serving cluster, or adds nitrite to an existing one. Its
    cluster controller owns VPC/EKS. Nothing from `terraform/cluster` is reused.
-2. **Secrets (SOPS → DurianCloud).** Every value is in the two SOPS files, so nothing has to be read out of AWS by hand.
+2. **Secrets (SOPS → DurianCloud).** User and persisted machine keys are in the two
+   SOPS files. In-cluster Logto app credentials are delivered by the provisioner;
+   the newer Logto SES key is outside SOPS and must be replaced or handed over
+   separately ("Recent additions" below).
    1. **Re-key** to DurianCloud's recipients, using a key that can decrypt today
       (our age key: SOPS is age only, D-SOPS-KMS):
       ```bash
@@ -147,21 +151,26 @@ plaintext.
       2. Run `bun scripts/secrets/recipients.ts` (age only; re-keys both files).
       3. Commit.
       4. Rotate what the old cluster could read, and DELIVER each new value before
-         the new cluster needs it. For every rotated value: write it into both SOPS
-         files (`bun scripts/secrets/import.ts <ns>` in the DurianCloud copy, so it is
-         encrypted for DurianCloud's recipients only) AND into Infisical
+         the new cluster needs it. For each rotated SOPS-managed value: update its
+         entry in the appropriate SOPS file (`bun scripts/secrets/import.ts <ns>`
+         in the DurianCloud copy, encrypted for DurianCloud's recipients only) AND into Infisical
          `nitrite/raichu/<service>` (step 2.3 names). Timing per value:
-         - **Logto M2M secrets** (tin, helium) and the site app secret: rotate them
+         - **Logto M2M secrets** (tin, helium, zinc where enabled) and the site app secret: rotate them
            INSIDE the data move, at step 4.1b: AFTER step 4.1 has stopped tin and
            helium (and put zinc in maintenance), BEFORE the step 4.2 dump. Never
            earlier: a running tin or helium still holds the old secret and would
            lose Logto access mid-operation. Rotating there adds no downtime (4.1
            already stopped them); old argon sign-in stops working at that moment,
            which is fine inside the write freeze. Rotate IN LOGTO (RUNBOOK 6
-           "Rotations": add a new secret to each of the three apps, delete the old
+           "Rotations": add a new secret to each enabled app, delete the old
            one). Nothing to write to SOPS or Infisical: the dump carries the new
            secrets, and the new cluster's `lithium-provisioner` delivers them (step 5).
          - **Airwallex demo keys**: rotate any time before the new cluster starts zinc.
+         - **Logto SES key** (outside SOPS): deliver a replacement send-only key
+           through Infisical to `lithium-email` before the new provisioner runs.
+           Reconcile and verify the connector, then revoke the old key; follow
+           RUNBOOK "Email (SES)" delivery checks. Keep the old key until the old
+           Logto stops serving email flows.
          - **Cloudflare token**: make a NEW token for DurianCloud before its cluster
            starts (its own DNS controller and cert-manager DNS-01 need it). Revoke OUR
            old token only after step 7, once our external-dns is stopped and deleted.
@@ -171,7 +180,7 @@ plaintext.
    - Ticket PDFs → **Tigris** (or keep S3 if the platform allows).
 4. **Data move** (short write freeze; the buyer is off anyway):
    1. Scale tin and helium to 0. Put zinc in maintenance (or scale it to 0).
-      **4.1b:** only now rotate the Logto M2M secrets (tin, helium) and the site app
+      **4.1b:** only now rotate the Logto M2M secrets (tin, helium, zinc where enabled) and the site app
       secret, in Logto (step 2.5.4). Logto itself keeps running; only its clients
       are stopped.
    2. `pg_dump -Fc` zinc (`nitrite-zinc`) and Logto (`logto`) from CNPG, then
@@ -257,3 +266,179 @@ plaintext.
 - `scripts/ss`, `scripts/tf`, `scripts/up`, `scripts/kubeconfig`, `scripts/set-image-tags`.
 - The ACM certificates (after the brand records point elsewhere).
 - Ingress objects in our values. The charts will need Gateway-API routes for kgateway; that work belongs to the charts, not here.
+
+## Recent additions: how each moves
+
+Checked against `origin/main` of infra, zinc, argon, tin and helium on 2026-12-19.
+Pending work below is not a claim about what is deployed.
+
+### Email: SES identity, credentials and DNS
+
+Staging SES and the Logto connector are merged
+([SES change](https://github.com/AtomiCloud/nitrite.infra/pull/64)). Production email
+is still a [draft](https://github.com/AtomiCloud/nitrite.infra/pull/67).
+Sources: `terraform/cluster/ses.tf`,
+`gitops/nitrite-staging/lithium/email-externalsecret.yaml`,
+`gitops/nitrite/lithium/provisioner/provision.ts`, RUNBOOK "Email (SES)" and
+`docs/SECRETS.md` §4.
+
+**A cluster move does not move an SES identity.** The identity, Easy DKIM tokens,
+custom MAIL FROM setting, sandbox/production access and suppression list belong
+to an AWS account **and region** (today `ap-southeast-1`). Choose one route:
+
+| Route | What moves / stays | Before traffic moves |
+|---|---|---|
+| New AWS account or region | Create and verify a new `snatcherseal.com` identity; generate new Easy DKIM CNAMEs; configure MAIL FROM again; mint new send credentials | Publish the new DKIM records, check the returned `SigningHostedZone`, re-request production access and verify real delivery. Privately export/import suppressed recipients and preserve `BOUNCE` / `COMPLAINT` suppression; they do not follow the domain |
+| Keep SES in this account and region | Keep identity, DNS, production access and suppression list. DurianCloud can send from another cluster/cloud using an IAM user key from the identity-owning account | Deliver a send-only key through Infisical, update the connector/app, verify delivery, then revoke the old key. Keep these SES/IAM resources out of the old stack's teardown |
+| Delegate to DurianCloud's AWS identity | Keep the old SES identity; attach a sending authorization policy for the new account/role and grant the caller permission to send | SES v2 needs the owning identity's `FromEmailAddressIdentityArn` in the request. Current zinc/provisioner config does not expose this; see "Not portable today" |
+
+SES regional rules: [AWS regions and SES](https://docs.aws.amazon.com/ses/latest/dg/regions.html).
+Delegation: [SES sending authorization](https://docs.aws.amazon.com/ses/latest/dg/sending-authorization.html)
+and [SendEmail identity ARN](https://docs.aws.amazon.com/ses/latest/APIReference-V2/API_SendEmail.html).
+Suppression exports contain personal addresses: keep them private, never in git.
+
+The email DNS is **Terraform-owned**, unlike the external-dns brand CNAMEs:
+
+| Record | Handoff |
+|---|---|
+| Three Easy DKIM `*._domainkey.snatcherseal.com` CNAMEs | Keep old tokens while old SES sends; add the new identity's tokens before switching. Transfer Terraform ownership of retained records before teardown |
+| `mail.snatcherseal.com` MX | Use the new identity/region's SES feedback endpoint (`feedback-smtp.<region>.amazonses.com`), or the replacement provider's MAIL FROM setup |
+| `mail.snatcherseal.com` SPF TXT | Keep `include:amazonses.com` for SES; replace it with the chosen provider's requirement when leaving SES |
+| `_dmarc.snatcherseal.com` TXT | Carry the domain policy (`p=none`, relaxed alignment) and any report destination into the new DNS owner; verify SPF/DKIM alignment after the move |
+
+Keep Lark's apex MX and SPF unchanged. Import retained email records/resources
+into DurianCloud's stack and remove them from this stack's configuration/state
+in a reviewed handoff before destroying it. Keeping SES means `terraform/cluster`
+cannot simply be destroyed wholesale as the earlier teardown outline assumes.
+
+**Logto:** its SES connector takes a static IAM user key, so it can run anywhere.
+The chain is `aws_iam_access_key.logto_ses` → SSM
+`<prefix>/lithium/SES_ACCESS_KEY_ID` + `SES_SECRET_ACCESS_KEY` → ExternalSecret
+`lithium-email` → provisioner → Logto connector (also stored in the Logto DB).
+The key is **not** in either SOPS file. At the move, replace it or deliver it
+privately through Infisical using the same Secret keys. Rotate the IAM key and
+reconcile the connector before retiring the old key; never print it.
+
+The provisioner uses `SES_REGION` and `EMAIL_FROM`, with modes:
+
+- `EMAIL=off`: leaves the existing connector and sign-up methods untouched;
+  it does **not** disable email already required in a restored Logto DB.
+- `EMAIL=connector`: reconciles only the SES connector, with a test send.
+- `EMAIL=ses`: also requires verified email and enables email sign-in/reset.
+
+Logto has an [SMTP connector](https://docs.logto.io/connectors/email-connectors).
+A provider swap needs a connector/config/template swap in the provisioner;
+there is no `EMAIL=smtp` mode today. Test the new connector before requiring email
+or retiring SES, so existing users can still sign in.
+
+**zinc:** `origin/main` has SMTP. Its
+[SES transport PR](https://github.com/AtomiCloud/nitrite.zinc/pull/39)
+(`feat/ses-transport`, pending) adds the following switch. These are zinc config
+keys; env overrides use `ATOMI_` and `__` (for example
+`ATOMI_Smtp__TRANSACTIONAL__Transport`).
+
+| Transport | Exact config under `Smtp.TRANSACTIONAL` | Credentials |
+|---|---|---|
+| SES API (pending) | `Transport: Ses`, `Region: ap-southeast-1`, optional `ConfigurationSetName` | `App/StartUp/Smtp/SesEmailClient.cs` uses the AWS SDK default chain: Pod Identity on EKS, IRSA where supported, or `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` (+ `AWS_SESSION_TOKEN` for temporary credentials) outside EKS. This still calls AWS |
+| SMTP | `Transport: Smtp` on the pending version (SMTP is already the only transport on main); set `Host`, `Port`, `Username`, `Password`, `EnableSsl`, `UseDefaultCredentials: false`; retain `FromEmail` / `FromName` | SES **SMTP** credentials for the chosen region, or any other SMTP provider's credentials; ordinary SES API key values are not SMTP credentials |
+
+Keep `Brand.SenderEmail: noreply@snatcherseal.com` in
+`gitops/nitrite/values/zinc.yaml` aligned with provisioner `EMAIL_FROM` and
+`terraform/cluster/ses.tf`'s IAM `ses:FromAddress` condition. zinc overrides the
+per-message sender with that Brand value. Preserve notification fences; changing
+transport is not permission to turn `Notification.Enabled` on.
+
+### Logto M2M: zinc account deletion
+
+Merged for staging:
+[provisioner](https://github.com/AtomiCloud/nitrite.infra/pull/66) and
+[consumer wiring](https://github.com/AtomiCloud/nitrite.infra/pull/70).
+The [first prod draft](https://github.com/AtomiCloud/nitrite.infra/pull/72) and
+[second prod draft](https://github.com/AtomiCloud/nitrite.infra/pull/73) were closed;
+prod does not enable this today.
+
+With `ZINC_APP=on`, `gitops/nitrite/lithium/provisioner/provision.ts` creates/adopts
+the `nitrite-zinc` M2M app and `zinc-user-delete` role. The role grants Logto's
+Management API scope `all` (Logto OSS has no narrower scope); zinc only calls
+`DELETE /api/users/{id}`. These are Logto identities, not AWS IAM identities.
+
+| State | How it moves |
+|---|---|
+| App, role, users and app secrets in Logto's Postgres DB | Restore the DB, then run the provisioner: name-based adoption keeps ids and current secrets. Include zinc's enabled M2M app in the cutover rotation |
+| `nitrite-logto-apps` Secret keys `ZINC_CLIENT_ID`, `ZINC_CLIENT_SECRET` | Provisioner writes them in the new namespace; no SSM or SOPS entry. Keep the in-cluster `local` SecretStore alongside Infisical |
+| zinc consumer | `gitops/nitrite-staging/secrets/zinc/kustomization.yaml` reads those keys into `ATOMI_LogtoUserDeletion__ClientId` / `ClientSecret`, sets `Endpoint` to `http://lithium.nitrite-staging.svc`, and enables deletion only when both credentials are real. Repoint the internal endpoint if the namespace/service changes |
+| Empty Logto DB | Provisioner recreates app/role with new ids/secrets and delivers them automatically. It does not recreate users: this is suitable for disposable staging, not a production data move |
+
+Keep `ZINC_APP=on` only in the environments that currently enable it. Regenerate
+the chart's bootstrap M2M Secret on the new cluster, then run bootstrap and
+provisioner after DB restore, as in cutover step 5.
+
+### CNPG standby and single AZ (pending)
+
+These are **open PRs**, read from their branch diffs:
+
+| Change | Source | DurianCloud mapping |
+|---|---|---|
+| [Single AZ](https://github.com/AtomiCloud/nitrite.infra/pull/65), `chore/single-az` | `gitops/platform/nodes/nodepool.yaml`, `gitops/platform/config/storage-ingress.yaml`, `gitops/bootstrap/argocd-values.yaml`, `terraform/cluster/{variables,locals,vpc}.tf` | Pins workload nodes, new `gp3` volumes and Argo CD to `ap-southeast-1b`; moves NAT to `primary_az`, keeps its EIP and two subnet AZs for EKS/ALB. Replace the AWS node pool/CSI class and zone labels with DurianCloud's storage/scheduling policy; never carry the literal AWS AZ to another provider |
+| [CNPG standby](https://github.com/AtomiCloud/nitrite.infra/pull/69), `chore/cnpg-standby` | `gitops/nitrite/data/postgres.yaml`, `gitops/nitrite-staging/data/kustomization.yaml` | Prod zinc and lithium become two instances, asynchronous primary + standby, unsupervised switchover, **preferred** hostname anti-affinity. Different nodes are preferred, not guaranteed. Staging stays one instance, restart updates, PDB disabled. This follows the single-AZ rollout; it does not survive an AZ outage |
+| Storage/data | CNPG `storage.storageClass: gp3`; pending `scripts/move-pv-az`, `scripts/move-dragonfly-az`, `scripts/check-single-az` | EBS snapshots/PV handles and EC2 migration scripts work only inside AWS. For DurianCloud, dump/restore Postgres to Neon (or a new CNPG cluster with its storage class). Drain/copy Redis state as in cutover; these scripts do not move data to another cloud |
+| Backups | `gitops/nitrite/data/postgres.yaml`: barman ObjectStores `zinc-maindb`, `lithium-maindb`, `s3://<backup bucket>/cnpg/<cluster>/`, `s3Credentials.inheritFromIAMRole: true` | Main already has S3 base backups/WAL and 30-day retention. Standby PR pins base backups to the primary on both Cluster and ScheduledBackup; WAL stays on primary. Keep old backups accessible for recovery, or configure a new barman endpoint and Secret credentials. Neon needs its own backup policy; physical barman backups must first be restored into compatible CNPG/Postgres before a logical Neon import. Staging has no barman backups |
+
+### Pod Identity: replace every binding
+
+All six roles are in `terraform/cluster/pod_identity.tf`. EKS Pod Identity
+associations cannot move to a different cluster. On AWS, recreate bindings or
+use IRSA where supported; a default AWS credential chain is not an AWS-free
+identity system. Outside AWS, choose the alternatives below.
+
+| Role / ServiceAccount | What it accesses today | DurianCloud equivalent |
+|---|---|---|
+| `eso` / `external-secrets/external-secrets` | SSM app trees `/nitrite/raichu` and `/nitrite-staging/raichu`, plus SSM KMS decrypt | Infisical-backed ESO store, preserving env isolation and key names. If retaining SSM: IRSA or scoped AWS credentials in a Secret |
+| `eso_external_dns` / `external-dns/external-secrets-dns` | SSM `/platform/<cluster>/external-dns` only | Deliver the Cloudflare token through Infisical or an in-cluster secret store with the same narrow scope; DNS still uses Cloudflare credentials |
+| `zinc_maindb` / `nitrite/zinc-maindb` | S3 backup prefix `cnpg/zinc-maindb` | With CNPG: IRSA for retained AWS backups, or barman endpoint + Secret access keys for the chosen store. With Neon: its backup service replaces the role |
+| `lithium_maindb` / `nitrite/lithium-maindb` | S3 backup prefix `cnpg/lithium-maindb` | Same as zinc, with a separate prefix/credential scope |
+| `zinc_api` / `nitrite/zinc-api` | Store bucket; `ses:SendEmail` only when `prod` enters `email_envs` (not today) | IRSA/static AWS credentials if retaining AWS, or S3-compatible static keys + SMTP. Repoint both read/write object endpoints and bucket |
+| `zinc_api_staging` / `nitrite-staging/zinc-api` | Separate staging store bucket and From-pinned `ses:SendEmail` (`staging` is in `email_envs`) | Same choices, with separate staging keys/bucket. No staging CNPG backup roles exist |
+
+### Not portable today
+
+| Gap | File and needed change |
+|---|---|
+| Provisioner only reconciles Amazon SES email | `gitops/nitrite/lithium/provisioner/provision.ts`: add SMTP connector/config/templates and its test-send path for a provider swap; update Job/overlay secret inputs. `EMAIL=off` alone is not a migration from an existing required-email flow |
+| Delegated SES sending is not exposed | zinc `App/StartUp/Options/SmtpOption.cs` and `App/StartUp/Smtp/SesEmailClient.cs` on pending SES branch: add identity ARN config and populate `FromEmailAddressIdentityArn`. Infra `provision.ts` hardcodes the SES connector config too; verify/extend the Logto connector for delegation. Using a key from the identity-owning account avoids this code work |
+| Non-AWS storage/SMTP secret delivery is not wired | `gitops/nitrite/secrets/zinc/externalsecret.yaml` forces `ATOMI_BlockStorage__MAIN__AccessKey` / `SecretKey` empty and has no SMTP credentials. Replace these with Infisical/Secret references and add `ATOMI_Smtp__TRANSACTIONAL__Username` / `Password`; update both envs' endpoints/transport. The app already supports static S3-compatible keys and SMTP |
+| EKS/EBS/ALB configuration and pending EC2 volume tools | `terraform/cluster/`, `gitops/platform/config/storage-ingress.yaml`, `gitops/platform/nodes/nodepool.yaml`, pending `scripts/move-pv-az`: replace provider infrastructure, storage class and AZ pins. Service charts need Gateway API routes for DurianCloud's kgateway (as above); no app AWS rewrite follows from this |
+
+App audit: searched `origin/main` of zinc, argon, tin and helium for AWS SDK use,
+`amazonaws.com` / `amazonses.com` hosts and region constants; also read zinc's
+pending `feat/ses-transport` branch. Findings:
+
+- zinc `App/StartUp/Services/BlockStorageService.cs` selects
+  `AwsDefaultChainProvider` only when **both** `AccessKey` and `SecretKey` are
+  empty. `App/StartUp/BlockStorage/AwsDefaultChainProvider.cs` uses `AWSSDK.Core`;
+  setting both static keys already selects the provider-neutral MinIO client.
+- zinc `App/Config/settings.raichu.yaml` and its copies in
+  `infra/api_chart/app/` and `infra/migration_chart/app/` pin SMTP to
+  `email-smtp.ap-southeast-1.amazonaws.com:2587`. Override host/port/credentials;
+  current infra values also pin S3 to `s3.ap-southeast-1.amazonaws.com:443`.
+- Pending zinc `SesEmailClient.cs` uses `AWSSDK.SimpleEmailV2` and the default
+  chain; the region comes from `Smtp.TRANSACTIONAL.Region`, not a code constant.
+- No AWS runtime SDK/host/region dependency found in argon, tin or helium.
+  zinc/tin workflow leak guards mention AWS key names to reject them; zinc tests
+  use AWS endpoints as fixtures. Those are not runtime dependencies.
+
+### Final migration checklist
+
+| Component | AWS-specific today? | How to move | Blocking code change (if any) |
+|---|---|---|---|
+| Logto DB, users, zinc M2M app | No | Dump/restore; bootstrap and provisioner recreate Secrets; preserve issuer and enabled-env split | None; repoint internal endpoint if renamed |
+| Logto email | SES connector today | Retain SES with a rotated owning-account key, recreate SES in the new account/region, or use SMTP | SMTP provisioning or delegated identity support if choosing those routes |
+| SES delivery state and email DNS | Yes | Hand off retained Terraform resources, or new identity/DKIM/MAIL FROM/production access; privately transfer suppression list | None for new identity or owning-account key |
+| zinc email | Main: SMTP; pending: optional SES API | Configure SMTP/provider secrets, or retain SES with AWS credentials and the right region | Secret delivery wiring; delegated SES ARN support only if needed |
+| Ticket objects | Current endpoint/identity: yes; app: S3-compatible | Copy objects; change bucket, read/write endpoints, TLS and static keys, or retain S3 with AWS credentials | Secret delivery wiring; no app rewrite |
+| CNPG databases + pending standby | Current EBS/backups: yes; Postgres: no | Logical restore to Neon, or new CNPG storage class/placement; replace backup policy | None in app; replace cluster manifests |
+| barman backup/WAL history | Current S3 IAM: yes | Keep readable through fallback; IRSA or new endpoint + Secret keys; rehearse restore | None in app; replace ObjectStore auth/config |
+| ESO app/DNS roles | Yes | Infisical stores; retain `local` for provisioner Secrets; same env key contract | None in app; replace stores/bindings |
+| Single-AZ nodes, NAT, EBS, ALB | Yes; single-AZ PR pending | DurianCloud node/storage/traffic policy; data copy instead of cross-cloud EBS attach | Gateway API chart work; replace provider manifests |
+| SOPS user/persisted machine keys | No | Copy and re-key; preserve data keys exactly; SES key has a separate lifecycle | None |
+| argon, tin, helium | No AWS runtime dependency found | Same charts/config; repoint DB/cache/Logto dependencies and deliver secrets | None found in AWS audit |
