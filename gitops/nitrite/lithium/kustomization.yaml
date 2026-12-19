@@ -5,6 +5,7 @@
 #   provisioner/seed-job     Sync hook, wave -1: creates Secret nitrite-logto-apps
 #                            with "__UNSET__" placeholders IF MISSING (Argo never
 #                            renders that Secret, so a sync can't reset it)
+#   google-externalsecret    the Google OAuth client from SSM (env of the provisioner Job)
 #   provisioner/job          PostSync hook: Logto API resource, roles, apps, JWT
 #                            claims and sign-in experience as code, then the
 #                            creds into that Secret
@@ -16,6 +17,7 @@ resources:
   - provisioner/rbac.yaml
   - provisioner/seed-job.yaml
   - provisioner/job.yaml
+  - google-externalsecret.yaml # Logto's Google OAuth client (staging overlay re-points the store)
 # The script is mounted from a ConfigMap. The name gets a content hash, so an
 # edited script is a new ConfigMap and the Job always runs the committed code.
 configMapGenerator:

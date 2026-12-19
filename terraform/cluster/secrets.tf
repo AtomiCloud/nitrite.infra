@@ -157,7 +157,7 @@ locals {
     "zinc/ATOMI_Payment__Airwallex__ApiKey"     = var.airwallex_demo_api_key
     "zinc/ATOMI_Payment__Airwallex__WebhookKey" = var.airwallex_demo_webhook_key
     # Logto Google connector: read ONLY by the lithium-provisioner Job through the
-    # ExternalSecret lithium-google (staging now; prod by its own PR). One OAuth
+    # ExternalSecret lithium-google (both envs). One OAuth
     # client serves both envs, so both trees hold the same value.
     "lithium/GOOGLE_CLIENT_ID"     = var.google_client_id
     "lithium/GOOGLE_CLIENT_SECRET" = var.google_client_secret
