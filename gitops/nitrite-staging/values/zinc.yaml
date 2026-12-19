@@ -42,6 +42,12 @@ appSettings: &settings
 
 api:
   appSettings: *settings
+  # Roll the pods when the settings ConfigMap changes (it is mounted via subPath, so
+  # kubelet never refreshes it, and Reloader ignores ConfigMaps). STAGING ONLY: prod
+  # keeps the chart default (off) so its pod template does not change. The migration
+  # chart is a Job, so it has no such value.
+  configChecksum:
+    enabled: true
   image:
     tag: 1.85.0 # image-tag:zinc (scripts/set-image-tags --env staging)
   ingress:
