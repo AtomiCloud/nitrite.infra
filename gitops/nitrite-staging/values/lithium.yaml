@@ -13,3 +13,9 @@ ingress:
       paths:
         - path: /
           pathType: Prefix
+# Fork build pinned by commit (aldehyde.logto merge 5ea4c0b2bfce8e83ccc79811d5c9cd6f6ce8896e, chart v1.5.0+).
+# CI publishes sha-<full commit> for every aldehyde push and never moves the
+# 1.46.0 tag prod runs. Migrations still target the upstream version.
+image:
+  tag: sha-5ea4c0b2bfce8e83ccc79811d5c9cd6f6ce8896e
+  alterationTarget: 1.46.0
