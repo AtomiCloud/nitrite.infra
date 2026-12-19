@@ -93,6 +93,39 @@ export const signInAssetsFromEnv = (env: Record<string, string | undefined>): Si
   if (!(SIGN_IN_ASSETS as readonly string[]).includes(v)) throw new Error(`SIGN_IN_ASSETS must be one of ${SIGN_IN_ASSETS.join(', ')}`);
   return v as SignInAssets;
 };
+/**
+ * SIGN_IN_POLICY=password|code (default password = today's methods). code = the owner's "no email + password
+ * sign-in unless a code is used": every sign-in is an email code (or Google); no password sign-in at all, and
+ * sign-up is email + code. Logto 1.46 cannot add an email-code MFA step to password sign-ins while email-code
+ * sign-in is on (sign_in_experiences.email_verification_code_cannot_be_used_for_mfa), so passwords are off.
+ * Needs EMAIL=ses|smtp (a verified email is how everyone signs in). Set per env (the job env).
+ */
+export const SIGN_IN_POLICIES = ['password', 'code'] as const;
+export type SignInPolicy = (typeof SIGN_IN_POLICIES)[number];
+export const signInPolicyFromEnv = (env: Record<string, string | undefined>): SignInPolicy => {
+  const v = (env.SIGN_IN_POLICY ?? 'password').trim();
+  if (!(SIGN_IN_POLICIES as readonly string[]).includes(v)) throw new Error(`SIGN_IN_POLICY must be one of ${SIGN_IN_POLICIES.join(', ')}`);
+  return v as SignInPolicy;
+};
+/**
+ * TEST_ACCOUNT_EMAIL + TEST_ACCOUNT_DOMAIN (both or neither; default neither = off): the ONE audit / app-store
+ * review account. The provisioner makes (or adopts) the Logto user with that primary email, flags it
+ * customData.testAccount=true and refuses it if it holds any role (never admin or staff). The fixed sign-in
+ * code itself is the Logto fork's (chart app.testAccount, same two values): without the user flag the fork
+ * never uses a fixed code. The address must be on the domain (a domain we control).
+ */
+export type TestAccountInput = { email: string };
+export const TEST_ACCOUNT_NAME = 'Test account (audit)';
+export const testAccountFromEnv = (env: Record<string, string | undefined>): TestAccountInput | null => {
+  const email = (env.TEST_ACCOUNT_EMAIL ?? '').trim().toLowerCase();
+  const domain = (env.TEST_ACCOUNT_DOMAIN ?? '').trim().toLowerCase();
+  if (!email && !domain) return null;
+  if (!email || !domain) throw new Error('TEST_ACCOUNT_EMAIL and TEST_ACCOUNT_DOMAIN are set together or not at all');
+  if (!/^[^\s@<>"]+@[^\s@<>"]+$/.test(email) || email.slice(email.lastIndexOf('@') + 1) !== domain) {
+    throw new Error('TEST_ACCOUNT_EMAIL must be a bare address on TEST_ACCOUNT_DOMAIN');
+  }
+  return { email };
+};
 /** The Logto OSS Management API resource (its only scope is `all`). */
 export const DEFAULT_MGMT_RESOURCE = 'https://default.logto.app/api';
 export type Creds = Record<(typeof BASE_KEYS)[number], string> & Partial<Record<(typeof ZINC_KEYS)[number], string>>;
@@ -245,6 +278,8 @@ export type Desired = {
   email: EmailSpec | null;
   /** null = GOOGLE=off: the Google connector and the social settings are left as they are. */
   google: GoogleSpec | null;
+  /** null = no test account (TEST_ACCOUNT_* unset): no user is made or changed. */
+  testAccount: { email: string; name: string } | null;
 };
 
 export function desired(
@@ -252,7 +287,14 @@ export function desired(
   siteUrl: string,
   signInMode: string = 'SignIn',
   email: EmailInput | null = null,
-  opts: { mgmtResource?: string; zincApp?: boolean; google?: GoogleInput | null; signInAssets?: SignInAssets } = {},
+  opts: {
+    mgmtResource?: string;
+    zincApp?: boolean;
+    google?: GoogleInput | null;
+    signInAssets?: SignInAssets;
+    signInPolicy?: SignInPolicy;
+    testAccount?: TestAccountInput | null;
+  } = {},
 ): Desired {
   const mgmtResource = opts.mgmtResource ?? DEFAULT_MGMT_RESOURCE;
   // ZINC_APP=on: the zinc-user-delete role + nitrite-zinc app. Off (the default, prod for now):
@@ -263,8 +305,13 @@ export function desired(
   if (!(SIGN_IN_MODES as readonly string[]).includes(signInMode)) {
     throw new Error(`SIGN_IN_MODE must be one of ${SIGN_IN_MODES.join(', ')}`);
   }
+  const policy = opts.signInPolicy ?? 'password';
+  if (policy === 'code' && (!email || email.enforce === false)) {
+    throw new Error('SIGN_IN_POLICY=code needs EMAIL=ses or EMAIL=smtp (everyone signs in with an email code)');
+  }
   return {
-    email: email ? emailSpec(email, site) : null,
+    email: email ? emailSpec(email, site, policy) : null,
+    testAccount: opts.testAccount ? { email: opts.testAccount.email, name: TEST_ACCOUNT_NAME } : null,
     google: opts.google ? googleSpec(opts.google) : null,
     experience: {
       signInMode: signInMode as SignInMode,
@@ -442,7 +489,7 @@ ${body}
 </td></tr></table></body></html>`;
 }
 
-export function emailSpec(e: EmailInput, site: string): EmailSpec {
+export function emailSpec(e: EmailInput, site: string, policy: SignInPolicy = 'password'): EmailSpec {
   if (!/^[^\s@<>"]+@[^\s@<>"]+$/.test(e.from)) throw new Error('EMAIL_FROM must be a bare address (local@domain)');
   if (/[<>"\r\n]/.test(e.fromName)) throw new Error('EMAIL_FROM_NAME may not hold <, >, " or a line break');
   const templates = Object.entries(TEMPLATE_TEXT).map(([usageType, t]) => ({ usageType, subject: t.subject, content: emailHtml(site, t) }));
@@ -490,17 +537,27 @@ export function emailSpec(e: EmailInput, site: string): EmailSpec {
     testTo,
     replaceConnector: e.replaceConnector === true,
     connector,
-    // username + password as before, plus an email that must be verified with a code.
-    // A secondary identifier is MANDATORY profile: a user without one (everyone who
-    // signed up before) is asked for it at the next sign-in, then continues.
-    signUp: { identifiers: ['username'], password: true, verify: true, secondaryIdentifiers: [{ identifier: 'email', verify: true }] },
-    signIn: {
-      methods: [
-        { identifier: 'username', password: true, verificationCode: false, isPasswordPrimary: true },
-        { identifier: 'email', password: true, verificationCode: true, isPasswordPrimary: true },
-      ],
-    },
-    forgotPasswordMethods: ['EmailVerificationCode'],
+    ...(policy === 'code'
+      ? {
+          // SIGN_IN_POLICY=code: an email code is the only way in (besides Google); no passwords.
+          // Existing users keep their account: they sign in with the code sent to their verified email.
+          signUp: { identifiers: ['email'], password: false, verify: true, secondaryIdentifiers: [] },
+          signIn: { methods: [{ identifier: 'email', password: false, verificationCode: true, isPasswordPrimary: false }] },
+          forgotPasswordMethods: [],
+        }
+      : {
+          // username + password as before, plus an email that must be verified with a code.
+          // A secondary identifier is MANDATORY profile: a user without one (everyone who
+          // signed up before) is asked for it at the next sign-in, then continues.
+          signUp: { identifiers: ['username'], password: true, verify: true, secondaryIdentifiers: [{ identifier: 'email', verify: true }] },
+          signIn: {
+            methods: [
+              { identifier: 'username', password: true, verificationCode: false, isPasswordPrimary: true },
+              { identifier: 'email', password: true, verificationCode: true, isPasswordPrimary: true },
+            ],
+          },
+          forgotPasswordMethods: ['EmailVerificationCode'],
+        }),
   };
 }
 
@@ -1004,6 +1061,25 @@ export async function reconcile(api: Logto, want: Desired, log: Log, now = Date.
     log(`sign-in experience: set ${Object.keys(sPatch).join(', ')}${sPatch.signInMode ? ` (mode ${sPatch.signInMode})` : ''}`);
   }
 
+  // 7. the test account (TEST_ACCOUNT_*): one user, flagged customData.testAccount=true, never any role.
+  //    Logto's exact email search is case-insensitive. Off = no user is read or changed.
+  if (want.testAccount) {
+    const t = want.testAccount;
+    const found = (await api.req('GET', `/users?search.primaryEmail=${encodeURIComponent(t.email)}&mode.primaryEmail=exact`)) as Json[];
+    if (found.length > 1) throw new Error(`${found.length} users have the test account's email: fix by hand`);
+    let user = found[0];
+    if (!user) {
+      user = await api.req('POST', '/users', { primaryEmail: t.email, name: t.name });
+      log('created the test account user');
+    }
+    const roles = (await api.req('GET', `/users/${user.id}/roles`)) as Json[];
+    if (roles.length > 0) throw new Error(`the test account user holds ${roles.length} role(s): a test account is never admin or staff; remove them by hand`);
+    if (user.customData?.testAccount !== true) {
+      await api.req('PATCH', `/users/${user.id}/custom-data`, { customData: { ...(user.customData ?? {}), testAccount: true } });
+      log('test account user: flagged customData.testAccount');
+    }
+  }
+
   for (const k of keysFor(want.apps.some((a) => a.key === 'ZINC'))) if (!creds[k]) throw new Error(`internal: ${k} not resolved`);
   return creds as Creds;
 }
@@ -1290,6 +1366,8 @@ export async function main(
     zincApp,
     google: googleFromEnv(env),
     signInAssets: signInAssetsFromEnv(env),
+    signInPolicy: signInPolicyFromEnv(env),
+    testAccount: testAccountFromEnv(env),
   });
   await waitForLogto(endpoint, fetchFn, log);
   const token = await mgmtToken(
