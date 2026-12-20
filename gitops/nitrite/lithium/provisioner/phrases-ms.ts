@@ -1,0 +1,773 @@
+/**
+ * Bahasa Melayu (Malaysia) for Logto's experience custom phrases.
+ * PUT /api/custom-phrases/ms with MS_PHRASES directly (no translation wrapper).
+ * Source: AtomiCloud/aldehyde.logto 4c4cf8684d5404a75a882f3a45a040fa64cb92a1,
+ * packages/phrases-experience/src/locales/en (see phrases-en.snapshot.json).
+ *
+ * custom-phrase.ts only accepts keys in phrases-experience's en.translation.
+ * Server phrases use a separate `errors` namespace in packages/phrases; those
+ * cannot be installed through this API (422 invalid_translation_structure).
+ * The supported UI `error` namespace, including password hints, is translated.
+ */
+export const MS_PHRASES = {
+  input: {
+    username: 'Nama pengguna',
+    password: 'Kata laluan',
+    email: 'E-mel',
+    phone_number: 'Nombor telefon',
+    confirm_password: 'Sahkan kata laluan',
+    search_region_code: 'Cari kod negara atau wilayah',
+    backup_code: 'Kod sandaran',
+    code: 'Kod',
+    label_with_optional: '{{label}} (Pilihan)',
+  },
+  secondary: {
+    social_bind_with:
+      'Sudah ada akaun? Log masuk untuk memautkan {{methods, list(type: disjunction;)}} dengan akaun sosial anda.',
+  },
+  action: {
+    sign_in: 'Log masuk',
+    continue: 'Teruskan',
+    continue_as: 'Teruskan sebagai {{name}}',
+    create_account: 'Cipta akaun',
+    create_account_without_linking: 'Cipta akaun baharu',
+    create: 'Cipta',
+    enter_passcode: 'Masukkan kod pengesahan',
+    confirm: 'Sahkan',
+    cancel: 'Batal',
+    save_password: 'Simpan kata laluan',
+    bind: 'Pautkan dengan {{address}}',
+    bind_and_continue: 'Pautkan dan teruskan',
+    back: 'Kembali',
+    nav_back: 'Kembali',
+    nav_skip: 'Langkau',
+    agree: 'Setuju',
+    got_it: 'Faham',
+    sign_in_with: 'Teruskan dengan {{name}}',
+    forgot_password: 'Lupa kata laluan?',
+    switch_to: 'Tukar kepada {{method}}',
+    sign_in_via_passcode: 'Log masuk dengan kod pengesahan',
+    sign_in_via_password: 'Log masuk dengan kata laluan',
+    sign_in_via_passkey: 'Log masuk dengan kunci laluan',
+    change: 'Tukar {{method}}',
+    link_another_email: 'Pautkan e-mel lain',
+    link_another_phone: 'Pautkan nombor telefon lain',
+    link_another_email_or_phone: 'Pautkan e-mel atau nombor telefon lain',
+    show_password: 'Tunjukkan kata laluan',
+    copy: 'Salin',
+    verify_via_passkey: 'Sahkan dengan kunci laluan',
+    download: 'Muat turun',
+    remove: 'Buang',
+    edit: 'Edit',
+    save: 'Simpan',
+    single_sign_on: 'Log masuk tunggal (SSO)',
+    authorize: 'Benarkan',
+    use_another_account: 'Guna akaun lain',
+    back_to_current_account: 'Kembali ke akaun semasa',
+    done: 'Selesai',
+  },
+  description: {
+    email: 'e-mel',
+    phone_number: 'nombor telefon',
+    username: 'nama pengguna',
+    reminder: 'Peringatan',
+    not_found: '404 Tidak ditemui',
+    agree_with_terms: 'Saya telah membaca dan bersetuju dengan ',
+    agree_with_terms_modal: 'Untuk meneruskan, sila bersetuju dengan <link></link>.',
+    terms_of_use: 'Terma Penggunaan',
+    sign_in: 'Log masuk',
+    privacy_policy: 'Dasar Privasi',
+    create_account: 'Cipta akaun',
+    switch_account: 'Tukar akaun',
+    or: 'atau',
+    and: 'dan',
+    enter_passcode: 'Kami telah menghantar kod pengesahan ke {{address}} anda ({{target}}).',
+    passcode_sent: 'Kod pengesahan telah dihantar semula',
+    resend_after_seconds: 'Belum terima? Hantar semula selepas <span>{{seconds}}</span> saat',
+    resend_passcode: 'Belum terima? <a>Hantar semula kod pengesahan</a>',
+    create_account_id_exists: 'Akaun dengan {{value}} sudah wujud. Teruskan untuk log masuk.',
+    link_account_id_exists: 'Akaun dengan {{type}} {{value}} sudah wujud. Mahu pautkannya?',
+    sign_in_id_does_not_exist: 'Tiada akaun ditemui untuk {{value}}. Mahu cipta akaun baharu?',
+    sign_in_id_does_not_exist_alert: 'Akaun dengan {{type}} {{value}} tidak wujud.',
+    create_account_id_exists_alert:
+      'Akaun dengan {{type}} {{value}} telah dipautkan ke akaun lain. Sila cuba {{type}} lain.',
+    social_identity_exist:
+      '{{type}} {{value}} telah dipautkan ke akaun lain. Sila cuba {{type}} lain.',
+    bind_account_title: 'Pautkan atau cipta akaun',
+    social_create_account: 'Anda boleh mencipta akaun baharu.',
+    social_link_email: 'Anda boleh memautkan e-mel lain',
+    social_link_phone: 'Anda boleh memautkan nombor telefon lain',
+    social_link_email_or_phone: 'Anda boleh memautkan e-mel atau nombor telefon lain',
+    social_bind_with_existing:
+      'Kami menemui akaun berkaitan yang telah didaftarkan. Anda boleh terus memautkannya.',
+    skip_social_linking: 'Langkau pautan ke akaun sedia ada?',
+    reset_password: 'Tetapkan semula kata laluan',
+    reset_password_description:
+      'Masukkan {{types, list(type: disjunction;)}} yang dikaitkan dengan akaun anda. Kami akan menghantar kod pengesahan untuk menetapkan semula kata laluan anda.',
+    reset_password_magic_link_description:
+      'Masukkan alamat e-mel yang dikaitkan dengan akaun anda untuk meneruskan penetapan semula kata laluan.',
+    new_password: 'Kata laluan baharu',
+    set_password: 'Tetapkan kata laluan',
+    password_changed: 'Kata laluan telah ditukar',
+    no_account: 'Belum ada akaun? ',
+    have_account: 'Sudah ada akaun?',
+    enter_password: 'Masukkan kata laluan',
+    enter_password_for: 'Log masuk dengan kata laluan untuk {{method}} {{value}}',
+    enter_username: 'Tetapkan nama pengguna',
+    enter_username_description:
+      'Nama pengguna boleh digunakan untuk log masuk. Nama pengguna hanya boleh mengandungi huruf, nombor dan garis bawah.',
+    enter_username_policy_description:
+      'Nama pengguna boleh digunakan untuk log masuk. {{requirements}}',
+    link_email: 'Pautkan e-mel',
+    link_phone: 'Pautkan nombor telefon',
+    link_email_or_phone: 'Pautkan e-mel atau nombor telefon',
+    link_email_description: 'Untuk keselamatan tambahan, sila pautkan e-mel anda ke akaun ini.',
+    link_phone_description: 'Untuk keselamatan tambahan, sila pautkan nombor telefon anda ke akaun ini.',
+    link_email_or_phone_description:
+      'Untuk keselamatan tambahan, sila pautkan e-mel atau nombor telefon anda ke akaun ini.',
+    continue_with_more_information:
+      'Untuk keselamatan tambahan, sila lengkapkan butiran akaun di bawah.',
+    create_your_account: 'Cipta akaun anda',
+    sign_in_to_your_account: 'Log masuk ke akaun anda',
+    device_activation: 'Pengaktifan peranti',
+    device_activation_description:
+      'Masukkan kod yang dipaparkan pada peranti anda. Pastikan kod sepadan, kemudian teruskan untuk log masuk ke peranti ini.',
+    device_activation_error_description: 'Masukkan kod yang dipaparkan pada peranti anda.',
+    device_activation_success: 'Peranti anda kini disambungkan!',
+    device_activation_success_description: 'Kembali ke peranti anda untuk meneruskan.',
+    no_region_code_found: 'Tiada kod negara atau wilayah ditemui',
+    verify_email: 'Sahkan e-mel anda',
+    verify_phone: 'Sahkan nombor telefon anda',
+    password_requirements: 'Kata laluan {{items, list}}.',
+    password_requirement: {
+      length_one: 'memerlukan sekurang-kurangnya {{count}} aksara',
+      length_two: 'memerlukan sekurang-kurangnya {{count}} aksara',
+      length_few: 'memerlukan sekurang-kurangnya {{count}} aksara',
+      length_many: 'memerlukan sekurang-kurangnya {{count}} aksara',
+      length_other: 'memerlukan sekurang-kurangnya {{count}} aksara',
+      character_types_one:
+        'perlu mengandungi sekurang-kurangnya {{count}} jenis aksara daripada huruf besar, huruf kecil, angka dan simbol',
+      character_types_two:
+        'perlu mengandungi sekurang-kurangnya {{count}} jenis aksara daripada huruf besar, huruf kecil, angka dan simbol',
+      character_types_few:
+        'perlu mengandungi sekurang-kurangnya {{count}} jenis aksara daripada huruf besar, huruf kecil, angka dan simbol',
+      character_types_many:
+        'perlu mengandungi sekurang-kurangnya {{count}} jenis aksara daripada huruf besar, huruf kecil, angka dan simbol',
+      character_types_other:
+        'perlu mengandungi sekurang-kurangnya {{count}} jenis aksara daripada huruf besar, huruf kecil, angka dan simbol',
+    },
+    username_requirements: 'Nama pengguna {{items, list}}.',
+    username_requirement: {
+      length: 'mesti mempunyai {{min}} hingga {{max}} aksara',
+      characters: 'hanya boleh mengandungi {{characters, list}}',
+    },
+    username_character: {
+      uppercase: 'huruf besar',
+      lowercase: 'huruf kecil',
+      number: 'nombor',
+      underscore: 'garis bawah',
+    },
+    use: 'Guna',
+    single_sign_on_email_form: 'Masukkan alamat e-mel syarikat anda',
+    single_sign_on_connectors_list:
+      'Syarikat anda telah mengaktifkan log masuk tunggal untuk akaun e-mel {{email}}. Anda boleh terus log masuk dengan penyedia SSO berikut.',
+    single_sign_on_enabled: 'Log masuk tunggal diaktifkan untuk akaun ini',
+    authorize_title: 'Benarkan {{name}}',
+    unregistered_client_notice:
+      'Aplikasi ini didaftarkan sendiri oleh <hostname>{{host}}</hostname>, termasuk nama dan logonya. Sila semak nama hos sebelum meneruskan.',
+    request_permission: '{{name}} meminta akses kepada:',
+    grant_organization_access: 'Berikan akses kepada organisasi:',
+    authorize_personal_data_usage: 'Benarkan penggunaan data peribadi anda:',
+    authorize_organization_access: 'Benarkan akses kepada organisasi tertentu:',
+    user_scopes: 'Data peribadi pengguna',
+    organization_scopes: 'Akses organisasi',
+    authorize_agreement: 'Dengan membenarkan akses, anda bersetuju dengan <link></link> {{name}}.',
+    authorize_agreement_with_redirect:
+      'Dengan membenarkan akses, anda bersetuju dengan <link></link> {{name}} dan akan dialihkan ke {{uri}}.',
+    not_you: 'Bukan anda?',
+    user_id: 'ID pengguna: {{id}}',
+    redirect_to: 'Anda akan dialihkan ke {{name}}.',
+    auto_agreement: 'Dengan meneruskan, anda bersetuju dengan <link></link>.',
+    identifier_sign_in_description:
+      'Masukkan {{types, list(type: disjunction;)}} anda untuk log masuk.',
+    all_sign_in_options: 'Semua pilihan log masuk',
+    identifier_register_description:
+      'Masukkan {{types, list(type: disjunction;)}} anda untuk mencipta akaun baharu.',
+    all_account_creation_options: 'Semua pilihan untuk mencipta akaun',
+    back_to_sign_in: 'Kembali ke log masuk',
+    password_expired:
+      'Kata laluan anda telah tamat tempoh dan perlu ditetapkan semula sebelum anda boleh log masuk.',
+    password_expiration_reset: 'Tetapkan semula kata laluan',
+    support_email: 'E-mel sokongan: <link></link>',
+    support_website: 'Laman web sokongan: <link></link>',
+    switch_account_title: 'Anda sedang log masuk sebagai {{account}}',
+    switch_account_description:
+      'Untuk meneruskan, anda akan dilog keluar daripada akaun semasa dan ditukar ke akaun baharu secara automatik.',
+    continue_to_app_title: 'Kembali ke aplikasi',
+    continue_to_app_description: 'Teruskan untuk kembali ke aplikasi.',
+    about_yourself: 'Ceritakan tentang diri anda',
+    verify_identity: 'Sahkan identiti anda',
+    choose_verification_method: 'Pilih cara untuk log masuk',
+    select_wallet: 'Pilih dompet',
+    verification_method: {
+      passkey: 'Kunci laluan',
+      passkey_description: 'Sahkan melalui peranti atau perkakasan USB anda',
+      password: 'Kata laluan',
+      password_description: 'Masukkan kata laluan anda',
+      email_verification_code: 'Kod pengesahan e-mel',
+      phone_verification_code: 'Kod pengesahan telefon',
+      verification_code_description: 'Hantar ke {{target}}',
+    },
+  },
+  error: {
+    general_required: '{{types, list(type: disjunction;)}} diperlukan',
+    general_invalid: '{{types, list(type: disjunction;)}} tidak sah',
+    invalid_min_max_input: 'Nilai yang dimasukkan mesti antara {{minValue}} hingga {{maxValue}}',
+    invalid_min_max_length:
+      'Panjang nilai yang dimasukkan mesti antara {{minLength}} hingga {{maxLength}} aksara',
+    username_required: 'Nama pengguna diperlukan',
+    password_required: 'Kata laluan diperlukan',
+    username_exists: 'Nama pengguna sudah wujud',
+    username_should_not_start_with_number: 'Nama pengguna tidak boleh bermula dengan nombor',
+    username_invalid_charset:
+      'Nama pengguna hanya boleh mengandungi huruf, nombor atau garis bawah.',
+    username_too_short: 'Nama pengguna mesti mempunyai sekurang-kurangnya {{min}} aksara.',
+    username_too_long: 'Nama pengguna tidak boleh melebihi {{max}} aksara.',
+    username_uppercase_not_allowed: 'Huruf besar tidak dibenarkan dalam nama pengguna.',
+    username_lowercase_not_allowed: 'Huruf kecil tidak dibenarkan dalam nama pengguna.',
+    username_numbers_not_allowed: 'Nombor tidak dibenarkan dalam nama pengguna.',
+    username_underscore_not_allowed: 'Garis bawah tidak dibenarkan dalam nama pengguna.',
+    invalid_email: 'E-mel tidak sah',
+    invalid_phone: 'Nombor telefon tidak sah',
+    passwords_do_not_match: 'Kata laluan anda tidak sepadan.',
+    invalid_passcode: 'Kod pengesahan tidak sah.',
+    device_code_required: 'Kod diperlukan.',
+    invalid_device_code: 'Kod peranti tidak sah.',
+    device_flow_aborted: 'Permintaan log masuk telah terganggu.',
+    invalid_connector_auth: 'Kebenaran tidak sah',
+    invalid_connector_request: 'Data penyambung tidak sah',
+    unknown: 'Ralat tidak diketahui.',
+    invalid_session: 'Sesi tidak ditemui. Sila kembali dan log masuk semula.',
+    timeout: 'Permintaan telah tamat masa.',
+    password_rejected: {
+      too_short: 'Panjang minimum ialah {{min}} aksara.',
+      too_long: 'Panjang maksimum ialah {{max}} aksara.',
+      character_types: 'Sekurang-kurangnya {{min}} jenis aksara diperlukan.',
+      unsupported_characters: 'Aksara yang tidak disokong ditemui.',
+      pwned: 'Elakkan kata laluan ringkas yang mudah diteka.',
+      restricted_found: 'Elakkan penggunaan berlebihan {{list, list}}.',
+      restricted: {
+        repetition: 'aksara berulang',
+        sequence: 'aksara berturutan',
+        user_info: 'maklumat peribadi anda',
+        words: 'istilah berkaitan produk',
+      },
+    },
+    sso_not_enabled: 'Log masuk tunggal tidak diaktifkan untuk akaun e-mel ini.',
+    invalid_link: 'Pautan tidak sah',
+    invalid_link_description: 'Token sekali guna anda mungkin telah tamat tempoh atau tidak lagi sah.',
+    captcha_verification_failed: 'Pengesahan CAPTCHA gagal.',
+    send_verification_code_failed: 'Kod pengesahan gagal dihantar. Sila cuba lagi kemudian.',
+    send_verification_code_failed_use_password:
+      'Kod pengesahan gagal dihantar. Sila log masuk dengan kata laluan anda.',
+    terms_acceptance_required: 'Persetujuan kepada terma diperlukan',
+    terms_acceptance_required_description: 'Anda mesti bersetuju dengan terma untuk meneruskan.',
+    something_went_wrong: 'Sesuatu tidak kena',
+    account_suspended: 'Akaun digantung',
+    account_suspended_description:
+      'Akaun ini telah digantung. Sila hubungi pentadbir untuk mendapatkan bantuan.',
+    access_denied: 'Akses ditolak',
+    application_access_denied:
+      'Anda tidak mempunyai kebenaran untuk mengakses aplikasi ini.\nSila hubungi pentadbir anda untuk mendapatkan bantuan.',
+    feature_not_enabled:
+      'Anda tidak mempunyai kebenaran untuk mengakses ciri ini. Sila hubungi pentadbir anda untuk mendapatkan bantuan.',
+    wallet_not_found:
+      'Tiada dompet Ethereum dikesan. Pasang sambungan dompet pada pelayar dan cuba lagi.',
+    wallet_not_supported:
+      'Log masuk dompet hanya disokong pada pelayar yang mempunyai sambungan dompet.',
+    wallet_request_rejected: 'Permintaan dompet ditolak. Sila cuba lagi.',
+    wallet_unsupported_chain:
+      'Dompet anda disambungkan ke rangkaian yang tidak disokong. Tukar rangkaian dan cuba lagi.',
+    wallet_signature_invalid:
+      'Tandatangan dompet tidak sah atau telah tamat tempoh. Sila cuba lagi.',
+  },
+  list: {
+    or: 'atau',
+    and: 'dan',
+    separator: ',',
+  },
+  mfa: {
+    totp: 'OTP aplikasi pengesah',
+    webauthn: 'Kunci laluan',
+    backup_code: 'Kod sandaran',
+    email_verification_code: 'Kod pengesahan e-mel',
+    phone_verification_code: 'Kod pengesahan SMS',
+    link_totp_description: 'Contohnya, Google Authenticator dan sebagainya.',
+    link_webauthn_description: 'Pautkan peranti atau perkakasan USB anda',
+    link_backup_code_description: 'Jana kod sandaran',
+    link_email_verification_code_description: 'Pautkan alamat e-mel anda',
+    link_email_2fa_description: 'Pautkan alamat e-mel anda untuk pengesahan 2 langkah',
+    link_phone_verification_code_description: 'Pautkan nombor telefon anda',
+    link_phone_2fa_description: 'Pautkan nombor telefon anda untuk pengesahan 2 langkah',
+    verify_totp_description: 'Masukkan kod sekali guna dalam aplikasi',
+    verify_webauthn_description: 'Sahkan peranti atau perkakasan USB anda',
+    verify_backup_code_description: 'Tampal kod sandaran yang anda simpan',
+    verify_email_verification_code_description: 'Masukkan kod yang dihantar ke e-mel anda',
+    verify_phone_verification_code_description: 'Masukkan kod yang dihantar ke telefon anda',
+    send_to_email: 'Hantar ke {{identifier}}',
+    send_to_phone: 'Hantar ke {{identifier}}',
+    onboarding: 'Hidupkan pengesahan 2 langkah',
+    onboarding_description:
+      'Lindungi akaun anda dengan pengesahan 2 langkah. Pilih satu atau lebih kaedah: kunci laluan, aplikasi pengesah (OTP), kod pengesahan SMS atau kod sandaran.',
+    enable_mfa: 'Aktifkan pengesahan 2 langkah',
+    add_mfa_factors: 'Tambah pengesahan 2 langkah',
+    add_mfa_description:
+      'Pengesahan dua faktor diaktifkan. Pilih kaedah pengesahan kedua anda untuk log masuk dengan selamat.',
+    add_another_mfa_factor: 'Tambah kaedah pengesahan 2 langkah yang lain',
+    add_another_mfa_description:
+      'Pilih kaedah lain untuk mengesahkan identiti anda semasa log masuk.',
+    verify_mfa_factors: 'Pengesahan 2 langkah',
+    verify_mfa_description:
+      'Pengesahan 2 langkah telah diaktifkan untuk akaun ini. Sila pilih kaedah kedua untuk mengesahkan identiti anda.',
+    add_authenticator_app: 'Tambah aplikasi pengesah',
+    replace_authenticator_app: 'Gantikan aplikasi pengesah',
+    step: 'Langkah {{step, number}}: {{content}}',
+    scan_qr_code: 'Imbas kod QR ini',
+    scan_qr_code_description:
+      'Imbas kod QR berikut dengan aplikasi pengesah anda, seperti Google Authenticator, Duo Mobile atau Authy.',
+    qr_code_not_available: 'Tidak dapat mengimbas kod QR?',
+    copy_and_paste_key: 'Salin dan tampal kunci',
+    copy_and_paste_key_description:
+      'Salin dan tampal kunci berikut ke dalam aplikasi pengesah anda, seperti Google Authenticator, Duo Mobile atau Authy.',
+    want_to_scan_qr_code: 'Mahu mengimbas kod QR?',
+    enter_one_time_code: 'Masukkan kod sekali guna',
+    enter_one_time_code_link_description:
+      'Masukkan kod pengesahan 6 digit yang dijana oleh aplikasi pengesah.',
+    enter_one_time_code_description:
+      'Pengesahan 2 langkah telah diaktifkan untuk akaun ini. Sila masukkan kod sekali guna yang dipaparkan dalam aplikasi pengesah yang dipautkan.',
+    enter_email_verification_code: 'Masukkan kod pengesahan e-mel',
+    enter_email_verification_code_description:
+      'Pengesahan 2 langkah telah diaktifkan untuk akaun ini. Sila masukkan kod pengesahan e-mel yang dihantar ke {{identifier}}.',
+    enter_phone_verification_code: 'Masukkan kod pengesahan SMS',
+    enter_phone_verification_code_description:
+      'Pengesahan 2 langkah telah diaktifkan untuk akaun ini. Sila masukkan kod pengesahan SMS yang dihantar ke {{identifier}}.',
+    link_another_mfa_factor: 'Tukar kepada kaedah lain',
+    save_backup_code: 'Simpan kod sandaran anda',
+    save_backup_code_description:
+      'Anda boleh menggunakan salah satu kod sandaran ini untuk mengakses akaun jika menghadapi masalah dengan kaedah pengesahan 2 langkah yang lain. Setiap kod hanya boleh digunakan sekali.',
+    backup_code_hint: 'Pastikan anda menyalin dan menyimpannya di tempat yang selamat.',
+    new_backup_codes_generated:
+      'Kod sandaran baharu telah menggantikan kod lama anda. Simpannya di tempat yang selamat secepat mungkin.',
+    enter_a_backup_code: 'Masukkan kod sandaran',
+    enter_backup_code_description:
+      'Masukkan kod sandaran yang anda simpan semasa pengesahan 2 langkah mula diaktifkan.',
+    create_a_passkey: 'Cipta kunci laluan',
+    create_passkey_description:
+      'Daftarkan kunci laluan anda menggunakan biometrik peranti, kunci keselamatan (contohnya, YubiKey) atau kaedah lain yang tersedia.',
+    try_another_verification_method: 'Cuba kaedah pengesahan lain',
+    verify_via_passkey: 'Sahkan dengan kunci laluan',
+    verify_via_passkey_description:
+      'Gunakan kunci laluan untuk pengesahan melalui kata laluan atau biometrik peranti, imbasan kod QR atau kunci keselamatan USB seperti YubiKey.',
+    trust_this_device_title: 'Percayai peranti ini',
+    trust_this_device_description:
+      'Anda boleh melangkau pengesahan MFA pada peranti ini semasa log masuk pada masa akan datang.',
+    trust_this_device_one: 'Percayai peranti ini selama {{count}} hari',
+    trust_this_device_two: 'Percayai peranti ini selama {{count}} hari',
+    trust_this_device_few: 'Percayai peranti ini selama {{count}} hari',
+    trust_this_device_many: 'Percayai peranti ini selama {{count}} hari',
+    trust_this_device_other: 'Percayai peranti ini selama {{count}} hari',
+    secret_key_copied: 'Kunci rahsia disalin.',
+    backup_code_copied: 'Kod sandaran disalin.',
+    webauthn_not_ready: 'WebAuthn belum sedia. Sila cuba lagi kemudian.',
+    webauthn_not_supported: 'WebAuthn tidak disokong dalam pelayar ini.',
+    webauthn_failed_to_create: 'Gagal mencipta. Sila cuba lagi.',
+    webauthn_failed_to_verify: 'Pengesahan gagal. Sila cuba lagi.',
+  },
+  development_tenant: {
+    notification: 'Anda dalam mod pembangunan',
+  },
+  user_scopes: {
+    descriptions: {
+      custom_data: 'Data tersuai anda',
+      email: 'Alamat e-mel anda',
+      phone: 'Nombor telefon anda',
+      profile: 'Nama, nama pengguna, avatar dan maklumat profil anda yang lain',
+      roles: 'Peranan anda',
+      identities: 'Akaun sosial anda yang dipautkan',
+      'urn:logto:scope:organizations': 'Maklumat organisasi anda',
+      'urn:logto:scope:organization_roles': 'Peranan anda dalam organisasi',
+      address: 'Alamat anda',
+      'urn:logto:scope:sessions': 'Sesi aktif anda',
+      'urn:logto:scope:trusted_devices': 'Peranti anda yang dipercayai',
+      'urn:logto:scope:personal_access_tokens': 'Token akses peribadi anda',
+    },
+  },
+  profile: {
+    name: 'Nama',
+    avatar: 'Avatar',
+    givenName: 'Nama pertama',
+    familyName: 'Nama keluarga',
+    middleName: 'Nama tengah',
+    fullname: 'Nama penuh',
+    nickname: 'Nama panggilan',
+    preferredUsername: 'Nama pengguna pilihan',
+    profile: 'Profil',
+    website: 'Laman web',
+    gender: 'Jantina',
+    birthdate: 'Tarikh lahir',
+    zoneinfo: 'Zon waktu',
+    locale: 'Bahasa dan wilayah',
+    address: {
+      formatted: 'Alamat',
+      streetAddress: 'Alamat jalan',
+      locality: 'Bandar',
+      region: 'Negeri/Wilayah',
+      postalCode: 'Poskod',
+      country: 'Negara',
+    },
+    gender_options: {
+      female: 'Perempuan',
+      male: 'Lelaki',
+      prefer_not_to_say: 'Tidak mahu nyatakan',
+    },
+    checkbox_value: {
+      checked: 'Ya',
+      unchecked: 'Tidak',
+    },
+    avatar_upload: {
+      upload: 'Muat naik',
+      remove: 'Buang',
+      uploading: 'Sedang memuat naik...',
+      hint: 'Nisbah saiz yang disyorkan ialah 1:1, sehingga {{limit}}.',
+      error_file_type: 'Jenis fail mestilah {{extensions}}.',
+      error_file_size: 'Saiz fail tidak boleh melebihi {{limit}}.',
+      error_storage_not_configured: 'Foto anda tidak dapat dimuat naik. Sila cuba lagi kemudian.',
+      error_upload: 'Foto gagal dimuat naik. Sila cuba lagi.',
+      error_save: 'Foto anda gagal disimpan. Sila cuba lagi.',
+      crop_title: 'Pangkas foto anda',
+      zoom: 'Zum',
+      error_crop: 'Imej gagal dipangkas. Sila cuba lagi.',
+    },
+  },
+  account_center: {
+    home: {
+      title: 'Halaman tidak ditemui',
+      description: 'Halaman ini tidak tersedia.',
+    },
+    page: {
+      title: 'Akaun',
+      security_title: 'Keselamatan',
+      security_description: 'Ubah tetapan akaun anda di sini untuk memastikan keselamatan akaun.',
+      profile_title: 'Maklumat peribadi',
+      profile_description: 'Ubah maklumat peribadi anda di sini.',
+      sidebar_personal_info: 'Maklumat peribadi',
+      sidebar_security: 'Keselamatan',
+      sidebar_sessions: 'Sesi',
+      support: 'Sokongan',
+      user_menu: 'Menu pengguna',
+      sign_out: 'Log keluar',
+    },
+    verification: {
+      error_send_failed: 'Kod pengesahan gagal dihantar. Sila cuba lagi kemudian.',
+      error_invalid_code: 'Kod pengesahan tidak sah atau telah tamat tempoh.',
+      error_verify_failed: 'Pengesahan gagal. Sila masukkan kod semula.',
+      step_up_not_completed:
+        'Pengesahan identiti tidak diselesaikan. Tiada perubahan dibuat pada akaun anda.',
+    },
+    email: {
+      title: 'Pautkan e-mel',
+      description: 'Pautkan e-mel anda untuk log masuk atau membantu memulihkan akaun.',
+      verification_title: 'Masukkan kod pengesahan e-mel',
+      verification_description: 'Kod pengesahan telah dihantar ke e-mel anda {{email_address}}.',
+      success: 'E-mel utama berjaya dipautkan.',
+    },
+    phone: {
+      title: 'Pautkan nombor telefon',
+      description: 'Pautkan nombor telefon anda untuk log masuk atau membantu memulihkan akaun.',
+      verification_title: 'Masukkan kod pengesahan SMS',
+      verification_description:
+        'Kod pengesahan telah dihantar ke nombor telefon anda {{phone_number}}.',
+      success: 'Nombor telefon utama berjaya dipautkan.',
+    },
+    username: {
+      title: 'Tetapkan nama pengguna',
+      description: 'Nama pengguna hanya boleh mengandungi huruf, nombor dan garis bawah.',
+      policy_description: '{{requirements}}',
+      success: 'Nama pengguna berjaya dikemas kini.',
+    },
+    security: {
+      add: 'Tambah',
+      change: 'Tukar',
+      remove: 'Buang',
+      not_set: 'Belum ditetapkan',
+      social_sign_in: 'Log masuk sosial',
+      social_not_linked: 'Belum dipautkan',
+      email_phone: 'E-mel / Telefon',
+      email: 'E-mel',
+      phone: 'Telefon',
+      password: 'Kata laluan',
+      configured: 'Dikonfigurasi',
+      not_configured: 'Belum dikonfigurasi',
+      two_step_verification: 'Pengesahan 2 langkah',
+      authenticator_app: 'Aplikasi pengesah',
+      passkeys: 'Kunci laluan',
+      backup_codes: 'Kod sandaran',
+      email_verification_code: 'Kod pengesahan e-mel',
+      phone_verification_code: 'Kod pengesahan telefon',
+      passkeys_count_one: '{{count}} kunci laluan',
+      passkeys_count_other: '{{count}} kunci laluan',
+      backup_codes_count_one: '{{count}} kod berbaki',
+      backup_codes_count_other: '{{count}} kod berbaki',
+      view: 'Lihat',
+      manage: 'Urus',
+      turn_on_2_step_verification_description:
+        'Tambah lapisan keselamatan tambahan. Anda akan diminta melengkapkan langkah pengesahan kedua semasa log masuk.',
+      two_step_verification_incomplete_description:
+        'Pengesahan 2 langkah telah dihidupkan, tetapi belum aktif.',
+      two_step_verification_off_description:
+        'Pilihan pengesahan 2 langkah anda dimatikan. Pengesahan tambahan mungkin masih diperlukan mengikut dasar keselamatan.',
+      turn_off_2_step_verification: 'Matikan pengesahan 2 langkah',
+      turn_off_2_step_verification_description:
+        'Mematikan pengesahan 2 langkah akan membuang lapisan perlindungan tambahan daripada akaun anda semasa log masuk. Adakah anda pasti mahu meneruskan?',
+      disable_2_step_verification: 'Nyahaktifkan',
+      no_verification_method_warning:
+        'Persediaan belum lengkap. Tambah kaedah pengesahan di bawah untuk melengkapkan persediaan pengesahan 2 langkah.',
+      two_step_verification_load_failed:
+        'Tetapan pengesahan 2 langkah gagal dimuatkan. Sila cuba lagi.',
+      two_step_verification_retry: 'Cuba lagi',
+      passkey_sign_in_prompt: 'Minta persediaan kunci laluan',
+      passkey_sign_in_prompt_description:
+        'Apabila dihidupkan, anda akan diminta menyediakan kunci laluan untuk log masuk dengan lebih pantas dan selamat.',
+      account_removal: 'Pemadaman akaun',
+      delete_your_account: 'Padam akaun anda',
+      delete_account: 'Padam akaun',
+      remove_username_confirmation_title: 'Buang nama pengguna',
+      remove_username_confirmation_description:
+        'Selepas dibuang, anda tidak lagi boleh log masuk dengan nama pengguna ini. Adakah anda pasti mahu meneruskan?',
+      remove_email_confirmation_title: 'Buang alamat e-mel',
+      remove_email_confirmation_description:
+        'Selepas dibuang, anda tidak lagi boleh log masuk dengan alamat e-mel ini. Adakah anda pasti mahu meneruskan?',
+      remove_phone_confirmation_title: 'Buang nombor telefon',
+      remove_phone_confirmation_description:
+        'Selepas dibuang, anda tidak lagi boleh log masuk dengan nombor telefon ini. Adakah anda pasti mahu meneruskan?',
+      email_removed: 'Alamat e-mel berjaya dibuang.',
+      phone_removed: 'Nombor telefon berjaya dibuang.',
+      username_removed: 'Nama pengguna berjaya dibuang.',
+      trusted_devices: {
+        title: 'Peranti yang dipercayai untuk MFA',
+        current_device: 'Peranti semasa',
+        expires_on: 'Tamat tempoh pada {{date}}',
+        unknown_location: 'Lokasi tidak diketahui',
+        remove: 'Buang',
+        removed: 'Peranti yang dipercayai berjaya dibuang.',
+        loading: 'Sedang memuatkan...',
+        empty: 'Tiada peranti yang dipercayai.',
+        load_failed: 'Peranti yang dipercayai gagal dimuatkan. Sila cuba lagi.',
+        retry: 'Cuba lagi',
+        remove_confirmation_title: 'Buang peranti yang dipercayai?',
+        remove_confirmation_description:
+          'Anda perlu melengkapkan MFA semula pada peranti ini apabila log masuk seterusnya. Sesi semasa anda akan kekal aktif.',
+      },
+      personal_access_tokens: {
+        title: 'Token akses peribadi',
+        description:
+          'Gunakan token akses peribadi untuk pengesahan dengan API bagi pihak anda. Token kekal aktif sehingga tamat tempoh atau anda membatalkannya, walaupun anda log keluar atau menukar kata laluan.',
+        create: 'Cipta token baharu',
+        created_at: 'Dicipta pada {{date}}',
+        expires_on: 'Tamat tempoh pada {{date}}',
+        expired_on: 'Telah tamat tempoh pada {{date}}',
+        expired: 'Tamat tempoh',
+        never_expires: 'Tidak akan tamat tempoh',
+        never_expires_warning:
+          'Token ini tiada tarikh tamat tempoh. Untuk keselamatan yang lebih baik, cipta token baharu dengan tarikh tamat tempoh dan batalkan token ini.',
+        rename: 'Namakan semula',
+        revoke: 'Batalkan',
+        loading: 'Sedang memuatkan...',
+        empty: 'Tiada token akses peribadi.',
+        load_failed: 'Token akses peribadi gagal dimuatkan. Sila cuba lagi.',
+        retry: 'Cuba lagi',
+        create_modal_title: 'Cipta token akses peribadi',
+        create_modal_description:
+          'Berikan nama yang jelas kepada token anda dan pilih tempoh sahnya.',
+        token_name: 'Nama token',
+        token_name_placeholder: 'Token saya',
+        expiration: 'Tempoh sah',
+        expiration_days: '{{count}} hari',
+        created_modal_title: 'Token akses peribadi dicipta',
+        show_once_warning:
+          'Anda tidak akan dapat melihat token ini lagi. Salin sekarang dan simpan di tempat yang selamat.',
+        copied: 'Token akses peribadi disalin.',
+        rename_modal_title: 'Namakan semula token akses peribadi',
+        rename_modal_description: 'Masukkan nama baharu untuk token akses peribadi ini.',
+        renamed: 'Token akses peribadi berjaya dinamakan semula.',
+        revoke_confirmation_title: 'Batalkan token akses peribadi?',
+        revoke_confirmation_description:
+          'Mana-mana aplikasi atau skrip yang menggunakan "{{name}}" akan kehilangan akses serta-merta. Adakah anda pasti mahu meneruskan?',
+        revoked: 'Token akses peribadi berjaya dibatalkan.',
+      },
+    },
+    social: {
+      linked: '{{connector}} berjaya dipautkan.',
+      removed: '{{connector}} berjaya dibuang.',
+      not_enabled:
+        'Kaedah log masuk sosial ini tidak diaktifkan. Sila hubungi pentadbir anda untuk mendapatkan bantuan.',
+      remove_confirmation_title: 'Buang akaun sosial',
+      remove_confirmation_description:
+        'Jika anda membuang {{connector}}, anda mungkin tidak dapat log masuk dengannya sehingga anda menambahkannya semula.',
+    },
+    password: {
+      title: 'Tetapkan kata laluan',
+      description: 'Cipta kata laluan baharu untuk melindungi akaun anda.',
+      success: 'Kata laluan berjaya dikemas kini.',
+    },
+    code_verification: {
+      send: 'Hantar kod pengesahan',
+      resend: 'Belum terima? <a>Hantar semula kod pengesahan</a>',
+      resend_countdown: 'Belum terima? Hantar semula selepas {{seconds}} saat',
+    },
+    email_verification: {
+      email_label: 'Alamat e-mel',
+    },
+    phone_verification: {
+      phone_label: 'Nombor telefon',
+    },
+    mfa: {
+      totp_already_added:
+        'Anda telah menambah aplikasi pengesah. Sila buang aplikasi sedia ada dahulu.',
+      totp_not_enabled:
+        'OTP aplikasi pengesah tidak diaktifkan. Sila hubungi pentadbir anda untuk mendapatkan bantuan.',
+      backup_code_already_added:
+        'Anda sudah mempunyai kod sandaran yang aktif. Sila guna atau buangnya sebelum menjana kod baharu.',
+      backup_code_not_enabled:
+        'Kod sandaran tidak diaktifkan. Sila hubungi pentadbir anda untuk mendapatkan bantuan.',
+      backup_code_requires_other_mfa:
+        'Anda perlu menyediakan kaedah MFA lain dahulu sebelum menggunakan kod sandaran.',
+      passkey_not_enabled:
+        'Kunci laluan tidak diaktifkan. Sila hubungi pentadbir anda untuk mendapatkan bantuan.',
+      passkey_already_registered:
+        'Kunci laluan ini telah didaftarkan pada akaun anda. Sila gunakan pengesah lain.',
+    },
+    update_success: {
+      default: {
+        title: 'Kemas kini berjaya',
+        description: 'Perubahan anda berjaya disimpan.',
+      },
+      email: {
+        title: 'Alamat e-mel dikemas kini!',
+        description: 'Alamat e-mel akaun anda berjaya ditukar.',
+      },
+      phone: {
+        title: 'Nombor telefon dikemas kini!',
+        description: 'Nombor telefon akaun anda berjaya ditukar.',
+      },
+      username: {
+        title: 'Nama pengguna dikemas kini!',
+        description: 'Nama pengguna akaun anda berjaya ditukar.',
+      },
+      password: {
+        title: 'Kata laluan dikemas kini!',
+        description: 'Kata laluan akaun anda berjaya ditukar.',
+      },
+      totp: {
+        title: 'Aplikasi pengesah ditambah!',
+        description: 'Aplikasi pengesah anda berjaya dipautkan ke akaun anda.',
+      },
+      totp_replaced: {
+        title: 'Aplikasi pengesah digantikan!',
+        description: 'Aplikasi pengesah anda berjaya digantikan.',
+      },
+      backup_code: {
+        title: 'Kod sandaran dijana!',
+        description: 'Kod sandaran anda telah disimpan. Simpannya di tempat yang selamat.',
+      },
+      passkey: {
+        title: 'Kunci laluan ditambah!',
+        description: 'Kunci laluan anda berjaya dipautkan ke akaun anda.',
+      },
+      social: {
+        title: 'Akaun sosial dipautkan!',
+        description: 'Akaun sosial anda berjaya dipautkan.',
+      },
+    },
+    backup_code: {
+      title: 'Kod sandaran',
+      description:
+        'Anda boleh menggunakan salah satu kod sandaran ini untuk mengakses akaun jika menghadapi masalah dengan kaedah pengesahan 2 langkah yang lain. Setiap kod hanya boleh digunakan sekali.',
+      copy_hint: 'Pastikan anda menyalin dan menyimpannya di tempat yang selamat.',
+      generate_new_title: 'Jana kod sandaran baharu',
+      generate_new: 'Jana kod sandaran baharu',
+    },
+    passkey: {
+      title: 'Kunci laluan',
+      added: 'Ditambah: {{date}}',
+      last_used: 'Kali terakhir digunakan: {{date}}',
+      never_used: 'Belum pernah',
+      unnamed: 'Kunci laluan tanpa nama',
+      renamed: 'Kunci laluan berjaya dinamakan semula.',
+      deleted: 'Kunci laluan berjaya dibuang.',
+      add_another_title: 'Tambah kunci laluan lain',
+      add_another_description:
+        'Daftarkan kunci laluan anda menggunakan biometrik peranti, kunci keselamatan (contohnya, YubiKey) atau kaedah lain yang tersedia.',
+      add_passkey: 'Tambah kunci laluan',
+      delete_confirmation_title: 'Buang kunci laluan anda',
+      delete_confirmation_description:
+        'Jika anda membuang kunci laluan ini, anda tidak akan dapat menggunakannya untuk pengesahan.',
+      rename_passkey: 'Namakan semula kunci laluan',
+      rename_description: 'Masukkan nama baharu untuk kunci laluan ini.',
+      name_this_passkey: 'Namakan kunci laluan peranti ini',
+      name_passkey_description:
+        'Anda berjaya mengesahkan peranti ini untuk pengesahan 2 langkah. Sesuaikan namanya supaya mudah dikenal pasti jika anda mempunyai beberapa kunci.',
+      name_input_label: 'Nama',
+    },
+    sessions: {
+      page_title: 'Sesi',
+      page_description: 'Urus sesi aktif anda dan aplikasi pihak ketiga yang dibenarkan.',
+      title: 'Sesi',
+      current_session: 'Sesi semasa',
+      signed_in_at: 'Log masuk pada {{date}}',
+      revoke_session: 'Log keluar',
+      revoke_session_title: 'Log keluar daripada sesi',
+      revoke_session_description:
+        'Ini akan melog keluar sesi dan membatalkan semua akses yang berkaitan. Adakah anda pasti mahu meneruskan?',
+      no_other_sessions: 'Tiada sesi aktif yang lain.',
+      loading: 'Sedang memuatkan...',
+      third_party_apps_title: 'Aplikasi pihak ketiga',
+      no_third_party_apps: 'Tiada aplikasi pihak ketiga yang dibenarkan.',
+      third_party_apps_load_failed: 'Aplikasi pihak ketiga gagal dimuatkan. Sila cuba lagi.',
+      granted_at: 'Dibenarkan pada {{date}}',
+      dynamic_app: 'Aplikasi dinamik',
+      client_id: 'ID klien: {{clientId}}',
+      revoke_grant: 'Buang',
+      revoke_grant_title: 'Buang akses aplikasi pihak ketiga',
+      revoke_grant_description:
+        'Ini akan membatalkan akses yang diberikan kepada aplikasi ini. Token akses yang telah dikeluarkan mungkin kekal sah sehingga tamat tempoh. Adakah anda pasti mahu meneruskan?',
+      revoke_grant_failed: 'Sesetengah kebenaran gagal dibatalkan. Sila cuba lagi.',
+    },
+  },
+  passkey_sign_in: {
+    setup_page: {
+      title: 'Mudahkan log masuk anda',
+      subtitle: 'Cipta kunci laluan',
+      description:
+        'Daftarkan kunci laluan anda menggunakan biometrik peranti, kunci keselamatan seperti YubiKey atau kaedah lain yang tersedia.',
+    },
+    trigger_conditional_ui_failed: 'Isian automatik kunci laluan gagal dimulakan.',
+  },
+  step_up: {
+    verify_your_identity: 'Sahkan identiti anda',
+    choose_method_description:
+      'Untuk meneruskan, sahkan bahawa ini anda dengan salah satu kaedah berikut.',
+    password: 'Kata laluan',
+    password_description: 'Masukkan kata laluan akaun anda',
+    enter_password_description: 'Masukkan kata laluan akaun anda untuk meneruskan.',
+    enter_verification_code_description: 'Masukkan kod pengesahan yang dihantar ke {{identifier}}.',
+    subject_proof_description:
+      'Untuk meneruskan, sahkan bahawa ini anda melalui akaun yang dipautkan ke akaun anda. Kemudian anda boleh menyediakan kaedah pengesahan.',
+    subject_mismatch: 'Akaun tidak sepadan',
+    subject_mismatch_description:
+      'Akaun yang anda gunakan tidak dipautkan ke akaun anda. Gunakan akaun yang dipautkan dan tukar akaun pada penyedia jika perlu.',
+    no_method_available: 'Tiada kaedah pengesahan tersedia',
+    no_method_available_description:
+      'Akaun anda tiada kaedah yang boleh melengkapkan pengesahan ini. Sila hubungi pentadbir anda untuk mendapatkan bantuan.',
+  },
+} as const;

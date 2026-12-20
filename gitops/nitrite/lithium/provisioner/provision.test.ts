@@ -32,6 +32,11 @@ import {
   ensureSecret,
   main,
   reconcile,
+  signInPolicyFromEnv,
+  testAccountFromEnv,
+  logtoI18nFromEnv,
+  deepMerge,
+  TEST_ACCOUNT_NAME,
 } from './provision';
 
 // zinc's app ON (staging); the ZINC_APP=off tests use WANT_NO_ZINC
@@ -72,6 +77,10 @@ class FakeLogto {
     customCss: null,
   };
   appSie: Record<string, any> = {};
+  users: any[] = [];
+  userRoles: Record<string, any[]> = {};
+  phrases: Record<string, any> = {};
+  emailTemplates: any[] = [];
   calls: Call[] = [];
   m2m = { id: 'bootstrapm2m', secret: 'boot-secret' };
 
@@ -198,6 +207,38 @@ class FakeLogto {
       if (method === 'GET') return this.appSie[m[1]] ? json(this.appSie[m[1]]) : json({ code: 'entity.not_exists_with_id' }, 404);
       this.appSie[m[1]] = { applicationId: m[1], color: {}, branding: {}, ...body };
       return json(this.appSie[m[1]], 201);
+    }
+    if (path === '/users' && method === 'GET') {
+      // only the exact primary-email search the provisioner uses (Logto: case-insensitive)
+      expect(u.searchParams.get('mode.primaryEmail')).toBe('exact');
+      const want = String(u.searchParams.get('search.primaryEmail')).toLowerCase();
+      return json(this.users.filter((x) => String(x.primaryEmail).toLowerCase() === want));
+    }
+    if (path === '/users' && method === 'POST') {
+      const x = { id: nid(), customData: {}, ...body };
+      this.users.push(x);
+      return json(x, 200);
+    }
+    if ((m = path.match(/^\/users\/([^/]+)\/roles$/)) && method === 'GET') return json(this.userRoles[m[1]] ?? []);
+    if ((m = path.match(/^\/custom-phrases\/([^/]+)$/))) {
+      // Logto validates the tag against its own list: Malay is ms-MY, never ms
+      if (!['en', 'ms-MY', 'zh-CN'].includes(m[1])) return json({ code: 'guard.invalid_input' }, 400);
+      if (method === 'GET') return this.phrases[m[1]] ? json({ languageTag: m[1], translation: this.phrases[m[1]] }) : json({ code: 'entity.not_found' }, 404);
+      this.phrases[m[1]] = body;
+      return json({ languageTag: m[1], translation: body });
+    }
+    if (path === '/email-templates' && method === 'GET') return json(this.emailTemplates);
+    if (path === '/email-templates' && method === 'PUT') {
+      for (const t of body.templates) {
+        this.emailTemplates = this.emailTemplates.filter((x) => !(x.languageTag === t.languageTag && x.templateType === t.templateType));
+        this.emailTemplates.push({ id: nid(), ...t });
+      }
+      return json(body.templates);
+    }
+    if ((m = path.match(/^\/users\/([^/]+)\/custom-data$/)) && method === 'PATCH') {
+      const x = this.users.find((y) => y.id === m![1]);
+      x.customData = body.customData;
+      return json(x.customData);
     }
     if ((m = path.match(/^\/configs\/jwt-customizer\/([a-z-]+)$/))) {
       if (method === 'GET') return this.jwt[m[1]] ? json(this.jwt[m[1]]) : json({ code: 'entity.not_found' }, 404);
@@ -1436,5 +1477,178 @@ describe('ZINC_APP (staging on, prod off until the owner approves the batch)', (
     expect(zincAppFromEnv({ ZINC_APP: 'off' })).toBe(false);
     expect(zincAppFromEnv({ ZINC_APP: 'on' })).toBe(true);
     expect(() => zincAppFromEnv({ ZINC_APP: 'yes' })).toThrow(/ZINC_APP must be on or off/);
+  });
+});
+
+describe('SIGN_IN_POLICY=code (staging: every sign-in is an email code or Google)', () => {
+  const KEY = { accessKeyId: 'AKIAEXAMPLEKEY000001', secretAccessKey: 'ses-secret-value-0001', region: 'ap-southeast-1', from: 'noreply@snatcherseal.com', fromName: 'SnatcherSeal' };
+  const CODE = desired('https://api.snatcherseal.com', 'https://snatcherseal.com', 'SignInAndRegister', KEY, { signInPolicy: 'code' });
+  const run = (f: FakeLogto, want = CODE) => reconcile(new Logto('http://l', 'mgmt-token', f.fetch as any), want, () => {});
+
+  test('parsing: default password, only password/code accepted', () => {
+    expect(signInPolicyFromEnv({})).toBe('password');
+    expect(signInPolicyFromEnv({ SIGN_IN_POLICY: 'code' })).toBe('code');
+    expect(() => signInPolicyFromEnv({ SIGN_IN_POLICY: 'otp' })).toThrow(/SIGN_IN_POLICY must be one of/);
+  });
+
+  test('code needs a required email (EMAIL=ses|smtp): off or connector-only is refused', () => {
+    expect(() => desired('https://api.snatcherseal.com', 'https://snatcherseal.com', 'SignIn', null, { signInPolicy: 'code' })).toThrow(/SIGN_IN_POLICY=code needs EMAIL/);
+    expect(() => desired('https://api.snatcherseal.com', 'https://snatcherseal.com', 'SignIn', { ...KEY, enforce: false } as any, { signInPolicy: 'code' })).toThrow(/SIGN_IN_POLICY=code needs EMAIL/);
+  });
+
+  test('sign-in is email code only (no password anywhere), sign-up is email + code', async () => {
+    const f = new FakeLogto();
+    await run(f);
+    expect(f.sie.signIn.methods).toEqual([{ identifier: 'email', password: false, verificationCode: true, isPasswordPrimary: false }]);
+    expect(f.sie.signUp).toEqual({ identifiers: ['email'], password: false, verify: true, secondaryIdentifiers: [] });
+    expect(f.sie.forgotPasswordMethods).toEqual([]);
+    f.calls = [];
+    await run(f);
+    expect(f.writes()).toEqual([]); // idempotent
+  });
+
+  test('switching an env from password to code changes only the methods (after a test send)', async () => {
+    const f = new FakeLogto();
+    await run(f, desired('https://api.snatcherseal.com', 'https://snatcherseal.com', 'SignInAndRegister', KEY));
+    expect(f.sie.signIn.methods.map((m: any) => m.identifier)).toEqual(['username', 'email']);
+    f.calls = [];
+    await run(f);
+    expect(f.writes().map((x) => `${x.method} ${x.path}`)).toEqual(['POST /connectors/aws-ses-mail/test', 'PATCH /sign-in-exp']);
+    expect(Object.keys(f.writes()[1]!.body).sort()).toEqual(['forgotPasswordMethods', 'signIn', 'signUp']);
+  });
+});
+
+describe('TEST_ACCOUNT_* (the one audit / app-store review account)', () => {
+  const T = { email: 'audit@snatcherseal.com' };
+  const KEY = { accessKeyId: 'AKIAEXAMPLEKEY000001', secretAccessKey: 'ses-secret-value-0001', region: 'ap-southeast-1', from: 'noreply@snatcherseal.com', fromName: 'SnatcherSeal' };
+  const ON = desired('https://api.snatcherseal.com', 'https://snatcherseal.com', 'SignIn', KEY, { testAccount: T, signInPolicy: 'code' });
+
+  test('needs SIGN_IN_POLICY=code (the code-only user would be asked for a username and locked out)', () => {
+    expect(() => desired('https://api.snatcherseal.com', 'https://snatcherseal.com', 'SignIn', KEY, { testAccount: T })).toThrow(/needs SIGN_IN_POLICY=code/);
+  });
+  const run = (f: FakeLogto, want = ON) => reconcile(new Logto('http://l', 'mgmt-token', f.fetch as any), want, () => {});
+
+  test('parsing: both or neither, the address must be on the domain', () => {
+    expect(testAccountFromEnv({})).toBeNull();
+    expect(testAccountFromEnv({ TEST_ACCOUNT_EMAIL: ' Audit@SnatcherSeal.com ', TEST_ACCOUNT_DOMAIN: 'snatcherseal.com' })).toEqual(T);
+    expect(() => testAccountFromEnv({ TEST_ACCOUNT_EMAIL: 'audit@snatcherseal.com' })).toThrow(/set together/);
+    expect(() => testAccountFromEnv({ TEST_ACCOUNT_DOMAIN: 'snatcherseal.com' })).toThrow(/set together/);
+    expect(() => testAccountFromEnv({ TEST_ACCOUNT_EMAIL: 'audit@gmail.com', TEST_ACCOUNT_DOMAIN: 'snatcherseal.com' })).toThrow(/on TEST_ACCOUNT_DOMAIN/);
+    expect(() => testAccountFromEnv({ TEST_ACCOUNT_EMAIL: 'audit@evil-snatcherseal.com', TEST_ACCOUNT_DOMAIN: 'snatcherseal.com' })).toThrow(/on TEST_ACCOUNT_DOMAIN/);
+  });
+
+  test('off (default): no user is read or written', async () => {
+    const f = new FakeLogto();
+    await run(f, WANT);
+    expect(f.calls.some((c) => c.path.startsWith('/users'))).toBe(false);
+  });
+
+  test('fresh: creates the user, flags it, no roles; a rerun writes nothing', async () => {
+    const f = new FakeLogto();
+    await run(f);
+    expect(f.users).toHaveLength(1);
+    expect(f.users[0]).toMatchObject({ primaryEmail: 'audit@snatcherseal.com', name: TEST_ACCOUNT_NAME, customData: { testAccount: true } });
+    f.calls = [];
+    await run(f);
+    expect(f.writes()).toEqual([]);
+  });
+
+  test('adopts an existing user (any case), keeps its other custom data', async () => {
+    const f = new FakeLogto();
+    f.users.push({ id: 'u1', primaryEmail: 'AUDIT@snatcherseal.com', customData: { note: 'kept' } });
+    await run(f);
+    expect(f.users).toHaveLength(1);
+    expect(f.users[0].customData).toEqual({ note: 'kept', testAccount: true });
+  });
+
+  test('refuses a test account user that holds any role (never admin or staff)', async () => {
+    const f = new FakeLogto();
+    f.users.push({ id: 'u1', primaryEmail: 'audit@snatcherseal.com', customData: {} });
+    f.userRoles.u1 = [{ id: 'r', name: 'admin' }];
+    await expect(run(f)).rejects.toThrow(/holds 1 role\(s\)/);
+    expect(f.users[0].customData).toEqual({});
+  });
+});
+
+describe('LOGTO_I18N (Malay sign-in pages + localized emails)', () => {
+  const KEY = { accessKeyId: 'AKIAEXAMPLEKEY000001', secretAccessKey: 'ses-secret-value-0001', region: 'ap-southeast-1', from: 'noreply@snatcherseal.com', fromName: 'SnatcherSeal' };
+  const ON = desired('https://api.snatcherseal.com', 'https://snatcherseal.com', 'SignIn', KEY, { i18n: true });
+  const run = (f: FakeLogto, want = ON) => reconcile(new Logto('http://l', 'mgmt-token', f.fetch as any), want, () => {});
+
+  test('parsing: default off, only on/off', () => {
+    expect(logtoI18nFromEnv({})).toBe(false);
+    expect(logtoI18nFromEnv({ LOGTO_I18N: 'on' })).toBe(true);
+    expect(() => logtoI18nFromEnv({ LOGTO_I18N: 'yes' })).toThrow(/LOGTO_I18N must be on or off/);
+  });
+
+  test('off (default): phrases and email templates are never read', async () => {
+    const f = new FakeLogto();
+    await run(f, WANT);
+    expect(f.calls.some((c) => c.path.startsWith('/custom-phrases') || c.path.startsWith('/email-templates'))).toBe(false);
+  });
+
+  test('on: Malay phrases (ms-MY) + 27 email templates; the connector fallback is the new English look; a rerun writes nothing', async () => {
+    const f = new FakeLogto();
+    await run(f);
+    expect(Object.keys(f.phrases)).toEqual(['ms-MY']);
+    expect(f.emailTemplates).toHaveLength(27);
+    expect(new Set(f.emailTemplates.map((t) => t.languageTag))).toEqual(new Set(['en', 'ms-MY', 'zh-CN']));
+    const en = f.emailTemplates.find((t) => t.languageTag === 'en' && t.templateType === 'SignIn');
+    const conn = f.connectors[0].config.templates.find((t: any) => t.usageType === 'SignIn');
+    expect(conn.content).toBe(en.details.content);
+    f.calls = [];
+    await run(f);
+    expect(f.writes()).toEqual([]);
+  });
+
+  test('phrases set elsewhere (console) stay; ours win on the same key', async () => {
+    const f = new FakeLogto();
+    f.phrases['ms-MY'] = { custom_only: 'kept', action: { sign_in: 'lama' } };
+    await run(f);
+    expect(f.phrases['ms-MY'].custom_only).toBe('kept');
+    expect(f.phrases['ms-MY'].action.sign_in).not.toBe('lama');
+  });
+
+  test('templates provisioned before (i18n off, the old look) are REPLACED when i18n turns on', async () => {
+    const f = new FakeLogto();
+    // today's state: the connector carries the old templates; one stale per-language template exists too
+    await run(f, desired('https://api.snatcherseal.com', 'https://snatcherseal.com', 'SignIn', KEY, {}));
+    const oldConn = f.connectors[0].config.templates.find((t: any) => t.usageType === 'SignIn').content;
+    f.emailTemplates = [{ languageTag: 'en', templateType: 'SignIn', details: { subject: 'old', content: oldConn, contentType: 'text/html' } }];
+    await run(f);
+    const want = ON.i18n!.emailTemplates.find((t) => t.languageTag === 'en' && t.templateType === 'SignIn')!;
+    const conn = f.connectors[0].config.templates.find((t: any) => t.usageType === 'SignIn');
+    expect(conn.content).not.toBe(oldConn);
+    expect(conn.content).toBe(want.details.content);
+    const live = f.emailTemplates.filter((t) => t.languageTag === 'en' && t.templateType === 'SignIn');
+    expect(live).toHaveLength(1);
+    expect(live[0].details).toEqual(want.details);
+  });
+
+  test('only a changed email template is written', async () => {
+    const f = new FakeLogto();
+    await run(f);
+    f.emailTemplates[0].details = { ...f.emailTemplates[0].details, subject: 'edited by hand' };
+    f.calls = [];
+    await run(f);
+    const puts = f.writes().filter((x) => x.path === '/email-templates');
+    expect(puts).toHaveLength(1);
+    expect(puts[0]!.body.templates).toHaveLength(1);
+  });
+
+  test('deepMerge: b wins, a-only keys stay, arrays replace', () => {
+    expect(deepMerge({ a: 1, n: { x: 1, y: 2 }, l: [1] }, { n: { y: 3 }, l: [2] })).toEqual({ a: 1, n: { x: 1, y: 3 }, l: [2] });
+  });
+});
+
+describe('TEST_ACCOUNT_*: drift', () => {
+  const KEY = { accessKeyId: 'AKIAEXAMPLEKEY000001', secretAccessKey: 'ses-secret-value-0001', region: 'ap-southeast-1', from: 'noreply@snatcherseal.com', fromName: 'SnatcherSeal' };
+  const ON = desired('https://api.snatcherseal.com', 'https://snatcherseal.com', 'SignIn', KEY, { testAccount: { email: 'audit@snatcherseal.com' }, signInPolicy: 'code' });
+  test('fails when the test user has a password or a linked identity (it signs in by code only)', async () => {
+    for (const extra of [{ hasPassword: true }, { identities: { google: { userId: 'g' } } }]) {
+      const f = new FakeLogto();
+      f.users.push({ id: 'u1', primaryEmail: 'audit@snatcherseal.com', customData: { testAccount: true }, ...extra });
+      await expect(reconcile(new Logto('http://l', 'mgmt-token', f.fetch as any), ON, () => {})).rejects.toThrow(/password or a linked social identity/);
+    }
   });
 });

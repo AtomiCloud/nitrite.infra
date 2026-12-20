@@ -854,6 +854,20 @@ describe.skipIf(!R || !existsSync(join(R ?? '', 'staging')))('rendered envs', ()
     expect({ prod: value('prod'), staging: value('staging') }).toEqual({ prod: undefined, staging: 'light' });
   });
 
+  // code-only sign-in + the audit test user: staging first, prod unchanged until the owner approves.
+  test('SIGN_IN_POLICY + TEST_ACCOUNT_* + LOGTO_I18N: set for the staging provisioner, absent in prod', () => {
+    const env = (e: 'prod' | 'staging') => {
+      const job = rendered(e)
+        .filter((r) => r.app.endsWith('-lithium.yaml'))
+        .flatMap((r) => docsOf(r.text))
+        .find((d: any) => d?.kind === 'Job' && d.metadata.name === 'lithium-provisioner');
+      const list: any[] = job.spec.template.spec.containers[0].env;
+      return Object.fromEntries(['SIGN_IN_POLICY', 'TEST_ACCOUNT_EMAIL', 'TEST_ACCOUNT_DOMAIN', 'LOGTO_I18N'].map((k) => [k, list.find((x) => x.name === k)?.value]));
+    };
+    expect(env('prod')).toEqual({ SIGN_IN_POLICY: undefined, TEST_ACCOUNT_EMAIL: undefined, TEST_ACCOUNT_DOMAIN: undefined, LOGTO_I18N: undefined });
+    expect(env('staging')).toEqual({ SIGN_IN_POLICY: 'code', TEST_ACCOUNT_EMAIL: 'audit@snatcherseal.com', TEST_ACCOUNT_DOMAIN: 'snatcherseal.com', LOGTO_I18N: 'on' });
+  });
+
   test('every namespaced object sits in its env namespace', () => {
     for (const [env, ns] of [['prod', PROD_NS], ['staging', STAGING_NS]] as const) {
       for (const { app, text } of rendered(env)) {

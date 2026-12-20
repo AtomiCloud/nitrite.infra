@@ -22,6 +22,8 @@ configMapGenerator:
   - name: lithium-provisioner
     files:
       - provisioner/provision.ts
+      - provisioner/email-templates.ts # imported by provision.ts
+      - provisioner/phrases-ms.ts # imported by provision.ts
 generatorOptions:
   labels:
     durian.cloud/landscape: raichu
