@@ -23,7 +23,9 @@ const PROD_NS = 'nitrite';
 const STAGING_NS = 'nitrite-staging';
 const SVCS = ['zinc', 'tin', 'helium', 'argon'] as const;
 // Apps that exist in STAGING only (no prod twin yet). Everything else must mirror prod.
-const STAGING_ONLY = ['quote'] as const;
+const STAGING_ONLY = ['quote', 'telemetry'] as const;
+const TELEMETRY_APP = 'nitrite-staging-telemetry';
+const TELEMETRY_NS = 'nitrite-staging-telemetry';
 const prod = appsOf('prod');
 const stagingAll = appsOf('staging');
 const isStagingOnly = (a: any) => (STAGING_ONLY as readonly string[]).includes(a.metadata.name.replace(/^nitrite-(staging-)?/, ''));
@@ -57,7 +59,8 @@ describe('Argo apps: staging mirrors prod', () => {
       expect(JSON.stringify(a.spec)).not.toContain('nitrite-staging');
     }
     for (const a of stagingAll) {
-      expect(a.spec.destination.namespace).toBe(STAGING_NS);
+      // the telemetry collector runs in its own namespace (it only READS nitrite-staging)
+      expect(a.spec.destination.namespace).toBe(a.metadata.name === TELEMETRY_APP ? TELEMETRY_NS : STAGING_NS);
       for (const s of a.spec.sources ?? [a.spec.source]) {
         if (s.path?.startsWith('gitops/nitrite')) expect(s.path).toStartWith('gitops/nitrite-staging/');
         const vf: string[] = s.helm?.valueFiles ?? [];
@@ -816,6 +819,40 @@ describe.skipIf(!R || !existsSync(join(R ?? '', 'staging')))('rendered envs', ()
     expect([s.TEST_ACCOUNT_EMAIL, s.TEST_ACCOUNT_DOMAIN]).toEqual(['audit@snatcherseal.com', 'snatcherseal.com']);
   });
 
+  // Telemetry collector to Primordial (owner ask !A486): STAGING ONLY, reads ONLY nitrite-staging, small.
+  test('telemetry: prod renders no collector; staging collector is pinned, small and scoped to nitrite-staging', () => {
+    expect(rendered('prod').some(({ app, text }) => app.includes('telemetry') || /k8s-monitoring|alloy-operator/.test(text))).toBe(false);
+    const docs = rendered('staging').filter(({ app }) => app === `${TELEMETRY_APP}.yaml`).flatMap(({ text }) => docsOf(text));
+    const alloy = docs.find((d: any) => d?.kind === 'Alloy');
+    expect(alloy.spec.image.tag).toBe('v1.21.3');
+    expect(alloy.spec.controller.type).toBe('deployment');
+    expect(alloy.spec.controller.replicas).toBe(1);
+    expect(alloy.spec.alloy.resources).toEqual({ requests: { cpu: '100m', memory: '256Mi' }, limits: { memory: '512Mi' } });
+    const env = Object.fromEntries(alloy.spec.alloy.extraEnv.map((e: any) => [e.name, e.valueFrom.secretKeyRef]));
+    expect(env.CF_ACCESS_CLIENT_ID).toEqual({ name: 'telemetry-primordial-access', key: 'CF_ACCESS_CLIENT_ID' });
+    expect(env.CF_ACCESS_CLIENT_SECRET).toEqual({ name: 'telemetry-primordial-access', key: 'CF_ACCESS_CLIENT_SECRET' });
+    const cfg: string = docs.find((d: any) => d?.kind === 'ConfigMap' && d.data?.['config.alloy'])!.data['config.alloy'];
+    // only the write-only Primordial host, with the Access headers
+    const hosts = [...new Set([...cfg.matchAll(/(?:url|endpoint)\s*=\s*"(https:\/\/[a-z0-9.-]+)/g)].map((m) => m[1]))];
+    expect(hosts).toEqual(['https://ingest.primordial.atomi.cloud']);
+    expect(cfg).toContain('"CF-Access-Client-Id" = sys.env("CF_ACCESS_CLIENT_ID")');
+    // pod logs + kube-state-metrics: nitrite-staging only
+    expect(cfg).toMatch(/names\s*=\s*\["nitrite-staging"\]/);
+    const ksm = docs.find((d: any) => d?.kind === 'Deployment' && d.metadata.name === 'telemetry-kube-state-metrics');
+    expect(ksm.spec.template.spec.containers[0].args.join(' ')).toContain('--namespaces=nitrite-staging');
+    // labels that keep staging apart from prod / Primordial
+    expect(cfg).toContain('deployment_environment_name');
+    expect(cfg).toContain('"raichu-emerald"');
+    const es = docs.find((d: any) => d?.kind === 'ExternalSecret' && d.metadata.name === 'telemetry-primordial-access');
+    expect(es.spec.secretStoreRef.name).toBe('aws-ssm-staging');
+    expect(es.spec.data.map((x: any) => x.remoteRef.key).sort()).toEqual(['telemetry/CF_ACCESS_CLIENT_ID', 'telemetry/CF_ACCESS_CLIENT_SECRET']);
+  });
+
+  test('zinc + tin: OTLP still OFF in prod', () => {
+    const zp = rendered('prod').filter(({ app }) => app.endsWith('-zinc.yaml')).map(({ text }) => text).join('\n');
+    expect(zp).not.toMatch(/Otlp:\s*\{?\s*Enabled:\s*true/);
+  });
+
   // Sign in with Google (RUNBOOK "Google sign-in"): staging first, prod off until the owner approves the batch.
   test('GOOGLE: on for staging (client from the staging SSM tree), absent in prod (= off: no env, no ExternalSecret)', () => {
     const docs = (env: 'prod' | 'staging') => rendered(env).filter((r) => r.app.endsWith('-lithium.yaml')).flatMap((r) => docsOf(r.text));
@@ -886,7 +923,8 @@ describe.skipIf(!R || !existsSync(join(R ?? '', 'staging')))('rendered envs', ()
     for (const [env, ns] of [['prod', PROD_NS], ['staging', STAGING_NS]] as const) {
       for (const { app, text } of rendered(env)) {
         for (const d of docsOf(text)) {
-          if (d.metadata?.namespace) expect({ app, obj: `${d.kind}/${d.metadata.name}`, ns: d.metadata.namespace }).toEqual({ app, obj: `${d.kind}/${d.metadata.name}`, ns });
+          const want = app === `${TELEMETRY_APP}.yaml` ? TELEMETRY_NS : ns;
+          if (d.metadata?.namespace) expect({ app, obj: `${d.kind}/${d.metadata.name}`, ns: d.metadata.namespace }).toEqual({ app, obj: `${d.kind}/${d.metadata.name}`, ns: want });
         }
       }
     }
@@ -900,9 +938,10 @@ describe.skipIf(!R || !existsSync(join(R ?? '', 'staging')))('rendered envs', ()
   });
 
   test('same objects in both envs, except: no backups and no www redirect in staging; Logto SES key + Google client + the quote service staging-only until prod turns them on', () => {
+    // the telemetry collector app is staging-only by design (own tests below), so it is left out here
     const ids = (env: 'prod' | 'staging') =>
       new Set(
-        rendered(env).flatMap(({ text }) =>
+        rendered(env).filter(({ app }) => app !== `${TELEMETRY_APP}.yaml`).flatMap(({ text }) =>
           // generated ConfigMaps carry a content hash suffix; lithium chart >= v1.5.0 names its
           // migrate/setup Jobs with a 12-hex release hash when image.tag is a commit build
           docsOf(text).map((d) => `${d.kind}/${String(d.metadata?.name).replace(/-[a-z0-9]{10}$/, '').replace(/^(lithium-(?:migrate|setup))-[0-9a-f]{12}$/, '$1')}`),

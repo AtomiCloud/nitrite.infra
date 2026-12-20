@@ -1,0 +1,6 @@
+# STAGING ONLY: the Cloudflare Access token the telemetry collector sends to Primordial with
+# (values/telemetry.yaml). Rendered as a second source of the nitrite-staging-telemetry app.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - externalsecret.yaml

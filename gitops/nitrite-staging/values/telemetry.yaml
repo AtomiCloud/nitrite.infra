@@ -1,0 +1,259 @@
+# STAGING ONLY: the telemetry collector (Grafana k8s-monitoring 4.1.7 = Primordial's pin, stock Alloy
+# v1.21.3 inside). Owner ask !A486 "can you get snatcherseal to send monitoring data over?"; overrides D13
+# for staging. Prod: nothing (environments.test.ts).
+#
+# Collects ONLY namespace nitrite-staging: OTLP from zinc/tin, pod logs (via the Kubernetes API: EKS Auto
+# Mode, no host log files), pod/workload metrics. Sends to Primordial's stores through its obs-gateway
+# behind Cloudflare Access (service token `snatcherseal-staging`, write paths only):
+#   metrics -> https://ingest.primordial.atomi.cloud/api/v1/write      (VictoriaMetrics)
+#   logs    -> https://ingest.primordial.atomi.cloud/loki/api/v1/push     (VictoriaLogs)
+#   traces  -> https://ingest.primordial.atomi.cloud/v1/traces         (Tempo, OTLP/HTTP)
+# ingest. is a write-only host (it answers nothing else), so the token cannot read Primordial data.
+# The token comes from Secret telemetry-primordial-access (ExternalSecret in gitops/nitrite-staging/telemetry,
+# SSM /nitrite-staging/raichu/telemetry/CF_ACCESS_CLIENT_ID|SECRET, sealed by the owner).
+#
+# Labels (Primordial's coming standard; underscored because Alloy drops dotted relabel targets):
+#   k8s_cluster_name=raichu-emerald, deployment_environment_name=staging,
+#   durian_cloud_landscape|platform|service|module from the pods' durian.cloud/* labels.
+#
+# PII + SECRETS NEVER LEAVE THE CLUSTER (gasper's rule). Every log line and every OTLP log/span passes the
+# redaction below BEFORE export; gitops/telemetry-redaction.test.ts runs these exact stages in a real
+# Alloy v1.21.3 and proves sample lines of each kind come out redacted. Edit the rules HERE only.
+#
+# Hard caps (vmauth has no per-sender limit, so the cap is ours): metric keep-list, logs 200 lines/s
+# (burst 400, excess dropped), memory limiter, small requests. (No line-length cut here: Go regexps cannot
+# express it; VictoriaLogs enforces its own max line size.)
+
+cluster:
+  name: raichu-emerald
+
+destinations:
+  primordial-metrics:
+    type: prometheus
+    url: https://ingest.primordial.atomi.cloud/api/v1/write
+    clusterLabels: [k8s_cluster_name]
+    extraLabels:
+      deployment_environment_name: staging
+      durian_cloud_landscape: raichu
+      durian_cloud_platform: nitrite
+    extraHeadersFrom: &cfAccess
+      CF-Access-Client-Id: sys.env("CF_ACCESS_CLIENT_ID")
+      CF-Access-Client-Secret: sys.env("CF_ACCESS_CLIENT_SECRET")
+  primordial-logs:
+    type: loki
+    url: https://ingest.primordial.atomi.cloud/loki/api/v1/push
+    clusterLabels: [k8s_cluster_name]
+    extraLabels:
+      deployment_environment_name: staging
+      durian_cloud_landscape: raichu
+      durian_cloud_platform: nitrite
+    extraHeadersFrom: *cfAccess
+  primordial-traces:
+    type: otlp
+    protocol: http # the otlphttp exporter appends /v1/traces
+    url: https://ingest.primordial.atomi.cloud
+    clusterLabels: [k8s.cluster.name]
+    metrics: { enabled: false }
+    logs: { enabled: false }
+    traces: { enabled: true }
+    extraHeadersFrom: *cfAccess
+
+collectors:
+  alloy:
+    enabled: true
+    image:
+      tag: v1.21.3 # stock Alloy, the design pin (concept/observability.md); the redaction test runs this image
+    controller:
+      type: deployment
+      replicas: 1
+    alloy:
+      resources:
+        requests: { cpu: 100m, memory: 256Mi }
+        limits: { memory: 512Mi }
+      extraEnv:
+        - name: CF_ACCESS_CLIENT_ID
+          valueFrom: { secretKeyRef: { name: telemetry-primordial-access, key: CF_ACCESS_CLIENT_ID } }
+        - name: CF_ACCESS_CLIENT_SECRET
+          valueFrom: { secretKeyRef: { name: telemetry-primordial-access, key: CF_ACCESS_CLIENT_SECRET } }
+
+# Pod + workload metrics for nitrite-staging only. No node exporter, no kubelet (Auto Mode, keep it light).
+clusterMetrics:
+  enabled: true
+  kubelet: { enabled: false }
+  kubeletResource: { enabled: false }
+  cadvisor:
+    metricsTuning:
+      useDefaultAllowList: false
+      includeMetrics: [container_cpu_usage_seconds_total, container_memory_working_set_bytes]
+    extraMetricProcessingRules: |
+      rule {
+        source_labels = ["namespace"]
+        regex         = "nitrite-staging"
+        action        = "keep"
+      }
+  kube-state-metrics:
+    namespaces: [nitrite-staging]
+    metricsTuning:
+      useDefaultAllowList: false
+      includeMetrics:
+        - kube_deployment_spec_replicas
+        - kube_deployment_status_replicas_available
+        - kube_deployment_status_replicas_unavailable
+        - kube_job_status_failed
+        - kube_job_status_succeeded
+        - kube_pod_container_resource_limits
+        - kube_pod_container_resource_requests
+        - kube_pod_container_status_restarts_total
+        - kube_pod_container_status_terminated_reason
+        - kube_pod_container_status_waiting_reason
+        - kube_pod_status_phase
+        - kube_statefulset_status_replicas_ready
+  controlPlane: { enabled: false }
+
+podLogsViaKubernetesApi:
+  enabled: true
+  namespaces: [nitrite-staging]
+  labels:
+    durian_cloud_landscape: durian.cloud/landscape
+    durian_cloud_platform: durian.cloud/platform
+    durian_cloud_service: durian.cloud/service
+    durian_cloud_module: durian.cloud/module
+  # (The chart's gitleaks secretFilter needs Alloy at stability "experimental"; we stay on stable and rely on
+  # our own tested rules below.)
+  # REDACTION (pod logs). Order matters: structured secrets first, then free-text PII.
+  # begin:redaction-logs
+  extraLogProcessingStages: |
+    stage.limit {
+      rate  = 200
+      burst = 400
+      drop  = true
+    }
+    stage.replace {
+      expression = "(?i)(?:authorization|proxy-authorization)[\"']?\\s*[:=]\\s*[\"']?(?:bearer|basic|token)?\\s*([^\\s\"',;]+)"
+      replace    = "<redacted>"
+    }
+    stage.replace {
+      expression = "(?i)(?:cookie|set-cookie|password|passwd|pwd|secret|client_secret|api[_-]?key|access[_-]?token|refresh[_-]?token|id[_-]?token|token|cvv|cvc|card[_-]?number|pan|passport[_-]?(?:no|number)?|ic[_-]?(?:no|number)|nric)[\"']?\\s*[:=]\\s*[\"']?([^\\s\"',;&]+)"
+      replace    = "<redacted>"
+    }
+    stage.replace {
+      expression = "(eyJ[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{8,})"
+      replace    = "<jwt>"
+    }
+    stage.replace {
+      expression = "([A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,})"
+      replace    = "<email>"
+    }
+    stage.replace {
+      expression = "(?i)(?:verification|passcode|otp|one[- ]time|sign[- ]in|login)\\s*code\\D{0,20}(\\d{4,8})"
+      replace    = "<code>"
+    }
+    stage.replace {
+      expression = "\\b((?:\\d[ -]?){13,19})\\b"
+      replace    = "<card>"
+    }
+    stage.replace {
+      expression = "(\\+\\d{1,3}[ -]?\\(?\\d{1,4}\\)?[ -]?\\d{3,4}[ -]?\\d{3,4}|\\b0\\d{1,2}[ -]\\d{3,4}[ -]?\\d{4}\\b|\\b(?:60|65|0)1\\d{7,9}\\b)"
+      replace    = "<phone>"
+    }
+    stage.replace {
+      expression = "\\b([A-Z]{1,2}\\d{6,9})\\b"
+      replace    = "<passport>"
+    }
+    stage.replace {
+      expression = "(?i)\"(?:first_?name|last_?name|full_?name|given_?name|family_?name|passenger_?name|holder_?name|name_on_card|display_?name)\"\\s*:\\s*\"([^\"]*)\""
+      replace    = "<name>"
+    }
+  # end:redaction-logs
+
+# OTLP from zinc (logs, traces, metrics) and tin (traces).
+applicationObservability:
+  enabled: true
+  receivers:
+    otlp:
+      grpc: { enabled: true, port: 4317 }
+      http: { enabled: true, port: 4318 }
+  processors:
+    memoryLimiter:
+      enabled: true
+      limit: 400MiB
+    k8sattributes:
+      labels:
+        - { from: pod, key: durian.cloud/landscape, tag_name: durian_cloud_landscape }
+        - { from: pod, key: durian.cloud/platform, tag_name: durian_cloud_platform }
+        - { from: pod, key: durian.cloud/service, tag_name: durian_cloud_service }
+        - { from: pod, key: durian.cloud/module, tag_name: durian_cloud_module }
+  metrics:
+    # Keep-list: app + runtime metrics only; everything else is dropped before export.
+    filters:
+      metric:
+        - not IsMatch(name, "^(http_|aspnetcore_|kestrel_|dotnet_|process_|db_|rpc_|messaging_|zinc_|tin_|redis_|npgsql_)")
+  # REDACTION (OTLP logs + spans). Sensitive attribute KEYS are deleted; VALUES are pattern-scrubbed.
+  # begin:redaction-otlp
+  logs:
+    transforms:
+      log:
+        - delete_matching_keys(attributes, "(?i).*(authorization|cookie|password|passwd|secret|token|api[_-]?key|cvv|cvc|card|pan|passport|nric|email|phone|first_?name|last_?name|full_?name|passenger|holder).*")
+        - replace_all_patterns(attributes, "value", "(?i)bearer\\s+[^\\s\"',;]+", "<redacted>")
+        - replace_all_patterns(attributes, "value", "eyJ[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{8,}", "<jwt>")
+        - replace_all_patterns(attributes, "value", "[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}", "<email>")
+        - replace_all_patterns(attributes, "value", "\\b(?:\\d[ -]?){13,19}\\b", "<card>")
+        - replace_all_patterns(attributes, "value", "\\+\\d{1,3}[ -]?\\(?\\d{1,4}\\)?[ -]?\\d{3,4}[ -]?\\d{3,4}|\\b0\\d{1,2}[ -]\\d{3,4}[ -]?\\d{4}\\b|\\b(?:60|65|0)1\\d{7,9}\\b", "<phone>")
+        - replace_pattern(body, "(?i)((?:authorization|proxy-authorization)[\"']?\\s*[:=]\\s*[\"']?(?:bearer|basic|token)?\\s*)[^\\s\"',;]+", "<redacted>")
+        - replace_pattern(body, "(?i)(cookie|set-cookie|password|passwd|pwd|secret|client_secret|api[_-]?key|access[_-]?token|refresh[_-]?token|id[_-]?token|token|cvv|cvc|card[_-]?number|passport[_-]?(?:no|number)?|nric)([\"']?\\s*[:=]\\s*[\"']?)[^\\s\"',;&]+", "${1}${2}<redacted>")
+        - replace_pattern(body, "eyJ[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{8,}", "<jwt>")
+        - replace_pattern(body, "[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}", "<email>")
+        - replace_pattern(body, "(?i)((?:verification|passcode|otp|one[- ]time|sign[- ]in|login)\\s*code\\D{0,20})\\d{4,8}", "${1}<code>")
+        - replace_pattern(body, "\\b(?:\\d[ -]?){13,19}\\b", "<card>")
+        - replace_pattern(body, "\\+\\d{1,3}[ -]?\\(?\\d{1,4}\\)?[ -]?\\d{3,4}[ -]?\\d{3,4}|\\b0\\d{1,2}[ -]\\d{3,4}[ -]?\\d{4}\\b|\\b(?:60|65|0)1\\d{7,9}\\b", "<phone>")
+        - replace_pattern(body, "\\b[A-Z]{1,2}\\d{6,9}\\b", "<passport>")
+  traces:
+    filters:
+      span:
+        - IsMatch(attributes["url.path"], "^/(health|healthz|ready|readyz|live|livez|metrics)$")
+    transforms:
+      span:
+        - delete_matching_keys(attributes, "(?i).*(authorization|cookie|password|passwd|secret|token|api[_-]?key|cvv|cvc|card|pan|passport|nric|email|phone|first_?name|last_?name|full_?name|passenger|holder|request\\.body|response\\.body).*")
+        - replace_all_patterns(attributes, "value", "(?i)(token|code|key|secret|password|signature|sig)=[^&\\s]+", "${1}=<redacted>")
+        - replace_all_patterns(attributes, "value", "eyJ[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{8,}", "<jwt>")
+        - replace_all_patterns(attributes, "value", "[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}", "<email>")
+        - replace_all_patterns(attributes, "value", "\\b(?:\\d[ -]?){13,19}\\b", "<card>")
+        - replace_all_patterns(attributes, "value", "\\+\\d{1,3}[ -]?\\(?\\d{1,4}\\)?[ -]?\\d{3,4}[ -]?\\d{3,4}|\\b0\\d{1,2}[ -]\\d{3,4}[ -]?\\d{4}\\b|\\b(?:60|65|0)1\\d{7,9}\\b", "<phone>")
+      spanevent:
+        - delete_matching_keys(attributes, "(?i).*(authorization|cookie|password|secret|token|email|phone|card|passport).*")
+        - replace_all_patterns(attributes, "value", "[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}", "<email>")
+        - replace_all_patterns(attributes, "value", "\\b(?:\\d[ -]?){13,19}\\b", "<card>")
+  # end:redaction-otlp
+
+# Collector self-metrics (for our own collector-health alerts; Primordial's are pinned to cluster=primordial).
+integrations:
+  alloy:
+    instances:
+      - name: alloy
+        labelSelectors:
+          app.kubernetes.io/name: alloy
+        metrics:
+          tuning:
+            useDefaultAllowList: false
+            includeMetrics:
+              - alloy_build_info
+              - alloy_component_controller_running_components
+              - prometheus_remote_storage_samples_failed_total
+              - prometheus_remote_storage_samples_total
+              - loki_write_dropped_entries_total
+              - loki_write_sent_entries_total
+              - otelcol_exporter_send_failed_spans_total
+              - otelcol_exporter_sent_spans_total
+
+telemetryServices:
+  kube-state-metrics:
+    deploy: true
+    namespaces: nitrite-staging # watch only our namespace (its args: --namespaces)
+    resources:
+      requests: { cpu: 10m, memory: 64Mi }
+      limits: { memory: 128Mi }
+  node-exporter:
+    deploy: false
+
+selfReporting:
+  enabled: false

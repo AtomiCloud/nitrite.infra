@@ -7,6 +7,7 @@
 #     scripts/set-image-tags --env staging (default) | --env prod.
 #   - tin stays MANUAL sync, as in prod.
 #   - nitrite-staging-quote (the internal quote service): STAGING ONLY, no prod twin yet.
+#   - nitrite-staging-telemetry (the collector to Primordial): STAGING ONLY, prod in the owner batch.
 # environments.test.ts keeps this file in step with prod.
 ---
 apiVersion: argoproj.io/v1alpha1
@@ -282,3 +283,41 @@ spec:
   syncPolicy:
     automated: { prune: true, selfHeal: true }
     syncOptions: [RespectIgnoreDifferences=true]
+---
+# STAGING ONLY: the telemetry collector (owner ask !A486; overrides D13 for staging). Grafana
+# k8s-monitoring 4.1.7 (Primordial's pin, stock Alloy v1.21.3) collecting ONLY nitrite-staging and sending
+# to Primordial's stores through Cloudflare Access. Values + the PII redaction: values/telemetry.yaml.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: nitrite-staging-telemetry
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "0"
+  labels:
+    durian.cloud/landscape: raichu
+    durian.cloud/platform: nitrite
+    durian.cloud/environment: staging
+    durian.cloud/service: telemetry
+spec:
+  project: default
+  sources:
+    - repoURL: ghcr.io/grafana/helm-charts
+      chart: k8s-monitoring
+      targetRevision: 4.1.7
+      helm:
+        releaseName: telemetry
+        valueFiles: [$values/gitops/nitrite-staging/values/telemetry.yaml]
+    - repoURL: https://github.com/AtomiCloud/nitrite.infra.git
+      targetRevision: main
+      ref: values
+    # The Cloudflare Access token (ExternalSecret, wave -1), kept with its consumer.
+    - repoURL: https://github.com/AtomiCloud/nitrite.infra.git
+      targetRevision: main
+      path: gitops/nitrite-staging/telemetry
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: nitrite-staging-telemetry
+  syncPolicy:
+    automated: { prune: true, selfHeal: true }
+    syncOptions: [CreateNamespace=true, ServerSideApply=true]

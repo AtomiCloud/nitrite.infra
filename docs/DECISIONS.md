@@ -188,6 +188,13 @@ off. The `durian.cloud/landscape|platform|service|module` pod labels ARE set
 CloudWatch control-plane logs are off (cost); turn them on with
 `control_plane_log_types`.
 
+**Amended 2026-12-19 (owner ask !A486, STAGING only):** a collector runs in
+`nitrite-staging-telemetry` (Grafana k8s-monitoring 4.1.7, stock Alloy v1.21.3) and sends
+nitrite-staging metrics, logs and traces to Primordial (`ingest.primordial.atomi.cloud`,
+Cloudflare Access token, write-only). PII and secrets are redacted in the collector
+(`gitops/nitrite-staging/values/telemetry.yaml`, tested in real Alloy by
+`gitops/telemetry-redaction.test.ts`). Prod: unchanged until the owner's batch.
+
 ## D14 Effect fences — per owner ruling 2026-12-15
 
 See `docs/APP-DEPLOY-PLAN.md` §3. Summary:
