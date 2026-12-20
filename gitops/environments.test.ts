@@ -864,6 +864,16 @@ describe.skipIf(!R || !existsSync(join(R ?? '', 'staging')))('rendered envs', ()
     expect(zp).not.toMatch(/Otlp:\s*\{?\s*Enabled:\s*true/);
   });
 
+  // Telemetry (owner ask !A486): staging zinc/tin export to the staging collector; prod exports nothing.
+  test('telemetry: staging zinc (traces + metrics) and tin (traces) export OTLP to the collector; prod none', () => {
+    const settings = (env: 'prod' | 'staging', svc: string) =>
+      rendered(env).filter(({ app }) => app.endsWith(`-${svc}.yaml`)).flatMap(({ text }) => docsOf(text)).filter((d: any) => d?.kind === 'ConfigMap').map((d: any) => Object.values(d.data ?? {}).join('\n')).join('\n');
+    const zs = settings('staging', 'zinc');
+    expect(zs).toContain("Endpoint: 'http://telemetry-alloy.nitrite-staging.svc:4317'".replace(/'/g, ''));
+    expect(settings('staging', 'tin')).toContain('endpoint: telemetry-alloy.nitrite-staging.svc:4318');
+    for (const svc of ['zinc', 'tin']) expect(settings('prod', svc)).not.toContain('telemetry-alloy');
+  });
+
   // Sign in with Google (RUNBOOK "Google sign-in"): staging first, prod off until the owner approves the batch.
   test('GOOGLE: on for staging (client from the staging SSM tree), absent in prod (= off: no env, no ExternalSecret)', () => {
     const docs = (env: 'prod' | 'staging') => rendered(env).filter((r) => r.app.endsWith('-lithium.yaml')).flatMap((r) => docsOf(r.text));

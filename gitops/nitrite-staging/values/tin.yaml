@@ -18,6 +18,23 @@ image: &image
   tag: 1.65.0 # image-tag:tin (scripts/set-image-tags --env staging)
 
 appSettings: &appSettings
+  # Telemetry (owner ask !A486, staging only): traces over OTLP/HTTP to the staging collector
+  # (values/telemetry.yaml; it redacts PII/secrets and sends to Primordial). Logs: stdout, shipped by the
+  # collector. Prod: base (trace off).
+  otel:
+    trace:
+      enable: true
+      # batch, never sync: a slow or absent collector must not delay tin's work
+      processor:
+        processorType: batch
+        batchProcessorConfig: {}
+      exporter:
+        exporterType: otlp
+        otlp:
+          protocol: http
+          endpoint: telemetry-alloy.nitrite-staging.svc:4318
+          insecure: true
+          compression: gzip
   auth:
     logto:
       tokenEndpoint: https://auth.staging.snatcherseal.com/oidc/token

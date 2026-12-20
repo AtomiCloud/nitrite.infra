@@ -5,6 +5,15 @@
 # if a prod host, prod namespace or prod bucket leaks into staging.
 # Same money fence as prod (Airwallex DEMO, AllowLive false): from the base.
 appSettings: &settings
+  # Telemetry (owner ask !A486, staging only): traces + metrics over OTLP to the staging collector
+  # (values/telemetry.yaml), which redacts PII/secrets and sends to Primordial. Logs stay on stdout only: the
+  # collector already ships every pod's stdout, so OTLP logs would send each line twice. Prod: base (all off).
+  Trace:
+    Exporter:
+      Otlp: { Enabled: true, Endpoint: 'http://telemetry-alloy.nitrite-staging.svc:4317' }
+  Metrics:
+    Exporter:
+      Otlp: { Enabled: true, Endpoint: 'http://telemetry-alloy.nitrite-staging.svc:4317', ExportInterval: 15000 }
   Cors:
     - Name: AllowAll
       Origins: [https://staging.snatcherseal.com]
