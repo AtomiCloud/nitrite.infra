@@ -1020,10 +1020,24 @@ const parseYamlText = (raw: unknown): unknown => {
 };
 // the text of a document with every data payload decoded (Secret data and binaryData are base64) and parsed as
 // YAML, so escapes and encodings are seen. In memory only: never printed.
-const b64 = (v: unknown) => Buffer.from(String(v), 'base64').toString('utf8');
+// decode like a .NET text reader: a byte-order mark picks the encoding, else strict UTF-8; null = undecodable
+const b64 = (v: unknown): string | null => {
+  const b = Buffer.from(String(v), 'base64');
+  const has = (...m: number[]) => m.every((x, i) => b[i] === x);
+  try {
+    if (has(0xff, 0xfe, 0, 0) || has(0, 0, 0xfe, 0xff)) return null; // UTF-32: refuse rather than guess
+    if (has(0xff, 0xfe)) return new TextDecoder('utf-16le', { fatal: true }).decode(b.subarray(2));
+    if (has(0xfe, 0xff)) return new TextDecoder('utf-16be', { fatal: true }).decode(b.subarray(2));
+    return new TextDecoder('utf-8', { fatal: true, ignoreBOM: false }).decode(b);
+  } catch {
+    return null;
+  }
+};
+const encodedPayloads = (d: any): (string | null)[] =>
+  [...(d?.kind === 'Secret' ? Object.values(d?.data ?? {}) : []), ...Object.values(d?.binaryData ?? {})].map(b64);
 const parsedText = (d: any) => {
   const plain = d?.kind === 'Secret' ? [] : Object.values(d?.data ?? {});
-  const encoded = [...(d?.kind === 'Secret' ? Object.values(d?.data ?? {}) : []), ...Object.values(d?.binaryData ?? {})].map(b64);
+  const encoded = encodedPayloads(d).filter((v): v is string => v !== null);
   return [JSON.stringify(d), ...[...plain, ...Object.values(d?.stringData ?? {}), ...encoded].flatMap((v) => [String(v), JSON.stringify(parseYamlText(v))])].join('\n');
 };
 const zincPreGuarantee = (docs: any[]) =>
@@ -1039,9 +1053,14 @@ const zincPreGuarantee = (docs: any[]) =>
 
 // [] when the rendered prod app is fine, else what is wrong
 const prodGuaranteeProblems = (app: string, docs: any[]): string[] => {
-  if (!docs.some((d) => GUARANTEE.test(parsedText(d)))) return [];
-  if (app !== 'nitrite-zinc.yaml') return [`${app}: mentions Guarantee outside prod zinc`];
-  const problems: string[] = [];
+  // fail closed on what cannot be read: zinc mounts no binary config at all, and nothing anywhere may be undecodable
+  const unreadable = docs.flatMap((d) => [
+    ...(app === 'nitrite-zinc.yaml' && d?.binaryData && Object.keys(d.binaryData).length ? [`${app} ${d.kind}/${d.metadata?.name}: zinc must not carry binaryData`] : []),
+    ...(encodedPayloads(d).some((v) => v === null) ? [`${app} ${d?.kind}/${d?.metadata?.name}: an encoded payload cannot be decoded`] : []),
+  ]);
+  if (!docs.some((d) => GUARANTEE.test(parsedText(d)))) return unreadable;
+  if (app !== 'nitrite-zinc.yaml') return [...unreadable, `${app}: mentions Guarantee outside prod zinc`];
+  const problems: string[] = [...unreadable];
   const offModes: unknown[] = zincPreGuarantee(docs) ? ['Off', false] : ['Off'];
   let sections = 0;
   for (const d of docs) {
@@ -1143,6 +1162,12 @@ describe('prod Guarantee guard (fixtures)', () => {
     const enc = (t: string) => Buffer.from(t).toString('base64');
     expect(fixture({ extra: `apiVersion: v1\nkind: Secret\nmetadata:\n  name: s\ndata:\n  settings.yaml: ${enc('Guarantee:\n  Mode: Shadow\n')}\n` }).length).toBeGreaterThan(0);
     expect(fixture({ extra: `apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: zinc-api-config\nbinaryData:\n  settings.yaml: ${enc('Guarantee:\n  Mode: Shadow\n')}\n` }).length).toBeGreaterThan(0);
+    const u16 = (t: string) => Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from(t, 'utf16le')]).toString('base64');
+    expect(fixture({ extra: `apiVersion: v1\nkind: Secret\nmetadata:\n  name: s\ndata:\n  settings.yaml: ${u16('Guarantee:\n  Mode: Shadow\n')}\n` }).length).toBeGreaterThan(0);
+    expect(fixture({ extra: `apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: plain\nbinaryData:\n  a.bin: ${enc('hello')}\n` }).length).toBeGreaterThan(0);
+    expect(prodGuaranteeProblems('nitrite-tin.yaml', docsOf(`kind: ConfigMap\nmetadata:\n  name: t\nbinaryData:\n  a: ${u16('Guarantee: x')}\n`)).length).toBeGreaterThan(0);
+    expect(prodGuaranteeProblems('nitrite-tin.yaml', docsOf(`kind: ConfigMap\nmetadata:\n  name: t\nbinaryData:\n  a: ${Buffer.from([0xc3, 0x28]).toString('base64')}\n`)).length).toBeGreaterThan(0);
+    expect(prodGuaranteeProblems('nitrite-tin.yaml', docsOf(`kind: ConfigMap\nmetadata:\n  name: t\nbinaryData:\n  a: ${enc('fine')}\n`))).toEqual([]);
     expect(prodGuaranteeProblems('nitrite-staging-zinc.yaml', docsOf(`kind: ConfigMap\nmetadata:\n  name: zinc-api-config\ndata:\n  settings.yaml: |\n    Guarantee:\n      Mode: 'Off'\n`)).length).toBeGreaterThan(0);
     expect(prodGuaranteeProblems('nitrite-tin.yaml', docsOf(`kind: ConfigMap\nmetadata:\n  name: t\ndata:\n  a: "Guar\\x61ntee"\n`)).length).toBeGreaterThan(0);
   });
