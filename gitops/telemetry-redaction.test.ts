@@ -160,7 +160,7 @@ otelcol.exporter.debug "out" {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({
-      resourceSpans: [{ resource: { attributes: [attr('service.name', 'zinc'), attr('k8s.namespace.name', 'nitrite-staging'), attr('api.token', 'RESTOKEN123')] }, scopeSpans: [{ spans: [{
+      resourceSpans: [{ resource: { attributes: [attr('service.name', 'zinc'), attr('k8s.namespace.name', 'nitrite-staging'), attr('api.token', 'RESTOKEN123'), attr('custom.resource.note', 'anything')] }, scopeSpans: [{ spans: [{
         traceId: '5b8efff798038103d269b633813fc60c', spanId: 'eee19b7ec3c1b174', name: 'GET /callback', kind: 2,
         status: { code: 2, message: 'lookup failed for STATUSMAIL@example.com' },
         startTimeUnixNano: now, endTimeUnixNano: now,
@@ -208,7 +208,8 @@ describe.skipIf(!run)('telemetry collector redaction (real Alloy, rendered confi
     expect(out).not.toContain('otlp-metric-othernamespace');
     expect(out).not.toContain('otlp-metric-unverified');
   });
-  test('OTLP: environment + cluster set on every resource (OTel and Primordial names); plain spans pass', () => {
+  test('OTLP: environment + cluster set on every resource (OTel and Primordial names); plain spans pass; resource allow-list', () => {
+    expect(out).not.toContain('custom.resource.note');
     expect(out).toMatch(/deployment\.environment\.name: Str\(staging\)/);
     expect(out).toMatch(/deployment_environment_name: Str\(staging\)/);
     expect(out).toMatch(/k8s_cluster_name: Str\(raichu-emerald\)/);

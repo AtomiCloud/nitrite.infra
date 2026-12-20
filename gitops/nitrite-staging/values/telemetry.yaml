@@ -228,6 +228,8 @@ applicationObservability:
       resource:
         - set(attributes["deployment.environment.name"], "staging")
         - delete_matching_keys(attributes, "(?i).*(authorization|cookie|password|passwd|secret|token|api[_-]?key|cvv|cvc|card|pan|passport|nric|email|phone|first_?name|last_?name|full_?name|passenger|holder|request\\.body|response\\.body).*")
+        # allow-list: only known-safe resource fields leave (SDK identity, k8s metadata, our labels)
+        - keep_matching_keys(attributes, "^(service\\.(name|namespace|version|instance\\.id)|telemetry\\.sdk\\..*|process\\.runtime\\..*|k8s\\.(namespace|pod|deployment|replicaset|statefulset|job|cronjob|daemonset|node|container|cluster)\\..*|host\\.(name|arch)|os\\.type|cloud\\..*|deployment\\.environment\\.name|deployment_environment_name|k8s_cluster_name|durian_cloud_.*)$")
       datapoint:
         # Service / module as metric labels (resource attributes are not converted to labels).
         - set(attributes["durian_cloud_service"], resource.attributes["durian_cloud_service"]) where resource.attributes["durian_cloud_service"] != nil
@@ -249,6 +251,8 @@ applicationObservability:
         - set(attributes["k8s_cluster_name"], "raichu-emerald")
         - replace_all_patterns(attributes, "value", "[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}", "<email>")
         - delete_matching_keys(attributes, "(?i).*(authorization|cookie|password|passwd|secret|token|api[_-]?key|cvv|cvc|card|pan|passport|nric|email|phone|first_?name|last_?name|full_?name|passenger|holder|request\\.body|response\\.body).*")
+        # allow-list: only known-safe resource fields leave (SDK identity, k8s metadata, our labels)
+        - keep_matching_keys(attributes, "^(service\\.(name|namespace|version|instance\\.id)|telemetry\\.sdk\\..*|process\\.runtime\\..*|k8s\\.(namespace|pod|deployment|replicaset|statefulset|job|cronjob|daemonset|node|container|cluster)\\..*|host\\.(name|arch)|os\\.type|cloud\\..*|deployment\\.environment\\.name|deployment_environment_name|k8s_cluster_name|durian_cloud_.*)$")
       span:
         # raw SQL text and query strings never leave (route templates + url.path stay)
         - delete_matching_keys(attributes, "^(db\\.statement|db\\.query\\.text|url\\.query|http\\.target|http\\.request\\.body.*|http\\.response\\.body.*)$")
