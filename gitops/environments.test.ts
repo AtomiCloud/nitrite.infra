@@ -25,7 +25,6 @@ const SVCS = ['zinc', 'tin', 'helium', 'argon'] as const;
 // Apps that exist in STAGING only (no prod twin yet). Everything else must mirror prod.
 const STAGING_ONLY = ['quote', 'telemetry'] as const;
 const TELEMETRY_APP = 'nitrite-staging-telemetry';
-const TELEMETRY_NS = 'nitrite-staging-telemetry';
 const prod = appsOf('prod');
 const stagingAll = appsOf('staging');
 const isStagingOnly = (a: any) => (STAGING_ONLY as readonly string[]).includes(a.metadata.name.replace(/^nitrite-(staging-)?/, ''));
@@ -59,8 +58,7 @@ describe('Argo apps: staging mirrors prod', () => {
       expect(JSON.stringify(a.spec)).not.toContain('nitrite-staging');
     }
     for (const a of stagingAll) {
-      // the telemetry collector runs in its own namespace (it only READS nitrite-staging)
-      expect(a.spec.destination.namespace).toBe(a.metadata.name === TELEMETRY_APP ? TELEMETRY_NS : STAGING_NS);
+      expect(a.spec.destination.namespace).toBe(STAGING_NS);
       for (const s of a.spec.sources ?? [a.spec.source]) {
         if (s.path?.startsWith('gitops/nitrite')) expect(s.path).toStartWith('gitops/nitrite-staging/');
         const vf: string[] = s.helm?.valueFiles ?? [];
@@ -923,8 +921,7 @@ describe.skipIf(!R || !existsSync(join(R ?? '', 'staging')))('rendered envs', ()
     for (const [env, ns] of [['prod', PROD_NS], ['staging', STAGING_NS]] as const) {
       for (const { app, text } of rendered(env)) {
         for (const d of docsOf(text)) {
-          const want = app === `${TELEMETRY_APP}.yaml` ? TELEMETRY_NS : ns;
-          if (d.metadata?.namespace) expect({ app, obj: `${d.kind}/${d.metadata.name}`, ns: d.metadata.namespace }).toEqual({ app, obj: `${d.kind}/${d.metadata.name}`, ns: want });
+          if (d.metadata?.namespace) expect({ app, obj: `${d.kind}/${d.metadata.name}`, ns: d.metadata.namespace }).toEqual({ app, obj: `${d.kind}/${d.metadata.name}`, ns });
         }
       }
     }

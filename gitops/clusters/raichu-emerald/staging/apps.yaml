@@ -317,7 +317,7 @@ spec:
       path: gitops/nitrite-staging/telemetry
   destination:
     server: https://kubernetes.default.svc
-    namespace: nitrite-staging-telemetry
+    namespace: nitrite-staging
   syncPolicy:
     automated: { prune: true, selfHeal: true }
-    syncOptions: [CreateNamespace=true, ServerSideApply=true]
+    syncOptions: [ServerSideApply=true]

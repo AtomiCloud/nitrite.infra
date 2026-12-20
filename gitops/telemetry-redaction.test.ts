@@ -2,7 +2,7 @@
 //
 // Takes the Alloy config the k8s-monitoring chart ACTUALLY renders for staging (RENDER_DIR, from
 // scripts/render-envs.ts), cuts out our two redaction components (the pod-logs `loki.process "pod_logs"`
-// and the OTLP `otelcol.processor.transform "default"`), wires them to local inputs/outputs, runs them in
+// and the OTLP `otelcol.processor.transform "default"` -> `otelcol.processor.filter "default"` chain), wires them to local inputs/outputs, runs them in
 // the real grafana/alloy image the collector pins, feeds one sample of every kind, and fails if any
 // original secret / PII string reaches the output (or a placeholder is missing).
 //
@@ -57,7 +57,9 @@ const LOG_CASES = [
   { kind: 'phone (MY, plain mobile)', line: 'sms to 0123456789 queued', secret: '0123456789', marker: 'queued' },
   { kind: 'card number', line: 'charge card 4111 1111 1111 1111 approved', secret: '4111 1111 1111', marker: 'approved' },
   { kind: 'password', line: 'login attempt password=Hunter2pass! failed', secret: 'Hunter2pass', marker: 'login attempt' },
-  { kind: 'cookie', line: 'Set-Cookie: session=s3ssi0nCOOKIEvalue; Path=/', secret: 's3ssi0nCOOKIEvalue', marker: 'Path=/' },
+  { kind: 'cookie (whole header)', line: 'req 42 Cookie: session=s3ssi0nCOOKIEvalue; csrf=SECONDcookieVAL', secret: 'SECONDcookieVAL', marker: 'req 42' },
+  { kind: 'set-cookie', line: 'resp 43 Set-Cookie: session=s3ssi0nCOOKIEvalue; Path=/', secret: 's3ssi0nCOOKIEvalue', marker: 'resp 43' },
+  { kind: 'quoted password with spaces (JSON)', line: '{"user":"quotedcase1","password":"correct horse battery"}', secret: 'correct horse', marker: 'quotedcase1' },
   { kind: 'Logto verification code', line: 'sent verification code 482913 to user', secret: '482913', marker: 'to user' },
   { kind: 'JWT', line: 'token eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U seen', secret: 'eyJhbGciOiJIUzI1NiJ9', marker: 'seen' },
   { kind: 'passenger name (JSON)', line: '{"passenger_name":"Ali bin Abu","seat":"A1"}', secret: 'Ali bin Abu', marker: 'seat' },
@@ -68,7 +70,7 @@ const LOG_CASES = [
 // Ordinary lines must survive (no over-redaction of ids, durations, timestamps).
 const KEEP = 'booking 550e8400-e29b-41d4-a716-446655440000 confirmed in 120ms at 1797739031';
 
-const OTLP_SECRETS = ['jane2@example.com', 'zzzTOKENzzz', '9123 4567', 'SPANCODE999', 'COOKIESPAN', 'dbuser@example.com', 'evt@example.com', '654321'];
+const OTLP_SECRETS = ['STATUSMAIL@example.com', 'resmail@example.com', 'dpmail@example.com', 'RESTOKEN123', 'SPANCODE999', 'COOKIESPAN', 'dbuser@example.com', 'evt@example.com'];
 
 let out = '';
 let dir = '';
@@ -79,10 +81,13 @@ beforeAll(async () => {
   const cm = docsOf(readFileSync(RENDERED, 'utf8')).find((d: any) => d?.kind === 'ConfigMap' && d.data?.['config.alloy']?.includes('loki.process "pod_logs"'));
   const cfg: string = cm.data['config.alloy'];
   const pods = component(cfg, 'loki.process "pod_logs"').replace(/forward_to\s*=\s*(?:argument\.[a-z_]+\.value|\[[^\]]*\])/, 'forward_to = [loki.echo.out.receiver]');
-  const otlp = withOutput(
-    component(cfg, 'otelcol.processor.transform "default"'),
-    'output {\n  logs = [otelcol.exporter.debug.out.input]\n  traces = [otelcol.exporter.debug.out.input]\n}',
-  );
+  // NO OTLP logs path may exist (apps log to stdout, redacted above).
+  expect(component(cfg, 'otelcol.receiver.otlp "receiver"')).not.toMatch(/logs\s*=/);
+  // transform (redaction, fail-closed) -> filter (keep-list, namespace) as rendered; filter output -> debug
+  const otlp =
+    component(cfg, 'otelcol.processor.transform "default"') +
+    '\n' +
+    withOutput(component(cfg, 'otelcol.processor.filter "default"'), 'output {\n  metrics = [otelcol.exporter.debug.out.input]\n  traces = [otelcol.exporter.debug.out.input]\n}');
   // The alloy image (pinned in values/telemetry.yaml).
   const tag = /image:\s*\n\s*tag:\s*(v[\d.]+)/.exec(readFileSync(join(import.meta.dir, 'nitrite-staging/values/telemetry.yaml'), 'utf8'))![1];
   dir = mkdtempSync(join(tmpdir(), 'tel-redact-'));
@@ -104,8 +109,8 @@ otelcol.receiver.otlp "in" {
     endpoint = "0.0.0.0:4318"
   }
   output {
-    logs   = [otelcol.processor.transform.default.input]
-    traces = [otelcol.processor.transform.default.input]
+    metrics = [otelcol.processor.transform.default.input]
+    traces  = [otelcol.processor.transform.default.input]
   }
 }
 ${otlp}
@@ -125,27 +130,35 @@ otelcol.exporter.debug "out" {
   const attr = (key: string, value: string) => ({ key, value: { stringValue: value } });
   // wait for the receiver
   for (let i = 0; i < 60; i++) {
-    const ok = await fetch(`${otlpUrl}/v1/logs`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{"resourceLogs":[]}' }).then((r) => r.ok, () => false);
+    const ok = await fetch(`${otlpUrl}/v1/traces`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{"resourceSpans":[]}' }).then((r) => r.ok, () => false);
     if (ok) break;
     await Bun.sleep(500);
   }
-  await fetch(`${otlpUrl}/v1/logs`, {
+  const gauge = (name: string, ns: string, marker: string, dp: { key: string; value: { stringValue: string } }[]) => ({
+    resource: { attributes: [attr('service.name', 'zinc'), attr('k8s.namespace.name', ns), attr('durian_cloud_service', 'zinc'), attr('user.email', 'resmail@example.com')] },
+    scopeMetrics: [{ metrics: [{ name, gauge: { dataPoints: [{ timeUnixNano: now, asDouble: 1, attributes: [...dp, attr('marker', marker)] }] } }] }],
+  });
+  await fetch(`${otlpUrl}/v1/metrics`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({
-      resourceLogs: [{ resource: { attributes: [attr('service.name', 'zinc')] }, scopeLogs: [{ logRecords: [{
-        timeUnixNano: now,
-        body: { stringValue: 'user jane2@example.com asked for a sign-in code 654321' },
-        attributes: [attr('user.email', 'jane2@example.com'), attr('http.request.header.authorization', 'Bearer zzzTOKENzzz'), attr('note', 'call +65 9123 4567 later'), attr('marker', 'otlp-log-through')],
-      }] }] }],
+      resourceMetrics: [
+        // kept: raw dotted ASP.NET name from nitrite-staging; PII in datapoint attributes scrubbed
+        gauge('http.server.request.duration', 'nitrite-staging', 'otlp-metric-kept', [attr('http.route', '/api/v1/bookings'), attr('note', 'owner dpmail@example.com')]),
+        // dropped: not on the keep-list
+        gauge('some.random.metric', 'nitrite-staging', 'otlp-metric-offlist', []),
+        // dropped: another namespace
+        gauge('http.server.request.duration', 'nitrite', 'otlp-metric-othernamespace', []),
+      ],
     }),
   });
   await fetch(`${otlpUrl}/v1/traces`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({
-      resourceSpans: [{ resource: { attributes: [attr('service.name', 'zinc')] }, scopeSpans: [{ spans: [{
+      resourceSpans: [{ resource: { attributes: [attr('service.name', 'zinc'), attr('k8s.namespace.name', 'nitrite-staging'), attr('api.token', 'RESTOKEN123')] }, scopeSpans: [{ spans: [{
         traceId: '5b8efff798038103d269b633813fc60c', spanId: 'eee19b7ec3c1b174', name: 'GET /callback', kind: 2,
+        status: { code: 2, message: 'lookup failed for STATUSMAIL@example.com' },
         startTimeUnixNano: now, endTimeUnixNano: now,
         attributes: [attr('url.full', 'https://auth.staging.snatcherseal.com/callback?code=SPANCODE999&state=1'), attr('enduser.email', 'x@example.com'), attr('http.request.header.cookie', 'c=COOKIESPAN'), attr('db.query.text', "select * from users where email='dbuser@example.com'"), attr('marker', 'otlp-span-through')],
         events: [{ timeUnixNano: now, name: 'audit', attributes: [attr('detail', 'mail evt@example.com')] }],
@@ -153,7 +166,7 @@ otelcol.exporter.debug "out" {
     }),
   });
   // collect output until every log marker and both OTLP markers are in (max 30 s)
-  const want = [...LOG_CASES.map((c) => c.marker), 'confirmed in 120ms', 'otlp-log-through', 'otlp-span-through'];
+  const want = [...LOG_CASES.map((c) => c.marker), 'confirmed in 120ms', 'otlp-metric-kept', 'otlp-span-through'];
   for (let i = 0; i < 60; i++) {
     const logs = Bun.spawnSync(['docker', 'logs', name], { stdout: 'pipe', stderr: 'pipe' });
     // ONLY the data Alloy emitted (echo + debug exporter), not its own startup log (which quotes the config)
@@ -179,8 +192,17 @@ describe.skipIf(!run)('telemetry collector redaction (real Alloy, rendered confi
   test('pod logs: an ordinary line (uuid, duration, unix time) is kept as is', () => {
     expect(out).toContain(KEEP);
   });
-  test('OTLP logs and spans: no secret or PII value reaches the exporter', () => {
-    expect(out).toContain('otlp-log-through');
+  test('OTLP metrics: raw dotted app names kept (with service label), off-list and other-namespace data dropped', () => {
+    expect(out).toContain('otlp-metric-kept');
+    expect(out).toContain('http.server.request.duration');
+    expect(out).toMatch(/durian_cloud_service: Str\(zinc\)/);
+    expect(out).not.toContain('otlp-metric-offlist');
+    expect(out).not.toContain('otlp-metric-othernamespace');
+  });
+  test('OTLP: environment set on every resource', () => {
+    expect(out).toMatch(/deployment\.environment\.name: Str\(staging\)/);
+  });
+  test('OTLP metrics + spans (attributes, resource, status, events): no secret or PII value reaches the exporter', () => {
     expect(out).toContain('otlp-span-through');
     for (const s of OTLP_SECRETS) expect({ s, leaked: out.includes(s) }).toEqual({ s, leaked: false });
   });
