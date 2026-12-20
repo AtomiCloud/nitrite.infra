@@ -1008,6 +1008,8 @@ const ZINC_CONTAINERS = [
   { kind: 'Job', name: 'zinc-migration', container: 'migration', repo: 'migrate' },
 ];
 const GUARANTEE = /guarantee/i;
+// the keys of zinc's default section (lowercase); anything else in prod is not the default
+const GUARANTEE_KEYS = ['mode', 'quoteurl', 'quotetoken', 'batchsize', 'lookbackhours', 'sweepseconds', 'timeoutseconds'];
 const semverLess = (a: number[], b: number[]) => a[0] - b[0] || a[1] - b[1] || a[2] - b[2];
 const parseYamlText = (raw: unknown): unknown => {
   try {
@@ -1016,18 +1018,20 @@ const parseYamlText = (raw: unknown): unknown => {
     return String(raw);
   }
 };
-// the text of a document with every ConfigMap/Secret data value also parsed as YAML, so escapes are decoded
-const parsedText = (d: any) =>
-  JSON.stringify(d) +
-  Object.values({ ...(d?.data ?? {}), ...(d?.stringData ?? {}) })
-    .map((v) => JSON.stringify(parseYamlText(v)))
-    .join('');
+// the text of a document with every data payload decoded (Secret data and binaryData are base64) and parsed as
+// YAML, so escapes and encodings are seen. In memory only: never printed.
+const b64 = (v: unknown) => Buffer.from(String(v), 'base64').toString('utf8');
+const parsedText = (d: any) => {
+  const plain = d?.kind === 'Secret' ? [] : Object.values(d?.data ?? {});
+  const encoded = [...(d?.kind === 'Secret' ? Object.values(d?.data ?? {}) : []), ...Object.values(d?.binaryData ?? {})].map(b64);
+  return [JSON.stringify(d), ...[...plain, ...Object.values(d?.stringData ?? {}), ...encoded].flatMap((v) => [String(v), JSON.stringify(parseYamlText(v))])].join('\n');
+};
 const zincPreGuarantee = (docs: any[]) =>
   ZINC_CONTAINERS.every(({ kind, name, container, repo }) => {
     const ws = docs.filter((d: any) => d?.kind === kind && d?.metadata?.name === name);
     if (ws.length !== 1) return false;
     const spec = ws[0].spec?.template?.spec;
-    const cs = [...(spec?.initContainers ?? []), ...(spec?.containers ?? [])].filter((c: any) => c?.name === container);
+    const cs = (spec?.containers ?? []).filter((c: any) => c?.name === container);
     if (cs.length !== 1) return false;
     const m = new RegExp(`^ghcr\\.io/atomicloud/nitrite\\.zinc/${repo}:(\\d+)\\.(\\d+)\\.(\\d+)$`).exec(String(cs[0].image ?? ''));
     return !!m && semverLess([Number(m[1]), Number(m[2]), Number(m[3])], GUARANTEE_FIRST_ZINC) < 0;
@@ -1036,7 +1040,7 @@ const zincPreGuarantee = (docs: any[]) =>
 // [] when the rendered prod app is fine, else what is wrong
 const prodGuaranteeProblems = (app: string, docs: any[]): string[] => {
   if (!docs.some((d) => GUARANTEE.test(parsedText(d)))) return [];
-  if (!app.endsWith('-zinc.yaml')) return [`${app}: mentions Guarantee outside zinc`];
+  if (app !== 'nitrite-zinc.yaml') return [`${app}: mentions Guarantee outside prod zinc`];
   const problems: string[] = [];
   const offModes: unknown[] = zincPreGuarantee(docs) ? ['Off', false] : ['Off'];
   let sections = 0;
@@ -1066,6 +1070,8 @@ const prodGuaranteeProblems = (app: string, docs: any[]): string[] => {
       }
       sections++;
       const names = Object.keys(g).map((n) => n.toLowerCase());
+      const unknown = names.filter((n) => !GUARANTEE_KEYS.includes(n));
+      if (unknown.length) problems.push(`${file}: unknown Guarantee keys ${JSON.stringify(unknown)}`);
       if (new Set(names).size !== names.length) problems.push(`${file}: duplicate keys (ignoring case) in Guarantee`);
       const val = (key: string) => Object.entries(g).find(([n]) => n.toLowerCase() === key.toLowerCase())?.[1];
       if (!offModes.includes(val('Mode'))) problems.push(`${file}: Mode ${JSON.stringify(val('Mode'))} is not Off`);
@@ -1080,15 +1086,15 @@ const prodGuaranteeProblems = (app: string, docs: any[]): string[] => {
 // the same guard on rendered-style fixtures: it must catch every way around it found in review
 describe('prod Guarantee guard (fixtures)', () => {
   const settings = (g: string) => `Logs:\n  Level: Info\n${g}`;
-  const OFF = `Guarantee:\n  Mode: 'Off'\n  QuoteUrl: ""\n  QuoteToken: ""\n`;
+  const OFF = `Guarantee:\n  BatchSize: 50\n  LookbackHours: 48\n  Mode: 'Off'\n  QuoteToken: ""\n  QuoteUrl: ""\n  SweepSeconds: 30\n  TimeoutSeconds: 5\n`;
   const BOOL = `Guarantee:\n  Mode: false\n  QuoteUrl: ""\n  QuoteToken: ""\n`;
   const yaml = (s: string) => s.split('\n').map((l) => `    ${l}`).join('\n');
-  const fixture = (o: { g?: string; api?: string; mig?: string | null; apiEnv?: string; extra?: string } = {}) => {
+  const fixture = (o: { g?: string; api?: string; mig?: string | null; apiEnv?: string; extra?: string; initOld?: boolean } = {}) => {
     const g = o.g ?? OFF;
     const parts = [
       `apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: zinc-api-config\ndata:\n  settings.yaml: |\n${yaml(settings(g))}`,
       `apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: zinc-migration-config\ndata:\n  settings.yaml: |\n${yaml(settings(g))}`,
-      `apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: zinc-api\nspec:\n  template:\n    spec:\n      containers:\n        - name: api\n          image: "${o.api ?? 'ghcr.io/atomicloud/nitrite.zinc/api:1.83.0'}"\n${o.apiEnv ? `          env:\n            - name: ${o.apiEnv}\n              value: Shadow\n` : ''}`,
+      `apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: zinc-api\nspec:\n  template:\n    spec:\n${o.initOld ? `      initContainers:\n        - name: api\n          image: "ghcr.io/atomicloud/nitrite.zinc/api:1.83.0"\n` : ''}      containers:\n        - name: ${o.initOld ? 'server' : 'api'}\n          image: "${o.api ?? 'ghcr.io/atomicloud/nitrite.zinc/api:1.83.0'}"\n${o.apiEnv ? `          env:\n            - name: ${o.apiEnv}\n              value: Shadow\n` : ''}`,
     ];
     if (o.mig !== null)
       parts.push(`apiVersion: batch/v1\nkind: Job\nmetadata:\n  name: zinc-migration\nspec:\n  template:\n    spec:\n      containers:\n        - name: migration\n          image: "${o.mig ?? 'ghcr.io/atomicloud/nitrite.zinc/migrate:1.83.0'}"\n`);
@@ -1110,6 +1116,7 @@ describe('prod Guarantee guard (fixtures)', () => {
       { api: 'ghcr.io/atomicloud/nitrite.zinc/api:latest' },
       { mig: 'ghcr.io/atomicloud/nitrite.zinc/migrate@sha256:' + '0'.repeat(64) },
       { mig: null },
+      { initOld: true, api: NEW },
     ])
       expect({ o, bad: fixture({ g: BOOL, ...o }).length > 0 }).toEqual({ o, bad: true });
   });
@@ -1126,12 +1133,17 @@ describe('prod Guarantee guard (fixtures)', () => {
       `Guarantee:Mode: Shadow\n`,
       `Guarantee: Shadow\n`,
       `${OFF}Other:\n  Guarantee: x\n`,
+      `Guarantee:\n  Mode: 'Off'\n  Pilot: { Mode: PaidPilot }\n`,
     ])
       expect({ g, bad: fixture({ g }).length > 0 }).toEqual({ g, bad: true });
     expect(fixture({ apiEnv: 'ATOMI_Guarantee__Mode' }).length).toBeGreaterThan(0);
     expect(fixture({ apiEnv: '"ATOMI_Guar\\x61ntee__Mode"' }).length).toBeGreaterThan(0);
     expect(fixture({ extra: `apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: zinc-other\ndata:\n  a.yaml: |\n    Guarantee:\n      Mode: 'Off'\n` }).length).toBeGreaterThan(0);
     expect(fixture({ extra: `apiVersion: v1\nkind: Secret\nmetadata:\n  name: s\nstringData:\n  x: ATOMI_GUARANTEE__MODE\n` }).length).toBeGreaterThan(0);
+    const enc = (t: string) => Buffer.from(t).toString('base64');
+    expect(fixture({ extra: `apiVersion: v1\nkind: Secret\nmetadata:\n  name: s\ndata:\n  settings.yaml: ${enc('Guarantee:\n  Mode: Shadow\n')}\n` }).length).toBeGreaterThan(0);
+    expect(fixture({ extra: `apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: zinc-api-config\nbinaryData:\n  settings.yaml: ${enc('Guarantee:\n  Mode: Shadow\n')}\n` }).length).toBeGreaterThan(0);
+    expect(prodGuaranteeProblems('nitrite-staging-zinc.yaml', docsOf(`kind: ConfigMap\nmetadata:\n  name: zinc-api-config\ndata:\n  settings.yaml: |\n    Guarantee:\n      Mode: 'Off'\n`)).length).toBeGreaterThan(0);
     expect(prodGuaranteeProblems('nitrite-tin.yaml', docsOf(`kind: ConfigMap\nmetadata:\n  name: t\ndata:\n  a: "Guar\\x61ntee"\n`)).length).toBeGreaterThan(0);
   });
 });
