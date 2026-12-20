@@ -25,9 +25,9 @@ ingress:
       paths:
         - path: /
           pathType: Prefix
-# Fork build pinned by commit (aldehyde.logto merge 8f73f07450dad578d6da31cb27fb8dc68c63ba90 (PR 4: fixed-code test account), chart v1.5.0+).
+# Fork build pinned by commit (aldehyde.logto merge bd9b30560a07688e655648ae7040abf8bfae535d (PR 3 seal loader + Shimmer, on top of PR 4 test account), chart v1.5.0+).
 # CI publishes sha-<full commit> for every aldehyde push and never moves the
 # 1.46.0 tag prod runs. Migrations still target the upstream version.
 image:
-  tag: sha-8f73f07450dad578d6da31cb27fb8dc68c63ba90
+  tag: sha-bd9b30560a07688e655648ae7040abf8bfae535d
   alterationTarget: 1.46.0
