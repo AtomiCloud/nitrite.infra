@@ -1053,6 +1053,37 @@ const zincPreGuarantee = (docs: any[]) =>
   });
 
 // [] when the rendered prod app is fine, else what is wrong
+// Bun.YAML.parse keeps the LAST of repeated keys silently, so repeats are found on the text: every mapping key
+// (block style, as Helm renders settings), compared case-insensitively within its mapping. Strict on purpose.
+const repeatedKeys = (text: string): string[] => {
+  const found: string[] = [];
+  const stack: { col: number; keys: Set<string> }[] = [];
+  let block = -1; // inside a block scalar started at this indent
+  for (const line of text.split('\n')) {
+    if (!line.trim() || line.trim().startsWith('#')) continue;
+    const indent = line.length - line.trimStart().length;
+    if (block >= 0) {
+      if (indent > block) continue;
+      block = -1;
+    }
+    const m = /^(\s*)(-\s+)?("(?:[^"\\]|\\.)*"|'(?:[^']|'')*'|[^\s#'"-][^:#]*?|-[^\s:#][^:#]*?)\s*:(\s|$)/.exec(line);
+    if (!m) continue;
+    const col = m[1].length + (m[2]?.length ?? 0);
+    if (m[2]) while (stack.length && stack[stack.length - 1].col >= col) stack.pop();
+    else while (stack.length && stack[stack.length - 1].col > col) stack.pop();
+    if (!stack.length || stack[stack.length - 1].col < col) stack.push({ col, keys: new Set() });
+    let key = m[3];
+    try {
+      key = Object.keys(Bun.YAML.parse(`${m[3]}: 0`) as object)[0] ?? key;
+    } catch {}
+    const k = key.toLowerCase();
+    if (stack[stack.length - 1].keys.has(k)) found.push(key);
+    stack[stack.length - 1].keys.add(k);
+    if (/:\s*[|>][-+0-9]*\s*(#.*)?$/.test(line)) block = indent;
+  }
+  return found;
+};
+
 const prodGuaranteeProblems = (app: string, docs: any[]): string[] => {
   // fail closed on what cannot be read: zinc mounts no binary config at all, and nothing anywhere may be undecodable
   const unreadable = docs.flatMap((d) => [
@@ -1073,6 +1104,8 @@ const prodGuaranteeProblems = (app: string, docs: any[]): string[] => {
     for (const k of keys) {
       if (d.data?.[k] === undefined) continue;
       const settings = parseYamlText(d.data[k]) as any;
+      const repeats = GUARANTEE.test(JSON.stringify(settings)) ? repeatedKeys(String(d.data[k])) : [];
+      if (repeats.length) problems.push(`${where} ${k}: repeated keys (ignoring case) ${JSON.stringify(repeats)}`);
       if (!GUARANTEE.test(JSON.stringify(settings))) continue;
       const file = `${where} ${k}`;
       const top = settings && typeof settings === 'object' ? Object.keys(settings).filter((n) => GUARANTEE.test(n)) : [];
@@ -1170,6 +1203,10 @@ describe('prod Guarantee guard (fixtures)', () => {
       `Guarantee:\n  Mode: 'Off'\n  QuoteUrl: http://x\n`,
       `Guarantee:\n  Mode: 'Off'\n  QuoteToken: t\n`,
       `Guarantee:\n  Mode: 'Off'\n  mode: PaidPilot\n`,
+      `Guarantee:\n  Mode: Shadow\n  Mode: 'Off'\n`,
+      `Guarantee:\n  Mode: 'Off'\n  QuoteToken: t\n  QuoteToken: ""\n`,
+      `Guarantee:\n  Mode: Shadow\nGuarantee:\n  Mode: 'Off'\n`,
+      `Guarantee:\n  Mode: Shadow\n"Guarantee":\n  Mode: 'Off'\n`,
       `Guarantee:\n  Mode: 'Off'\n  QUOTEURL: http://x\n`,
       `guarantee:\n  mode: Shadow\n`,
       `Guarantee:\n  Mode: 'Off'\nGUARANTEE:\n  Mode: Shadow\n`,
