@@ -39,8 +39,8 @@ run "first_build_plans" {
     error_message = "expected one ACM validation record per brand name"
   }
   assert {
-    condition     = length(aws_ssm_parameter.user) == 10
-    error_message = "with no KTMB values, exactly the 3 optional Airwallex + 2 optional Google parameters (placeholders) are planned, for prod AND staging"
+    condition     = length(aws_ssm_parameter.user) == 12
+    error_message = "with no KTMB values, exactly the 3 optional Airwallex + 2 optional Google parameters (placeholders) are planned, for prod AND staging, plus the 2 STAGING-ONLY telemetry Access-token parameters"
   }
   assert {
     condition     = aws_ssm_parameter.user["staging:zinc/ATOMI_Payment__Airwallex__ClientId"].name == "/nitrite-staging/raichu/zinc/ATOMI_Payment__Airwallex__ClientId" && aws_ssm_parameter.user["zinc/ATOMI_Payment__Airwallex__ClientId"].name == "/nitrite/raichu/zinc/ATOMI_Payment__Airwallex__ClientId"
@@ -483,6 +483,42 @@ run "google_client_sealed_reaches_both_trees" {
   assert {
     condition     = nonsensitive(aws_ssm_parameter.user["lithium/GOOGLE_CLIENT_SECRET"].value) == "GOCSPX-test" && nonsensitive(aws_ssm_parameter.user["staging:lithium/GOOGLE_CLIENT_SECRET"].value) == "GOCSPX-test"
     error_message = "the sealed secret lands in both trees"
+  }
+}
+
+run "telemetry_access_token_defaults_to_the_placeholder_in_staging_only" {
+  command = plan
+  variables {
+    allow_new_generated_secrets = true
+  }
+  assert {
+    condition     = nonsensitive(aws_ssm_parameter.user["staging:telemetry/CF_ACCESS_CLIENT_ID"].value) == "__UNSET__" && nonsensitive(aws_ssm_parameter.user["staging:telemetry/CF_ACCESS_CLIENT_SECRET"].value) == "__UNSET__"
+    error_message = "unsealed telemetry Access token = the placeholder, never an empty value"
+  }
+  assert {
+    condition     = aws_ssm_parameter.user["staging:telemetry/CF_ACCESS_CLIENT_ID"].name == "/nitrite-staging/raichu/telemetry/CF_ACCESS_CLIENT_ID" && aws_ssm_parameter.user["staging:telemetry/CF_ACCESS_CLIENT_SECRET"].name == "/nitrite-staging/raichu/telemetry/CF_ACCESS_CLIENT_SECRET"
+    error_message = "the telemetry Access token sits under telemetry/ in the STAGING SSM tree"
+  }
+  assert {
+    condition     = length([for k in keys(aws_ssm_parameter.user) : k if strcontains(k, "telemetry/")]) == 2 && length([for p in values(aws_ssm_parameter.user) : p.name if startswith(p.name, "/nitrite/raichu/telemetry/")]) == 0
+    error_message = "prod has NO telemetry parameter: only the two staging ones exist"
+  }
+}
+
+run "telemetry_access_token_sealed_reaches_staging_only" {
+  command = plan
+  variables {
+    allow_new_generated_secrets            = true
+    primordial_obs_cf_access_client_id     = "test-client-id.access"
+    primordial_obs_cf_access_client_secret = "test-client-secret"
+  }
+  assert {
+    condition     = nonsensitive(aws_ssm_parameter.user["staging:telemetry/CF_ACCESS_CLIENT_ID"].value) == "test-client-id.access" && nonsensitive(aws_ssm_parameter.user["staging:telemetry/CF_ACCESS_CLIENT_SECRET"].value) == "test-client-secret"
+    error_message = "the sealed Access token lands in the staging tree"
+  }
+  assert {
+    condition     = length([for p in values(aws_ssm_parameter.user) : p.name if startswith(p.name, "/nitrite/raichu/telemetry/")]) == 0
+    error_message = "even when sealed, prod gets no telemetry parameter"
   }
 }
 
