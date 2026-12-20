@@ -998,38 +998,83 @@ describe.skipIf(!R || !existsSync(join(R ?? '', 'staging')))('rendered: quote se
   const deploy = () => quote().find((d) => d.kind === 'Deployment' && d.metadata.name === 'quote');
 
   // zinc's chart ships a DEFAULT Guarantee section (Mode Off, no URL, no token). Prod may carry that default and
-  // nothing else: never another Mode, never a QuoteUrl or QuoteToken value.
+  // nothing else: never another Mode, never a QuoteUrl or QuoteToken value, and nowhere but zinc's settings files.
+  // .NET configuration keys are case-insensitive, so every check here is too.
   // Helm renders an unquoted `Off` as the YAML 1.1 boolean false, which zinc's option validation rejects at start.
-  // That is tolerated ONLY while prod's zinc image predates the guarantee code (first release: 1.91.0, where the
-  // setting does not exist); from 1.91.0 on prod must render the string "Off" (zinc quotes it in its charts).
+  // That is tolerated ONLY while EVERY rendered prod zinc image is a recognised release below 1.91.0 (the first
+  // with the setting, where the setting does not exist); otherwise prod must render the string "Off".
   const GUARANTEE_FIRST_ZINC = [1, 91, 0];
+  const ZINC_SETTINGS = { 'zinc-api-config': ['settings.yaml', 'settings.raichu.yaml'], 'zinc-migration-config': ['settings.yaml', 'settings.raichu.yaml'] } as Record<string, string[]>;
   const semverLess = (a: number[], b: number[]) => a[0] - b[0] || a[1] - b[1] || a[2] - b[2];
-  const prodZincTags = () => [...read('gitops/nitrite/values/zinc.yaml').matchAll(/tag:\s*(\d+)\.(\d+)\.(\d+)/g)].map((m) => [1, 2, 3].map((i) => Number(m[i])));
+  const GUARANTEE = /guarantee/i;
+  // every container image of the rendered zinc workloads that is a zinc image
+  const zincImages = (docs: any[]) =>
+    docs
+      .flatMap((d: any) => {
+        const spec = d?.spec?.jobTemplate?.spec?.template?.spec ?? d?.spec?.template?.spec;
+        return spec ? [...(spec.containers ?? []), ...(spec.initContainers ?? [])].map((c: any) => String(c.image ?? '')) : [];
+      })
+      .filter((img: string) => /nitrite\.zinc\//.test(img));
+  const recognisedTag = (img: string) => {
+    const m = /^ghcr\.io\/atomicloud\/nitrite\.zinc\/[a-z-]+:(\d+)\.(\d+)\.(\d+)$/.exec(img);
+    return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : null;
+  };
+  // the value of a key in a YAML mapping, matched case-insensitively (null if absent)
+  const keyCI = (o: any, k: string) => (o && typeof o === 'object' ? (Object.entries(o).find(([n]) => n.toLowerCase() === k.toLowerCase())?.[1] ?? null) : null);
 
   test('prod renders no quote service; any Guarantee settings are the zinc default, switched Off', () => {
-    const tags = prodZincTags();
-    expect(tags.length).toBeGreaterThan(0);
-    const preGuarantee = tags.every((t) => semverLess(t, GUARANTEE_FIRST_ZINC) < 0);
     for (const { app, text } of rendered('prod')) {
       expect({ app, quoteApp: app.includes('quote') }).toEqual({ app, quoteApp: false });
       expect({ app, role: text.includes('quote_ro') || text.includes('snatcherseal.oracle') }).toEqual({ app, role: false });
-      if (!/Guarantee/.test(text)) continue;
-      // only zinc may mention it, and only inside its settings ConfigMaps
+      if (!GUARANTEE.test(text)) continue;
+      // only zinc may mention it
       expect({ app, zinc: app.endsWith('-zinc.yaml') }).toEqual({ app, zinc: true });
-      const sections = docsOf(text)
-        .filter((d: any) => d?.kind === 'ConfigMap')
-        .flatMap((d: any) => Object.values(d.data ?? {}).map((v) => Bun.YAML.parse(String(v)) as any))
-        .filter((s: any) => s?.Guarantee)
-        .map((s: any) => s.Guarantee);
-      expect(sections.length).toBeGreaterThan(0);
-      expect(docsOf(text).filter((d: any) => d?.kind === 'ExternalSecret' && JSON.stringify(d).includes('Guarantee'))).toEqual([]);
-      for (const g of sections) {
-        const offModes: unknown[] = preGuarantee ? ['Off', false] : ['Off'];
-        expect({ app, mode: offModes.includes(g.Mode) }).toEqual({ app, mode: true });
-        expect({ app, url: g.QuoteUrl ?? '' }).toEqual({ app, url: '' });
-        expect({ app, token: g.QuoteToken ?? '' }).toEqual({ app, token: '' });
+      const docs = docsOf(text);
+      const images = zincImages(docs);
+      expect(images.length).toBeGreaterThan(0);
+      const tags = images.map(recognisedTag);
+      const preGuarantee = tags.every((t) => t !== null && semverLess(t, GUARANTEE_FIRST_ZINC) < 0);
+      const offModes: unknown[] = preGuarantee ? ['Off', false] : ['Off'];
+      let sections = 0;
+      for (const d of docs) {
+        const keys = d?.kind === 'ConfigMap' ? ZINC_SETTINGS[d.metadata?.name] : undefined;
+        // anywhere outside the known settings files (env vars, other ConfigMaps or keys, Secrets...): never
+        const rest = keys ? { ...d, data: Object.fromEntries(Object.entries(d.data ?? {}).filter(([k]) => !keys.includes(k))) } : d;
+        expect({ app, kind: d?.kind, name: d?.metadata?.name, mentions: GUARANTEE.test(JSON.stringify(rest)) }).toEqual({ app, kind: d?.kind, name: d?.metadata?.name, mentions: false });
+        if (!keys) continue;
+        for (const k of keys) {
+          const raw = d.data?.[k];
+          if (raw === undefined || !GUARANTEE.test(String(raw))) continue;
+          const settings = Bun.YAML.parse(String(raw)) as any;
+          // the section must sit at the top level under one (case-insensitive) Guarantee key
+          const top = Object.keys(settings ?? {}).filter((n) => GUARANTEE.test(n));
+          expect({ app, file: k, topLevel: top.length === 1 && top[0].toLowerCase() === 'guarantee' }).toEqual({ app, file: k, topLevel: true });
+          const g = keyCI(settings, 'Guarantee');
+          // and the word may appear nowhere else in that file
+          const others = { ...settings };
+          delete others[top[0]];
+          expect({ app, file: k, elsewhere: GUARANTEE.test(JSON.stringify(others)) }).toEqual({ app, file: k, elsewhere: false });
+          sections++;
+          expect({ app, file: k, mode: offModes.includes(keyCI(g, 'Mode')) }).toEqual({ app, file: k, mode: true });
+          expect({ app, file: k, url: keyCI(g, 'QuoteUrl') ?? '' }).toEqual({ app, file: k, url: '' });
+          expect({ app, file: k, token: keyCI(g, 'QuoteToken') ?? '' }).toEqual({ app, file: k, token: '' });
+        }
       }
+      expect(sections).toBeGreaterThan(0);
     }
+  });
+
+  // the checks above must catch the ways around them
+  test('the prod Guarantee guard catches a non-Off mode, an env override, a lowercase section and an unknown tag', () => {
+    const offModes = (imgs: string[]) => (imgs.map(recognisedTag).every((t) => t !== null && semverLess(t, GUARANTEE_FIRST_ZINC) < 0) ? ['Off', false] : ['Off']);
+    expect(offModes(['ghcr.io/atomicloud/nitrite.zinc/api:1.83.0'])).toEqual(['Off', false]);
+    expect(offModes(['ghcr.io/atomicloud/nitrite.zinc/api:1.91.0'])).toEqual(['Off']);
+    expect(offModes(['ghcr.io/atomicloud/nitrite.zinc/api:1.83.0', 'ghcr.io/atomicloud/nitrite.zinc/migrate:latest'])).toEqual(['Off']);
+    expect(offModes(['ghcr.io/atomicloud/nitrite.zinc/api@sha256:' + '0'.repeat(64)])).toEqual(['Off']);
+    expect(keyCI({ guarantee: { mode: 'Shadow' } }, 'Guarantee')).toEqual({ mode: 'Shadow' });
+    expect(keyCI(keyCI({ GUARANTEE: { MODE: 'PaidPilot' } }, 'Guarantee'), 'Mode')).toBe('PaidPilot');
+    const env = { kind: 'Deployment', spec: { template: { spec: { containers: [{ env: [{ name: 'ATOMI_Guarantee__Mode', value: 'Shadow' }] }] } } } };
+    expect(GUARANTEE.test(JSON.stringify(env))).toBe(true);
   });
 
   test('in-cluster only: a ClusterIP Service on 8080, no Ingress', () => {
