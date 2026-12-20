@@ -844,6 +844,19 @@ describe.skipIf(!R || !existsSync(join(R ?? '', 'staging')))('rendered envs', ()
     const es = docs.find((d: any) => d?.kind === 'ExternalSecret' && d.metadata.name === 'telemetry-primordial-access');
     expect(es.spec.secretStoreRef.name).toBe('aws-ssm-staging');
     expect(es.spec.data.map((x: any) => x.remoteRef.key).sort()).toEqual(['telemetry/CF_ACCESS_CLIENT_ID', 'telemetry/CF_ACCESS_CLIENT_SECRET']);
+    // the store must actually serve the ExternalSecret's namespace, or ESO never makes the Secret and Alloy never starts
+    const store = docsOf(readFileSync(join(import.meta.dir, 'platform/config/staging.yaml'), 'utf8')).find((d: any) => d?.kind === 'ClusterSecretStore' && d.metadata.name === 'aws-ssm-staging');
+    expect(store.spec.conditions.flatMap((c: any) => c.namespaces ?? [])).toContain(es.metadata.namespace);
+    // Reloader rolls Alloy when the token is sealed / rotated (it reads it from env)
+    expect(alloy.spec.controller.extraAnnotations['reloader.stakater.com/auto']).toBe('true');
+    // every collector pod carries the durian.cloud labels (README rule): Alloy, operator, kube-state-metrics, hook Jobs
+    const durian = (l: Record<string, string> = {}) => ['landscape', 'platform', 'service', 'module'].every((k) => l[`durian.cloud/${k}`]);
+    expect(durian(alloy.spec.controller.podLabels)).toBe(true);
+    for (const d of docs.filter((x: any) => ['Deployment', 'Job'].includes(x?.kind))) {
+      expect({ obj: `${d.kind}/${d.metadata.name}`, labelled: durian(d.spec.template.metadata.labels) }).toEqual({ obj: `${d.kind}/${d.metadata.name}`, labelled: true });
+    }
+    // no Grafana Cloud host-info connector (it would tap spans before the filters)
+    expect(cfg).not.toContain('otelcol.connector.host_info');
   });
 
   test('zinc + tin: OTLP still OFF in prod', () => {

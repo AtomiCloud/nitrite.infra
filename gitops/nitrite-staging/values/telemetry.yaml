@@ -91,6 +91,8 @@ clusterMetrics:
   enabled: true
   kubelet: { enabled: false }
   kubeletResource: { enabled: false }
+  # cAdvisor is node-level by design (no per-namespace endpoint): it is scraped per node and everything outside
+  # nitrite-staging is dropped before export. Kept: it is the only source of pod CPU / memory usage.
   cadvisor:
     metricsTuning:
       useDefaultAllowList: false
@@ -116,6 +118,7 @@ clusterMetrics:
         - kube_pod_container_status_restarts_total
         - kube_pod_container_status_terminated_reason
         - kube_pod_container_status_waiting_reason
+        - kube_pod_labels
         - kube_pod_status_phase
         - kube_statefulset_status_replicas_ready
   controlPlane: { enabled: false }
@@ -143,7 +146,7 @@ podLogsViaKubernetesApi:
       replace    = "<redacted>"
     }
     stage.replace {
-      expression = "(?i)(?:password|passwd|pwd|secret|client_secret|api[_-]?key|access[_-]?token|refresh[_-]?token|id[_-]?token|token|cvv|cvc|card[_-]?number|passport[_-]?(?:no|number)?|nric)\"\\s*:\\s*\"([^\"]*)\""
+      expression = "(?i)(?:password|passwd|pwd|secret|client_secret|api[_-]?key|access[_-]?token|refresh[_-]?token|id[_-]?token|token|cvv|cvc|card[_-]?number|passport[_-]?(?:no|number)?|nric)\\\\?\"\\s*:\\s*\\\\?\"((?:\\\\.|[^\"\\\\])*)"
       replace    = "<redacted>"
     }
     stage.replace {
@@ -179,7 +182,7 @@ podLogsViaKubernetesApi:
       replace    = "<passport>"
     }
     stage.replace {
-      expression = "(?i)\"(?:first_?name|last_?name|full_?name|given_?name|family_?name|passenger_?name|holder_?name|name_on_card|display_?name)\"\\s*:\\s*\"([^\"]*)\""
+      expression = "(?i)\\\\?\"(?:name|first_?name|last_?name|full_?name|given_?name|family_?name|passenger_?name|holder_?name|name_on_card|display_?name|customer_?name|contact_?name|user_?name|guest_?name)\\\\?\"\\s*:\\s*\\\\?\"((?:\\\\.|[^\"\\\\])*)"
       replace    = "<name>"
     }
   # end:redaction-logs
@@ -207,15 +210,20 @@ applicationObservability:
         - { from: pod, key: durian.cloud/module, tag_name: durian_cloud_module }
   logs:
     enabled: false
+  # The Grafana Cloud host-info connector taps spans BEFORE the filters; not needed (no App Observability).
+  connectors:
+    grafanaCloudMetrics:
+      enabled: false
   # begin:redaction-otlp
   metrics:
     filters:
       # Keep-list on the RAW OTLP names (dotted, before Prometheus conversion): app + runtime metrics only.
       metric:
         - not IsMatch(name, "^(http[._]|aspnetcore[._]|kestrel[._]|signalr[._]|dotnet[._]|process[._]|db[._]|rpc[._]|messaging[._]|zinc[._]|tin[._]|redis[._]|npgsql[._])")
-      # Only nitrite-staging workloads (other namespaces are dropped; there is no network policy on the port).
+      # Only data VERIFIED as from a nitrite-staging pod (k8sattributes) is kept; other or unknown senders are dropped
+      # (there is no network policy on the port).
       datapoint:
-        - resource.attributes["k8s.namespace.name"] != nil and resource.attributes["k8s.namespace.name"] != "nitrite-staging"
+        - resource.attributes["k8s.namespace.name"] == nil or resource.attributes["k8s.namespace.name"] != "nitrite-staging"
     transforms:
       resource:
         - set(attributes["deployment.environment.name"], "staging")
@@ -232,12 +240,20 @@ applicationObservability:
     filters:
       span:
         - IsMatch(attributes["url.path"], "^/(health|healthz|ready|readyz|live|livez|metrics)$")
-        - resource.attributes["k8s.namespace.name"] != nil and resource.attributes["k8s.namespace.name"] != "nitrite-staging"
+        - resource.attributes["k8s.namespace.name"] == nil or resource.attributes["k8s.namespace.name"] != "nitrite-staging"
     transforms:
       resource:
         - set(attributes["deployment.environment.name"], "staging")
+        # Primordial's label standard (underscored) alongside the OTel names
+        - set(attributes["deployment_environment_name"], "staging")
+        - set(attributes["k8s_cluster_name"], "raichu-emerald")
+        - replace_all_patterns(attributes, "value", "[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}", "<email>")
         - delete_matching_keys(attributes, "(?i).*(authorization|cookie|password|passwd|secret|token|api[_-]?key|cvv|cvc|card|pan|passport|nric|email|phone|first_?name|last_?name|full_?name|passenger|holder|request\\.body|response\\.body).*")
       span:
+        # raw SQL text and query strings never leave (route templates + url.path stay)
+        - delete_matching_keys(attributes, "^(db\\.statement|db\\.query\\.text|url\\.query|http\\.target|http\\.request\\.body.*|http\\.response\\.body.*)$")
+        - replace_pattern(attributes["url.full"], "\\?.*$", "")
+        - replace_pattern(attributes["http.url"], "\\?.*$", "")
         - delete_matching_keys(attributes, "(?i).*(authorization|cookie|password|passwd|secret|token|api[_-]?key|cvv|cvc|card|pan|passport|nric|email|phone|first_?name|last_?name|full_?name|passenger|holder|request\\.body|response\\.body).*")
         - replace_all_patterns(attributes, "value", "(?i)(token|code|key|secret|password|signature|sig)=[^&\\s]+", "${1}=<redacted>")
         - replace_all_patterns(attributes, "value", "eyJ[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{8,}", "<jwt>")
@@ -282,6 +298,10 @@ alloy-operator:
   podLabels:
     <<: *durianPod
     durian.cloud/module: alloy-operator
+  waitForAlloyRemoval: # the chart's install / delete hook Jobs
+    podLabels:
+      <<: *durianPod
+      durian.cloud/module: finalizer-hook
 
 telemetryServices:
   kube-state-metrics:
@@ -289,6 +309,8 @@ telemetryServices:
     podLabels:
       <<: *durianPod
       durian.cloud/module: kube-state-metrics
+    # kube_pod_labels carries the durian.cloud labels, so pod CPU / memory / restarts join to service + module
+    metricLabelsAllowlist: ["pods=[durian.cloud/landscape,durian.cloud/platform,durian.cloud/service,durian.cloud/module]"]
     namespaces: nitrite-staging # watch only our namespace (its args: --namespaces)
     resources:
       requests: { cpu: 10m, memory: 64Mi }

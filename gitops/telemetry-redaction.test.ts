@@ -63,6 +63,8 @@ const LOG_CASES = [
   { kind: 'Logto verification code', line: 'sent verification code 482913 to user', secret: '482913', marker: 'to user' },
   { kind: 'JWT', line: 'token eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U seen', secret: 'eyJhbGciOiJIUzI1NiJ9', marker: 'seen' },
   { kind: 'passenger name (JSON)', line: '{"passenger_name":"Ali bin Abu","seat":"A1"}', secret: 'Ali bin Abu', marker: 'seat' },
+  { kind: 'bare name field (JSON)', line: '{"name":"Siti Nurhaliza","plan":"barecase2"}', secret: 'Siti Nurhaliza', marker: 'barecase2' },
+  { kind: 'password in JSON-in-JSON (escaped quotes)', line: '{"msg":"body={\"password\":\"p@ss \\\"w0rd\"}","tag":"escapedcase3"}', secret: 'p@ss', marker: 'escapedcase' },
   { kind: 'passport number', line: 'passport A12345678 checked at counter', secret: 'A12345678', marker: 'checked at counter' },
   { kind: 'client secret', line: 'config client_secret: skLIVEabcdef123456 loaded', secret: 'skLIVEabcdef123456', marker: 'loaded' },
   { kind: 'airwallex api key', line: 'airwallex api_key=awxKEY987654321 ok', secret: 'awxKEY987654321', marker: 'ok' },
@@ -70,7 +72,7 @@ const LOG_CASES = [
 // Ordinary lines must survive (no over-redaction of ids, durations, timestamps).
 const KEEP = 'booking 550e8400-e29b-41d4-a716-446655440000 confirmed in 120ms at 1797739031';
 
-const OTLP_SECRETS = ['STATUSMAIL@example.com', 'resmail@example.com', 'dpmail@example.com', 'RESTOKEN123', 'SPANCODE999', 'COOKIESPAN', 'dbuser@example.com', 'evt@example.com'];
+const OTLP_SECRETS = ['RAWSQLVALUE', 'QUERYSECRET', 'STATUSMAIL@example.com', 'resmail@example.com', 'dpmail@example.com', 'RESTOKEN123', 'SPANCODE999', 'COOKIESPAN', 'dbuser@example.com', 'evt@example.com'];
 
 let out = '';
 let dir = '';
@@ -149,6 +151,8 @@ otelcol.exporter.debug "out" {
         gauge('some.random.metric', 'nitrite-staging', 'otlp-metric-offlist', []),
         // dropped: another namespace
         gauge('http.server.request.duration', 'nitrite', 'otlp-metric-othernamespace', []),
+        // dropped: sender not verified as a nitrite-staging pod (no namespace)
+        { ...gauge('http.server.request.duration', '', 'otlp-metric-unverified', []), resource: { attributes: [attr('service.name', 'stranger')] } },
       ],
     }),
   });
@@ -160,13 +164,17 @@ otelcol.exporter.debug "out" {
         traceId: '5b8efff798038103d269b633813fc60c', spanId: 'eee19b7ec3c1b174', name: 'GET /callback', kind: 2,
         status: { code: 2, message: 'lookup failed for STATUSMAIL@example.com' },
         startTimeUnixNano: now, endTimeUnixNano: now,
-        attributes: [attr('url.full', 'https://auth.staging.snatcherseal.com/callback?code=SPANCODE999&state=1'), attr('enduser.email', 'x@example.com'), attr('http.request.header.cookie', 'c=COOKIESPAN'), attr('db.query.text', "select * from users where email='dbuser@example.com'"), attr('marker', 'otlp-span-through')],
+        attributes: [attr('url.full', 'https://auth.staging.snatcherseal.com/callback?code=SPANCODE999&q=QUERYSECRET'), attr('db.statement', "select * from t where v='RAWSQLVALUE'"), attr('enduser.email', 'x@example.com'), attr('http.request.header.cookie', 'c=COOKIESPAN'), attr('db.query.text', "select * from users where email='dbuser@example.com'"), attr('marker', 'otlp-span-through')],
         events: [{ timeUnixNano: now, name: 'audit', attributes: [attr('detail', 'mail evt@example.com')] }],
+      }, {
+        // a span WITHOUT url.full / db fields must pass the fail-closed transform untouched
+        traceId: '5b8efff798038103d269b633813fc60c', spanId: 'fff19b7ec3c1b175', name: 'internal work', kind: 1,
+        startTimeUnixNano: now, endTimeUnixNano: now, attributes: [attr('marker', 'otlp-plain-span-through')],
       }] }] }],
     }),
   });
   // collect output until every log marker and both OTLP markers are in (max 30 s)
-  const want = [...LOG_CASES.map((c) => c.marker), 'confirmed in 120ms', 'otlp-metric-kept', 'otlp-span-through'];
+  const want = [...LOG_CASES.map((c) => c.marker), 'confirmed in 120ms', 'otlp-metric-kept', 'otlp-span-through', 'otlp-plain-span-through'];
   for (let i = 0; i < 60; i++) {
     const logs = Bun.spawnSync(['docker', 'logs', name], { stdout: 'pipe', stderr: 'pipe' });
     // ONLY the data Alloy emitted (echo + debug exporter), not its own startup log (which quotes the config)
@@ -198,9 +206,14 @@ describe.skipIf(!run)('telemetry collector redaction (real Alloy, rendered confi
     expect(out).toMatch(/durian_cloud_service: Str\(zinc\)/);
     expect(out).not.toContain('otlp-metric-offlist');
     expect(out).not.toContain('otlp-metric-othernamespace');
+    expect(out).not.toContain('otlp-metric-unverified');
   });
-  test('OTLP: environment set on every resource', () => {
+  test('OTLP: environment + cluster set on every resource (OTel and Primordial names); plain spans pass', () => {
     expect(out).toMatch(/deployment\.environment\.name: Str\(staging\)/);
+    expect(out).toMatch(/deployment_environment_name: Str\(staging\)/);
+    expect(out).toMatch(/k8s_cluster_name: Str\(raichu-emerald\)/);
+    expect(out).toContain('otlp-plain-span-through');
+    expect(out).toContain('url.full: Str(https://auth.staging.snatcherseal.com/callback)');
   });
   test('OTLP metrics + spans (attributes, resource, status, events): no secret or PII value reaches the exporter', () => {
     expect(out).toContain('otlp-span-through');
