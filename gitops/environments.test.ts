@@ -404,6 +404,29 @@ describe('zinc config checksum (staging only)', () => {
   });
 });
 
+// STAGING-only Cloudflare Access token for the telemetry collector (nitrite-staging-telemetry).
+// No Argo app renders this dir yet (the collector's PR adds it), so check the files directly.
+describe('telemetry Access-token ExternalSecret (staging only)', () => {
+  const es = () => find('gitops/nitrite-staging/telemetry/externalsecret.yaml', 'ExternalSecret', 'telemetry-primordial-access');
+  test('staging store, telemetry namespace, the two headers from telemetry/CF_ACCESS_CLIENT_ID|SECRET', () => {
+    const e = es();
+    expect(e.metadata.namespace).toBe('nitrite-staging-telemetry');
+    expect(e.spec.secretStoreRef).toEqual({ kind: 'ClusterSecretStore', name: 'aws-ssm-staging' });
+    expect(e.spec.target).toEqual({ name: 'telemetry-primordial-access', creationPolicy: 'Owner' });
+    expect(e.spec.data).toEqual([
+      { secretKey: 'CF_ACCESS_CLIENT_ID', remoteRef: { key: 'telemetry/CF_ACCESS_CLIENT_ID' } },
+      { secretKey: 'CF_ACCESS_CLIENT_SECRET', remoteRef: { key: 'telemetry/CF_ACCESS_CLIENT_SECRET' } },
+    ]);
+  });
+  test('kustomization lists it in the same namespace; nothing in prod mentions telemetry-primordial-access', () => {
+    const k = Bun.YAML.parse(read('gitops/nitrite-staging/telemetry/kustomization.yaml')) as any;
+    expect(k.namespace).toBe('nitrite-staging-telemetry');
+    expect(k.resources).toEqual(['externalsecret.yaml']);
+    expect(read('gitops/clusters/raichu-emerald/nitrite.yaml').includes('telemetry')).toBe(false);
+    expect(readdirSync(join(root, 'gitops/nitrite')).includes('telemetry')).toBe(false);
+  });
+});
+
 // ---------------- rendered output (RENDER_DIR) ----------------
 const R = process.env.RENDER_DIR;
 const rendered = (env: 'prod' | 'staging') =>

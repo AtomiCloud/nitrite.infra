@@ -17,6 +17,8 @@
 #    creates the apps and writes Secret nitrite-logto-apps; RUNBOOK 6.)
 #   OPTIONAL  google.*: always created (both envs); unset = "__UNSET__". Only the
 #             lithium-provisioner reads it (GOOGLE=on fails closed on the placeholder).
+#   OPTIONAL  primordial_obs.*: STAGING tree only (no prod parameter); unset = "__UNSET__".
+#             The Cloudflare Access service token of the staging telemetry collector.
 #   OPTIONAL  ktmb.proxy: not wired into any ExternalSecret yet (D9).
 #
 # KTMB accounts (owner, 2026-12-16): UNTIL LAUNCH prod is the test bed and uses
@@ -132,6 +134,21 @@ variable "google_client_secret" {
   sensitive   = true
 }
 
+# ---------- primordial_obs (staging telemetry -> Primordial, behind Cloudflare Access) ----------
+variable "primordial_obs_cf_access_client_id" {
+  description = "Cloudflare Access service token client id (CF-Access-Client-Id) the staging telemetry collector sends to Primordial. From Primordial's tofu: the snatcherseal-staging service token. STAGING only."
+  type        = string
+  default     = null
+  sensitive   = true
+}
+
+variable "primordial_obs_cf_access_client_secret" {
+  description = "Cloudflare Access service token client secret (CF-Access-Client-Secret). Same token. STAGING only."
+  type        = string
+  default     = null
+  sensitive   = true
+}
+
 locals {
   unset = "__UNSET__"
 
@@ -170,7 +187,13 @@ locals {
     "staging:tin/KTMB_EMAIL"    = var.ktmb_email
     "staging:tin/KTMB_PASSWORD" = var.ktmb_password
   })
-  optional_params_all = merge(local.optional_params, { for k, v in local.optional_params : "staging:${k}" => v })
+  # STAGING-ONLY optional params: exist in the staging tree only, never in prod.
+  # Read by the staging telemetry collector (gitops/nitrite-staging/telemetry).
+  staging_only_optional_params = {
+    "staging:telemetry/CF_ACCESS_CLIENT_ID"     = var.primordial_obs_cf_access_client_id
+    "staging:telemetry/CF_ACCESS_CLIENT_SECRET" = var.primordial_obs_cf_access_client_secret
+  }
+  optional_params_all = merge(local.optional_params, { for k, v in local.optional_params : "staging:${k}" => v }, local.staging_only_optional_params)
 
   user_params = merge(
     local.strict_params_all,

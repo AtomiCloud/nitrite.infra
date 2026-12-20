@@ -1,0 +1,14 @@
+# STAGING ONLY telemetry plumbing (namespace nitrite-staging-telemetry): the
+# secrets the SnatcherSeal staging telemetry collector needs to push to Primordial.
+# Prod has no twin and no SSM parameter.
+#
+# Not rendered by any Argo app yet: the collector's own PR adds this directory as a
+# source of its app (the Namespace is created by that app's syncOptions).
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: nitrite-staging-telemetry
+resources:
+  - externalsecret.yaml
+labels:
+  - pairs: { durian.cloud/environment: staging }
+    includeSelectors: false
