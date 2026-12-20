@@ -188,7 +188,7 @@ locals {
     "staging:tin/KTMB_PASSWORD" = var.ktmb_password
   })
   # STAGING-ONLY optional params: exist in the staging tree only, never in prod.
-  # Read by the staging telemetry collector (gitops/nitrite-staging/telemetry).
+  # Read by the staging telemetry collector (its ExternalSecret ships with the collector's own PR).
   staging_only_optional_params = {
     "staging:telemetry/CF_ACCESS_CLIENT_ID"     = var.primordial_obs_cf_access_client_id
     "staging:telemetry/CF_ACCESS_CLIENT_SECRET" = var.primordial_obs_cf_access_client_secret

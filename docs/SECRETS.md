@@ -87,7 +87,7 @@ unprefixed `PRIMORDIAL_OBS_<KEY>`. The terraform variable is `<namespace>_<key>`
 | `ktmb.proxy` | `SNATCHERSEAL_KTMB_PROXY` | `tin/ATOMI_KTMB__PROXY` | not wired into the ExternalSecret until needed (RUNBOOK 9, D9) | optional |
 | `google.client_id` | `SNATCHERSEAL_GOOGLE_CLIENT_ID` | `lithium/GOOGLE_CLIENT_ID` (prod AND staging tree) | → ExternalSecret `lithium-google` (staging; prod by its own PR) → env of the `lithium-provisioner` Job only → Logto's Google connector | optional (`__UNSET__`; `GOOGLE=on` fails closed without it) |
 | `google.client_secret` | `SNATCHERSEAL_GOOGLE_CLIENT_SECRET` | `lithium/GOOGLE_CLIENT_SECRET` | same | same |
-| `primordial_obs.cf_access_client_id` | `PRIMORDIAL_OBS_CF_ACCESS_CLIENT_ID` | `/nitrite-staging/raichu/telemetry/CF_ACCESS_CLIENT_ID` (**STAGING tree only**; prod has none) | → ExternalSecret `telemetry-primordial-access` (ns `nitrite-staging-telemetry`) → the staging telemetry collector's `CF-Access-Client-Id` header. Value: charlotte's Primordial tofu, service token `snatcherseal-staging` | optional (`__UNSET__`) |
+| `primordial_obs.cf_access_client_id` | `PRIMORDIAL_OBS_CF_ACCESS_CLIENT_ID` | `/nitrite-staging/raichu/telemetry/CF_ACCESS_CLIENT_ID` (**STAGING tree only**; prod has none) | → (ExternalSecret ships with the collector PR) → the staging telemetry collector's `CF-Access-Client-Id` header. Value: charlotte's Primordial tofu, service token `snatcherseal-staging` | optional (`__UNSET__`) |
 | `primordial_obs.cf_access_client_secret` | `PRIMORDIAL_OBS_CF_ACCESS_CLIENT_SECRET` | `/nitrite-staging/raichu/telemetry/CF_ACCESS_CLIENT_SECRET` (staging only) | same (`CF-Access-Client-Secret`) | same |
 | `airwallex.demo_client_id` | `SNATCHERSEAL_AIRWALLEX_DEMO_CLIENT_ID` | `zinc/ATOMI_Payment__Airwallex__ClientId` | zinc (demo account only) | optional (placeholder) |
 | `airwallex.demo_api_key` | `SNATCHERSEAL_AIRWALLEX_DEMO_API_KEY` | `zinc/ATOMI_Payment__Airwallex__ApiKey` | zinc | optional (placeholder) |
@@ -220,7 +220,6 @@ To add a secret, make a data change in three places:
 - **argon** (Secret `argon`): `LOGTO_APP_ID`, `LOGTO_APP_SECRET`, `LOGTO_COOKIE_SECRET`.
 - **lithium** (Secret `lithium`): `DB_URL`. Secret `lithium-email` (`SES_ACCESS_KEY_ID`, `SES_SECRET_ACCESS_KEY`): env of the `lithium-provisioner` Job only.
   Secret `lithium-google` (`GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, staging): env of the `lithium-provisioner` Job only.
-- **telemetry** (staging only; namespace `nitrite-staging-telemetry`, Secret `telemetry-primordial-access`): `CF_ACCESS_CLIENT_ID`, `CF_ACCESS_CLIENT_SECRET` (Cloudflare Access service token for pushing to Primordial).
 - **external-dns** (Secret `cloudflare-dns`, namespace `external-dns`): `CF_API_TOKEN`.
 - **quote** (staging only; Secret `quote`): `QUOTE_TOKEN`, `ZINC_DB_URL`. Secret `quote-deploy-key` (`DEPLOY_KEY`): the clone init container only.
   Secret `quote-maindb-role` (basic-auth `quote_ro`): CNPG's managed role password. zinc (staging): `ATOMI_Guarantee__QuoteToken`.
