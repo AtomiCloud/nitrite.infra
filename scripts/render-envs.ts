@@ -104,9 +104,13 @@ function gitChart(cache: string, repoURL: string, rev: string, path: string, val
 // kustomize or directory options...) would make the render differ from the cluster, so it fails loudly instead.
 export const SUPPORTED_SOURCE_FIELDS = ['repoURL', 'targetRevision', 'path', 'chart', 'ref', 'helm'];
 export const SUPPORTED_HELM_FIELDS = ['releaseName', 'valueFiles'];
+// This repo's files (paths and the $values ref) are read from THIS checkout, so they must track main: a pin or
+// rollback to another revision, or a $values ref to another repo, is not what the checkout shows.
 export const unsupportedSourceFields = (src: any): string[] => [
   ...Object.keys(src ?? {}).filter((k) => !SUPPORTED_SOURCE_FIELDS.includes(k)),
   ...Object.keys(src?.helm ?? {}).filter((k) => !SUPPORTED_HELM_FIELDS.includes(k)).map((k) => `helm.${k}`),
+  ...(src?.ref && src.repoURL !== THIS_REPO ? [`ref ${src.ref} from another repo`] : []),
+  ...(src?.repoURL === THIS_REPO && src.targetRevision !== 'main' ? [`targetRevision ${src.targetRevision} (this repo must be main)`] : []),
 ];
 
 function renderSource(src: any, ns: string, cache: string): string {
