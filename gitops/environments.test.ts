@@ -597,6 +597,20 @@ describe.skipIf(!R || !existsSync(join(R ?? '', 'staging')))('rendered envs', ()
     expect(cardBookings('staging').map(truthy)).toEqual(cardBookings('staging').map(() => true));
   });
 
+  test('zinc multi-time priority boost: ON in staging (with multi-slot), never on in prod', () => {
+    const pick = (env: 'prod' | 'staging') =>
+      rendered(env)
+        .filter((r) => r.app.endsWith('-zinc.yaml'))
+        .flatMap((r) => docsOf(r.text))
+        .filter((d: any) => d?.kind === 'ConfigMap' && /^zinc-.*-config$/.test(d.metadata.name))
+        .flatMap((d: any) => Object.values(d.data ?? {}).map((v) => (Bun.YAML.parse(String(v)) as any)?.Booking?.MultiSlotPriorityEnabled))
+        .filter((v) => v !== undefined);
+    expect(pick('staging').length).toBeGreaterThan(0);
+    expect(pick('staging').map(truthy)).toEqual(pick('staging').map(() => true));
+    expect(pick('prod').map(truthy)).toEqual(pick('prod').map(() => false));
+    expect(multiSlot('staging').MultiSlotEnabled.map(truthy)).toContain(true);
+  });
+
   test('tin buyer.slotAware: true in staging only; the buyer itself stays OFF and payEnabled is never touched', () => {
     const stg = Bun.YAML.parse(read('gitops/nitrite-staging/values/tin.yaml')) as any;
     const base = Bun.YAML.parse(read('gitops/nitrite/values/tin.yaml')) as any;

@@ -44,6 +44,12 @@ appSettings: &settings
     PartyTogetherEnabled: true
     MaxSlotsPerLine: 3
     SlotAwareBuyerConfirmed: true
+    # Priority boost on a multi-time booking (one boost covers every chosen time, one fee = the highest). Multi-time
+    # boosts count in a separate per-train pool (MultiSlotPriorityCap; unset = the train's single-time cap), so
+    # single-time priority customers are never crowded out. MaxOpenMultiSlotBookings caps open multi-time bookings per
+    # account. Staging only; prod renders nothing (zinc defaults: boost off, caps 3).
+    MultiSlotPriorityEnabled: true
+    MaxOpenMultiSlotBookings: 3
     # Unclear KTMB payment on a multi-slot / party booking: accept tin's proven "KTMB kept no money" resolution
     # (machine/ktmb-not-paid: wallet unchanged + clean ticket scans) and reopen the row. Staging only; prod renders
     # nothing (zinc default: off). Pairs with tin recoverer.walletCheckEnable below.
