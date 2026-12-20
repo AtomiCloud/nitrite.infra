@@ -19,6 +19,7 @@ const R = process.env.RENDER_DIR;
 const RENDERED = R ? join(R, 'staging', 'nitrite-staging-telemetry.yaml') : '';
 const hasDocker = Bun.spawnSync(['docker', 'version', '--format', '{{.Server.Version}}'], { stdout: 'pipe', stderr: 'pipe' }).exitCode === 0;
 const run = Boolean(R && existsSync(RENDERED) && hasDocker);
+if (!run && process.env.CI) throw new Error('telemetry-redaction: CI must run this test (needs RENDER_DIR + docker)');
 if (!run) console.warn('telemetry-redaction: skipped (needs RENDER_DIR with the staging render AND docker)');
 
 /** The whole `<header> { ... }` component starting at `header`, brace-matched outside strings. */
