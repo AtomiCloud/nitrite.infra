@@ -997,11 +997,38 @@ describe.skipIf(!R || !existsSync(join(R ?? '', 'staging')))('rendered: quote se
   const quote = () => docsIn('staging', 'nitrite-staging-quote');
   const deploy = () => quote().find((d) => d.kind === 'Deployment' && d.metadata.name === 'quote');
 
-  test('prod renders no quote service and no Guarantee settings', () => {
+  // zinc's chart ships a DEFAULT Guarantee section (Mode Off, no URL, no token). Prod may carry that default and
+  // nothing else: never another Mode, never a QuoteUrl or QuoteToken value.
+  // Helm renders an unquoted `Off` as the YAML 1.1 boolean false, which zinc's option validation rejects at start.
+  // That is tolerated ONLY while prod's zinc image predates the guarantee code (first release: 1.91.0, where the
+  // setting does not exist); from 1.91.0 on prod must render the string "Off" (zinc quotes it in its charts).
+  const GUARANTEE_FIRST_ZINC = [1, 91, 0];
+  const semverLess = (a: number[], b: number[]) => a[0] - b[0] || a[1] - b[1] || a[2] - b[2];
+  const prodZincTags = () => [...read('gitops/nitrite/values/zinc.yaml').matchAll(/tag:\s*(\d+)\.(\d+)\.(\d+)/g)].map((m) => [1, 2, 3].map((i) => Number(m[i])));
+
+  test('prod renders no quote service; any Guarantee settings are the zinc default, switched Off', () => {
+    const tags = prodZincTags();
+    expect(tags.length).toBeGreaterThan(0);
+    const preGuarantee = tags.every((t) => semverLess(t, GUARANTEE_FIRST_ZINC) < 0);
     for (const { app, text } of rendered('prod')) {
       expect({ app, quoteApp: app.includes('quote') }).toEqual({ app, quoteApp: false });
-      expect({ app, guarantee: /Guarantee/.test(text) }).toEqual({ app, guarantee: false });
       expect({ app, role: text.includes('quote_ro') || text.includes('snatcherseal.oracle') }).toEqual({ app, role: false });
+      if (!/Guarantee/.test(text)) continue;
+      // only zinc may mention it, and only inside its settings ConfigMaps
+      expect({ app, zinc: app.endsWith('-zinc.yaml') }).toEqual({ app, zinc: true });
+      const sections = docsOf(text)
+        .filter((d: any) => d?.kind === 'ConfigMap')
+        .flatMap((d: any) => Object.values(d.data ?? {}).map((v) => Bun.YAML.parse(String(v)) as any))
+        .filter((s: any) => s?.Guarantee)
+        .map((s: any) => s.Guarantee);
+      expect(sections.length).toBeGreaterThan(0);
+      expect(docsOf(text).filter((d: any) => d?.kind === 'ExternalSecret' && JSON.stringify(d).includes('Guarantee'))).toEqual([]);
+      for (const g of sections) {
+        const offModes: unknown[] = preGuarantee ? ['Off', false] : ['Off'];
+        expect({ app, mode: offModes.includes(g.Mode) }).toEqual({ app, mode: true });
+        expect({ app, url: g.QuoteUrl ?? '' }).toEqual({ app, url: '' });
+        expect({ app, token: g.QuoteToken ?? '' }).toEqual({ app, token: '' });
+      }
     }
   });
 
@@ -1087,7 +1114,7 @@ describe.skipIf(!R || !existsSync(join(R ?? '', 'staging')))('rendered: quote se
     for (const s of settings) {
       expect(s.Guarantee.Mode).toBe('Shadow');
       expect(s.Guarantee.QuoteUrl).toBe(`http://${svc.metadata.name}.${STAGING_NS}.svc.cluster.local:${svc.spec.ports[0].port}`);
-      expect(s.Guarantee.QuoteToken).toBeUndefined(); // the token is a secret: env only
+      expect(s.Guarantee.QuoteToken ?? '').toBe(''); // the token is a secret: env only (the chart default is empty)
     }
     const es = z.find((d) => d.kind === 'ExternalSecret' && d.metadata.name === 'zinc');
     expect(es.spec.data).toContainEqual({ secretKey: 'ATOMI_Guarantee__QuoteToken', remoteRef: { key: 'quote/QUOTE_TOKEN' } });
