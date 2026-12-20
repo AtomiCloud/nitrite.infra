@@ -5,9 +5,10 @@
 //   bun scripts/render-envs.ts .render && RENDER_DIR=.render bun test gitops/environments.test.ts
 //                                                              # + rendered output (CI does both)
 import { describe, expect, test } from 'bun:test';
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { appsOf, docsOf, unsupportedSourceFields } from '../scripts/render-envs';
+import { appsOf, argocdSourceOverrides, docsOf, unsupportedSourceFields } from '../scripts/render-envs';
 
 const root = join(import.meta.dir, '..');
 const read = (rel: string) => readFileSync(join(root, rel), 'utf8');
@@ -1113,6 +1114,17 @@ test('every rendered Application source uses only fields render-envs reproduces 
   expect(unsupportedSourceFields({ repoURL: 'https://github.com/AtomiCloud/nitrite.infra.git', targetRevision: 'v1.2.3', ref: 'values' })).toEqual(['targetRevision v1.2.3 (this repo must be main)']);
   expect(unsupportedSourceFields({ repoURL: 'https://github.com/AtomiCloud/other.git', targetRevision: 'main', ref: 'values' })).toEqual(['ref values from another repo']);
   expect(unsupportedSourceFields({ repoURL: 'https://github.com/AtomiCloud/nitrite.infra.git', targetRevision: 'main', ref: 'values' })).toEqual([]);
+  // Argo CD's per-app override files in this repo's source directories (the renderer refuses them in fetched charts too)
+  for (const env of ['prod', 'staging'] as const)
+    for (const a of appsOf(env))
+      for (const s of (a.spec.sources ?? [a.spec.source]).filter((s: any) => s.repoURL === 'https://github.com/AtomiCloud/nitrite.infra.git' && s.path))
+        expect({ app: a.metadata.name, overrides: argocdSourceOverrides(join(root, s.path)) }).toEqual({ app: a.metadata.name, overrides: [] });
+  const tmp = mkdtempSync(join(tmpdir(), 'argocd-src-'));
+  writeFileSync(join(tmp, '.argocd-source-nitrite-zinc.yaml'), 'helm: {}\n');
+  writeFileSync(join(tmp, '.argocd-source.yml'), 'helm: {}\n');
+  writeFileSync(join(tmp, 'values.yaml'), 'a: 1\n');
+  expect(argocdSourceOverrides(tmp).sort()).toEqual(['.argocd-source-nitrite-zinc.yaml', '.argocd-source.yml']);
+  rmSync(tmp, { recursive: true, force: true });
 });
 
 // the same guard on rendered-style fixtures: it must catch every way around it found in review

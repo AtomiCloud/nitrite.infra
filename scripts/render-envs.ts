@@ -113,6 +113,16 @@ export const unsupportedSourceFields = (src: any): string[] => [
   ...(src?.repoURL === THIS_REPO && src.targetRevision !== 'main' ? [`targetRevision ${src.targetRevision} (this repo must be main)`] : []),
 ];
 
+// Argo CD also merges .argocd-source.yaml / .argocd-source-<app>.yaml from a git source's directory (parameter
+// overrides). The renderer does not, so such a file would make the render differ from the cluster: refuse it.
+export const argocdSourceOverrides = (dir: string): string[] =>
+  existsSync(dir) ? readdirSync(dir).filter((f) => /^\.argocd-source(-.+)?\.ya?ml$/.test(f)) : [];
+const refuseOverrides = (dir: string, what: string) => {
+  const found = argocdSourceOverrides(dir);
+  if (found.length) throw new Error(`render-envs cannot reproduce Argo CD override files ${found.join(', ')} in ${what}`);
+  return dir;
+};
+
 function renderSource(src: any, ns: string, cache: string): string {
   const unsupported = unsupportedSourceFields(src);
   if (unsupported.length) throw new Error(`render-envs cannot reproduce source fields ${unsupported.join(', ')} of ${src.repoURL}`);
@@ -126,7 +136,7 @@ function renderSource(src: any, ns: string, cache: string): string {
     return helm(`oci://${src.repoURL}/${src.chart}`, ['--version', String(src.targetRevision)]);
   }
   if (src.repoURL === THIS_REPO) {
-    const dir = join(root, src.path);
+    const dir = refuseOverrides(join(root, src.path), src.path);
     if (src.helm || existsSync(join(dir, 'Chart.yaml'))) return helm(dir);
     if (existsSync(join(dir, 'kustomization.yaml'))) return run(['kubectl', 'kustomize', dir]);
     return readdirSync(dir)
@@ -135,7 +145,7 @@ function renderSource(src: any, ns: string, cache: string): string {
       .map((f) => readFileSync(join(dir, f), 'utf8'))
       .join('\n---\n');
   }
-  return helm(gitChart(cache, src.repoURL, src.targetRevision, src.path, valuePaths));
+  return helm(refuseOverrides(gitChart(cache, src.repoURL, src.targetRevision, src.path, valuePaths), `${src.repoURL} ${src.path}`));
 }
 
 export function renderAll(out: string): Record<string, string[]> {
