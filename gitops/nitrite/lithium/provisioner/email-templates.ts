@@ -3,9 +3,8 @@
  * argon src/app/{palettes,globals}.css. Keep styles inline and layout in tables.
  * Zinc's booking marketing claims and placeholder support contacts do not apply here.
  */
-// Hi-res email seal (argon PR 96): 288x288 PNG, shown at 96x96 (3x). PNG, not WebP: Outlook desktop has no WebP;
-// its transparent palette entry is the header navy, so clients that drop alpha show no black corners.
-export const EMAIL_SEAL_PATH = '/brand/email/seal@3x.png';
+// Painted email seal: 288x288 PNG, shown at 96x96 (3x). PNG, not WebP: Outlook desktop has no WebP.
+export const EMAIL_SEAL_PATH = '/brand/email/seal-v4@3x.png';
 export const EMAIL_LANGS = ['en', 'ms-MY', 'zh-CN'] as const;
 
 type Language = (typeof EMAIL_LANGS)[number];

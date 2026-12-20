@@ -37,8 +37,8 @@ describe('localized Logto email templates', () => {
       expect(content).not.toMatch(/<script\b|<style\b|<link\b|\son\w+\s*=/i);
       expect(content).not.toContain('javascript:');
       expect(content).not.toContain('snatcherseal.example');
-      expect(content).toContain('https://staging.snatcherseal.com/brand/email/seal@3x.png');
-      expect(content).toMatch(/<img src="[^"]+\/brand\/email\/seal@3x\.png" alt="SnatcherSeal" width="96" height="96"/);
+      expect(content).toContain('https://staging.snatcherseal.com/brand/email/seal-v4@3x.png');
+      expect(content).toMatch(/<img src="[^"]+\/brand\/email\/seal-v4@3x\.png" alt="SnatcherSeal" width="96" height="96"/);
       expect(content).not.toMatch(/\.webp|icon\.png|logo-128/);
       for (const path of ['/policy', '/privacy', '/terms']) expect(content).toContain(`href="https://staging.snatcherseal.com${path}"`);
       for (const token of ['#fbf5ec', '#fffdf9', '#15295a', '#0b1a3a', '#f26b5b', 'Figtree', 'Bricolage Grotesque']) expect(content).toContain(token);
@@ -65,7 +65,7 @@ describe('localized Logto email templates', () => {
     for (const template of logtoEmailTemplates(hostile)) {
       expect(template.content).not.toMatch(/<script\b|\sonerror=/i);
       expect(template.content).not.toContain('"<script>');
-      expect(template.content).toContain('&amp;tail/brand/email/seal@3x.png');
+      expect(template.content).toContain('&amp;tail/brand/email/seal-v4@3x.png');
       expect(template.content).toContain('&#39;');
       expect(template.content).toContain('%22%3Cscript%3E');
       expect(template.content.match(/{{[^}]+}}/g)).toHaveLength(1);
