@@ -100,7 +100,18 @@ function gitChart(cache: string, repoURL: string, rev: string, path: string, val
   return chart;
 }
 
+// The fields this renderer reproduces. Anything else Argo CD would apply (inline helm values/valuesObject/parameters,
+// kustomize or directory options...) would make the render differ from the cluster, so it fails loudly instead.
+export const SUPPORTED_SOURCE_FIELDS = ['repoURL', 'targetRevision', 'path', 'chart', 'ref', 'helm'];
+export const SUPPORTED_HELM_FIELDS = ['releaseName', 'valueFiles'];
+export const unsupportedSourceFields = (src: any): string[] => [
+  ...Object.keys(src ?? {}).filter((k) => !SUPPORTED_SOURCE_FIELDS.includes(k)),
+  ...Object.keys(src?.helm ?? {}).filter((k) => !SUPPORTED_HELM_FIELDS.includes(k)).map((k) => `helm.${k}`),
+];
+
 function renderSource(src: any, ns: string, cache: string): string {
+  const unsupported = unsupportedSourceFields(src);
+  if (unsupported.length) throw new Error(`render-envs cannot reproduce source fields ${unsupported.join(', ')} of ${src.repoURL}`);
   if (src.ref && !src.path && !src.chart) return ''; // the $values ref
   const valuePaths: string[] = (src.helm?.valueFiles ?? []).map((f: string) => join(root, f.replace(/^\$values\//, '')));
   const valueArgs = valuePaths.flatMap((f) => ['-f', f]);

@@ -7,7 +7,7 @@
 import { describe, expect, test } from 'bun:test';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { appsOf, docsOf } from '../scripts/render-envs';
+import { appsOf, docsOf, unsupportedSourceFields } from '../scripts/render-envs';
 
 const root = join(import.meta.dir, '..');
 const read = (rel: string) => readFileSync(join(root, rel), 'utf8');
@@ -1101,6 +1101,16 @@ const prodGuaranteeProblems = (app: string, docs: any[]): string[] => {
   if (sections === 0) problems.push(`${app}: mentions Guarantee but has no zinc settings section to check`);
   return problems;
 };
+
+// the render the guards read must be what Argo CD applies: no source field the renderer does not reproduce
+test('every rendered Application source uses only fields render-envs reproduces (no inline helm overrides)', () => {
+  for (const env of ['prod', 'staging'] as const)
+    for (const a of appsOf(env))
+      for (const s of a.spec.sources ?? [a.spec.source])
+        expect({ env, app: a.metadata.name, unsupported: unsupportedSourceFields(s) }).toEqual({ env, app: a.metadata.name, unsupported: [] });
+  expect(unsupportedSourceFields({ repoURL: 'x', helm: { valueFiles: [], valuesObject: { Guarantee: { Mode: 'Shadow' } } } })).toEqual(['helm.valuesObject']);
+  expect(unsupportedSourceFields({ repoURL: 'x', helm: { parameters: [], values: '' }, kustomize: {} })).toEqual(['kustomize', 'helm.parameters', 'helm.values']);
+});
 
 // the same guard on rendered-style fixtures: it must catch every way around it found in review
 describe('prod Guarantee guard (fixtures)', () => {
