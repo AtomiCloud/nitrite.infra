@@ -3,7 +3,7 @@
 # Chart defaults: gitops/charts/quote/values.yaml. Secrets: gitops/nitrite-staging/secrets/quote.
 source:
   repo: git@github.com:AtomiCloud/snatcherseal.oracle.git # PRIVATE; read-only deploy key (terraform staging:quote/DEPLOY_KEY)
-  commit: 423bf003549a3e9e8ba99f413f76a3c8cd159793 # commit-pin:quote (a reviewed bump per release)
+  commit: 7fde0761982a04dc58316c1a842c049f728c1af0 # commit-pin:quote (a reviewed bump per release)
 # Retrain loop (owner ask 2026-12-21): the service's private model store + the nightly 03:00 SGT check and the
 # "Retrain now" poller. Needs a pinned commit that has src/ops (snatcherseal.oracle retrain loop).
 store:
