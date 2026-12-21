@@ -27,9 +27,9 @@
 # step in the AWS console (RUNBOOK "Email (SES)", text in docs/SES-PRODUCTION-ACCESS.md).
 
 variable "email_envs" {
-  description = "Envs whose Logto gets an SES send key (email sign-up codes) and whose zinc may send through SES. \"staging\" first; \"prod\" is added by its own reviewed PR (owner decision)."
+  description = "Envs whose Logto gets an SES send key (email sign-up codes) and whose zinc may send through SES. Both since the owner prod batch (2026-12-21, SES production access granted)."
   type        = set(string)
-  default     = ["staging"]
+  default     = ["staging", "prod"]
   validation {
     condition     = length(setsubtract(var.email_envs, ["staging", "prod"])) == 0
     error_message = "email_envs may only hold \"staging\" and \"prod\"."

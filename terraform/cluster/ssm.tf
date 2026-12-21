@@ -11,7 +11,7 @@
 #      rebuild or a move reuses the SAME keys (losing the zinc key loses data).
 
 variable "derived_secrets" {
-  description = "MACHINE secrets from SOPS secrets/derived.sops.yaml (TF_VAR_derived_secrets, set by scripts/secrets/tfenv.ts). Empty = use the random values. Shape: {zinc = {encryption_secret, email_token_key, pii_reference_key}, tin = {encryptor_key}, argon = {logto_cookie_secret}} and the same under staging_zinc (plus passport_key_secret, staging only) / staging_tin / staging_argon, plus staging_quote = {quote_token, db_password, deploy_key} (staging only)."
+  description = "MACHINE secrets from SOPS secrets/derived.sops.yaml (TF_VAR_derived_secrets, set by scripts/secrets/tfenv.ts). Empty = use the random values. Shape: {zinc = {encryption_secret, email_token_key, pii_reference_key, passport_key_secret}, tin = {encryptor_key}, argon = {logto_cookie_secret}} and the same under staging_zinc / staging_tin / staging_argon, plus staging_quote = {quote_token, db_password, deploy_key} (staging only)."
   type        = map(map(string))
   default     = {}
   sensitive   = true
@@ -46,6 +46,10 @@ locals {
     # restarts, or references stop matching; rotating it breaks correlation with
     # older audit rows (no data loss). 64 chars = ~380 random bits.
     "zinc/ATOMI_Pii__ReferenceKey" = { length = 64, derived = ["zinc", "pii_reference_key"] }
+    # zinc: multi-slot passport-key HMAC (Booking:PassportKeySecret, zinc PR 51, >= 32 chars). Prod since the
+    # owner's prod batch (2026-12-21). Same value on every replica; rotating it needs the zinc runbook
+    # (docs/contributor/booking/features/multi-slot-runbook.mdx "Rotating the secret").
+    "zinc/ATOMI_Booking__PassportKeySecret" = { length = 64, derived = ["zinc", "passport_key_secret"] }
     # tin: key that encrypts FindStore / ReserveDto payloads in the KV stores.
     "tin/ATOMI_ENCRYPTOR__KEY" = { length = 32, derived = ["tin", "encryptor_key"] }
     # argon: Logto session cookie (>= 32 chars).
@@ -56,8 +60,8 @@ locals {
     "staging:zinc/ATOMI_Encryption__Secret"           = { length = 32, derived = ["staging_zinc", "encryption_secret"] }
     "staging:zinc/ATOMI_Payment__Card__EmailTokenKey" = { length = 32, derived = ["staging_zinc", "email_token_key"] }
     "staging:zinc/ATOMI_Pii__ReferenceKey"            = { length = 64, derived = ["staging_zinc", "pii_reference_key"] }
-    # zinc: multi-slot passport-key HMAC (Booking:PassportKeySecret, zinc PR 51). STAGING ONLY for now:
-    # prod gets its own key in the prod activation PR. Same value on every replica; rotating it needs the
+    # zinc: multi-slot passport-key HMAC (Booking:PassportKeySecret, zinc PR 51). Staging's own key:
+    # prod has its own (above). Same value on every replica; rotating it needs the
     # zinc runbook (docs/contributor/booking/features/multi-slot-runbook.mdx "Rotating the secret").
     "staging:zinc/ATOMI_Booking__PassportKeySecret" = { length = 64, derived = ["staging_zinc", "passport_key_secret"] }
     "staging:tin/ATOMI_ENCRYPTOR__KEY"              = { length = 32, derived = ["staging_tin", "encryptor_key"] }
