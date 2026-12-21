@@ -54,6 +54,36 @@ spec:
             - { name: SIGN_IN_MODE, value: SignInAndRegister }
             - { name: TARGET_SECRET, value: nitrite-logto-apps }
             - { name: CONSUMERS, value: "zinc,argon,tin,helium" }
+            # ---- Owner prod batch (2026-12-21): the staging-tested sign-in features, BOTH envs ----
+            # (the staging overlay gitops/nitrite-staging/lithium sets the same names; strategic merge by name)
+            # ZINC_APP: role zinc-user-delete + M2M app nitrite-zinc (zinc deletes an erased user's Logto
+            # account) and ZINC_CLIENT_* in nitrite-logto-apps (the seed Job adds the "__UNSET__" keys first).
+            - { name: ZINC_APP, value: "on" }
+            # light hosted sign-in page for slow networks (provision.ts SIGN_IN_CSS_LIGHT)
+            - { name: SIGN_IN_ASSETS, value: light }
+            # Malay (ms-MY) sign-in pages + every Logto email in en / ms-MY / zh-CN in the SnatcherSeal email theme
+            # (the email seal is served by argon >= v1.29 under SITE_URL)
+            - { name: LOGTO_I18N, value: "on" }
+            # SIGN_IN_POLICY: PROD keeps the default (password) for now. Staging is code-only, but every prod user
+            # (incl. the only admin) was made with username + password and has NO email yet; code-only would lock
+            # them out. With EMAIL=ses below, Logto asks each of them to add + verify an email at the next sign-in.
+            # Flip prod to code in a one-line follow-up once the admin has a verified email.
+            # EMAIL sign-up (RUNBOOK "Email (SES)"): email REQUIRED (verified with a code). SES production access is
+            # granted; the send-only key is terraform ses.tf (email_envs) -> SSM <prefix>/lithium/SES_* ->
+            # ExternalSecret lithium-email. The run test-sends first (EMAIL_TEST_TO, default the SES simulator) and
+            # FAILS if SES or the key is not ready.
+            - { name: EMAIL, value: ses }
+            - { name: SES_REGION, value: ap-southeast-1 }
+            - { name: EMAIL_FROM, value: noreply@snatcherseal.com } # IAM allows only this From (terraform ses.tf)
+            - { name: EMAIL_FROM_NAME, value: SnatcherSeal }
+            - { name: SES_ACCESS_KEY_ID, valueFrom: { secretKeyRef: { name: lithium-email, key: SES_ACCESS_KEY_ID, optional: true } } }
+            - { name: SES_SECRET_ACCESS_KEY, valueFrom: { secretKeyRef: { name: lithium-email, key: SES_SECRET_ACCESS_KEY, optional: true } } }
+            # Sign in with Google (RUNBOOK "Google sign-in"): the Google connector (callback /callback/google) +
+            # account linking by verified email. One Google client serves both envs (both callbacks registered).
+            # FAILS the run while the client is missing / __UNSET__.
+            - { name: GOOGLE, value: "on" }
+            - { name: GOOGLE_CLIENT_ID, valueFrom: { secretKeyRef: { name: lithium-google, key: GOOGLE_CLIENT_ID, optional: true } } }
+            - { name: GOOGLE_CLIENT_SECRET, valueFrom: { secretKeyRef: { name: lithium-google, key: GOOGLE_CLIENT_SECRET, optional: true } } }
             # Bootstrap master M2M (gitops/nitrite/data/secrets.yaml, seeded by
             # the chart's lithium-bootstrap-m2m Job).
             - { name: LOGTO_M2M_APP_ID, valueFrom: { secretKeyRef: { name: lithium-bootstrap-m2m, key: LOGTO_M2M_APP_ID } } }
