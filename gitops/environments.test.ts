@@ -1508,6 +1508,7 @@ describe.skipIf(!R || !existsSync(join(R ?? '', 'staging')))('rendered: quote se
       for (const c of [init, main]) expect({ name, c: c.name, ro: c.securityContext.readOnlyRootFilesystem, esc: c.securityContext.allowPrivilegeEscalation }).toEqual({ name, c: c.name, ro: true, esc: false });
       // cost: every pod has a memory ceiling; the poller reserves almost nothing while idle
       expect(main.resources.limits.memory).toBe('2560Mi');
+      expect(main.env.find((e: any) => e.name === 'RETRAIN_AUTO_PROMOTE').value).toBe('true');
     }
     expect(jobs['quote-retrain-requests'].spec.jobTemplate.spec.template.spec.containers[0].resources.requests).toEqual({ cpu: '20m', memory: '128Mi' });
   });

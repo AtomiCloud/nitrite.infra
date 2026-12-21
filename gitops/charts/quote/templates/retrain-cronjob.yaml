@@ -56,6 +56,7 @@ spec:
                   valueFrom: { secretKeyRef: { name: {{ printf "%s-app" $.Values.store.name }}, key: uri } }
                 - { name: HOME, value: /tmp }
                 - { name: TMPDIR, value: /tmp }
+                - { name: RETRAIN_AUTO_PROMOTE, value: {{ $.Values.retrain.autoPromote | toString | quote }} }
                 - { name: BUN_RUNTIME_TRANSPILER_CACHE_PATH, value: "0" }
                 - { name: DO_NOT_TRACK, value: "1" }
               resources: {{- toYaml $job.resources | nindent 16 }}

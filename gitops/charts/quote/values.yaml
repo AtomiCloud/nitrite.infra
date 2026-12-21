@@ -84,3 +84,5 @@ retrain:
         requests: { cpu: 20m, memory: 128Mi }
         limits: { memory: 2560Mi }
   tmpSize: 512Mi # the unpacked base dataset + the trainer's scratch
+  # false = log only: runs still train, score and log, the live model stays (the private repo's nightly notes)
+  autoPromote: true
