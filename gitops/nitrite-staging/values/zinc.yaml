@@ -85,7 +85,7 @@ api:
   configChecksum:
     enabled: true
   image:
-    tag: 1.95.3 # image-tag:zinc (scripts/set-image-tags --env staging)
+    tag: 1.96.0 # image-tag:zinc (scripts/set-image-tags --env staging)
   ingress:
     hosts:
       - host: api.staging.snatcherseal.com
@@ -96,4 +96,4 @@ api:
 migration:
   appSettings: *settings
   image:
-    tag: 1.95.3 # image-tag:zinc (scripts/set-image-tags --env staging)
+    tag: 1.96.0 # image-tag:zinc (scripts/set-image-tags --env staging)
