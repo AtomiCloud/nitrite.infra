@@ -771,8 +771,8 @@ describe.skipIf(!R || !existsSync(join(R ?? '', 'staging')))('rendered envs', ()
     }
   });
 
-  // Email sign-up (RUNBOOK "Email (SES)"): staging first (email required), prod off.
-  test('email sign-up: staging EMAIL=ses from the staging SSM tree; prod renders NO email bits', () => {
+  // Email sign-up (RUNBOOK "Email (SES)"): both envs since the owner prod batch (2026-12-21), each from its own SSM tree.
+  test('email sign-up: EMAIL=ses in both envs, each env reads its own SSM tree', () => {
     const docs = (env: 'prod' | 'staging') => rendered(env).filter((r) => r.app.endsWith('-lithium.yaml')).flatMap((r) => docsOf(r.text));
     const env_ = (env: 'prod' | 'staging') => {
       const job = docs(env).find((d: any) => d?.kind === 'Job' && d.metadata.name === 'lithium-provisioner');
@@ -780,39 +780,44 @@ describe.skipIf(!R || !existsSync(join(R ?? '', 'staging')))('rendered envs', ()
     };
     const p = env_('prod');
     const s = env_('staging');
-    expect({ prod: p.EMAIL, staging: s.EMAIL }).toEqual({ prod: undefined, staging: 'ses' });
-    expect([p.SES_ACCESS_KEY_ID, p.SES_SECRET_ACCESS_KEY, p.EMAIL_FROM]).toEqual([undefined, undefined, undefined]);
-    expect(s.EMAIL_FROM).toBe('noreply@snatcherseal.com'); // the only From IAM allows (terraform ses.tf)
-    expect(s.SES_ACCESS_KEY_ID.secretKeyRef).toEqual({ name: 'lithium-email', key: 'SES_ACCESS_KEY_ID', optional: true });
-    expect(s.SES_SECRET_ACCESS_KEY.secretKeyRef).toEqual({ name: 'lithium-email', key: 'SES_SECRET_ACCESS_KEY', optional: true });
+    expect({ prod: p.EMAIL, staging: s.EMAIL }).toEqual({ prod: 'ses', staging: 'ses' });
+    expect({ prod: p.EMAIL_FROM_NAME, staging: s.EMAIL_FROM_NAME }).toEqual({ prod: 'SnatcherSeal', staging: 'SnatcherSeal Staging' });
+    for (const e of [p, s]) {
+      expect(e.EMAIL_FROM).toBe('noreply@snatcherseal.com'); // the only From IAM allows (terraform ses.tf)
+      expect(e.SES_ACCESS_KEY_ID.secretKeyRef).toEqual({ name: 'lithium-email', key: 'SES_ACCESS_KEY_ID', optional: true });
+      expect(e.SES_SECRET_ACCESS_KEY.secretKeyRef).toEqual({ name: 'lithium-email', key: 'SES_SECRET_ACCESS_KEY', optional: true });
+    }
     // zinc's per-message sender = the same IAM-pinned address
     for (const env of ['prod', 'staging'] as const) {
       const z = rendered(env).filter((r) => r.app.endsWith('-zinc.yaml')).map((r) => r.text).join('\n');
       expect({ env, sender: z.includes('SenderEmail: noreply@snatcherseal.com') }).toEqual({ env, sender: true });
     }
-    expect(docs('prod').some((d: any) => d?.kind === 'ExternalSecret' && d.metadata.name === 'lithium-email')).toBe(false);
-    const es = docs('staging').find((d: any) => d?.kind === 'ExternalSecret' && d.metadata.name === 'lithium-email');
-    expect(es.spec.secretStoreRef.name).toBe('aws-ssm-staging');
+    const es = (env: 'prod' | 'staging') => docs(env).find((d: any) => d?.kind === 'ExternalSecret' && d.metadata.name === 'lithium-email');
+    expect({ prod: es('prod').spec.secretStoreRef.name, staging: es('staging').spec.secretStoreRef.name }).toEqual({ prod: 'aws-ssm', staging: 'aws-ssm-staging' });
   });
 
-  // Logto fork image (RUNBOOK "Logto fork image"): staging runs a commit build, prod keeps the 1.46.0 tag.
-  test('lithium image: staging runs sha-<commit> with 1.46.0 migrations; prod stays on 1.46.0', () => {
+  // Logto fork image (RUNBOOK "Logto fork image"): both envs run the same commit build (owner prod batch 2026-12-21).
+  test('lithium image: both envs run the same sha-<commit> with 1.46.0 migrations', () => {
     const images = (env: 'prod' | 'staging') => [...new Set(rendered(env).filter((r) => r.app.endsWith('-lithium.yaml'))
       .flatMap((r) => r.text.match(/ghcr\.io\/atomicloud\/aldehyde\.logto:[^\s"']+/g) ?? []))];
-    expect(images('prod')).toEqual(['ghcr.io/atomicloud/aldehyde.logto:1.46.0']);
     const st = images('staging');
     expect(st.length).toBe(1);
     expect(st[0]).toMatch(/^ghcr\.io\/atomicloud\/aldehyde\.logto:sha-[0-9a-f]{40}$/);
-    const stText = rendered('staging').filter((r) => r.app.endsWith('-lithium.yaml')).map((r) => r.text).join('\n');
-    expect(stText).toMatch(/db alt deploy 1\.46\.0"/); // migrate Job targets the upstream version, not the sha tag
+    expect(images('prod')).toEqual(st);
+    for (const env of ['prod', 'staging'] as const) {
+      const text = rendered(env).filter((r) => r.app.endsWith('-lithium.yaml')).map((r) => r.text).join('\n');
+      expect({ env, alt: /db alt deploy 1\.46\.0"/.test(text) }).toEqual({ env, alt: true }); // migrations target upstream 1.46.0
+    }
   });
 
   // Logto's /api/status answers 204: the ALB must accept it, or every target is unhealthy and rollouts hang.
-  test('lithium ALB health check accepts 204 in staging', () => {
-    const ing = rendered('staging').filter((r) => r.app.endsWith('-lithium.yaml')).flatMap((r) => docsOf(r.text))
-      .find((d: any) => d?.kind === 'Ingress' && d.metadata.name === 'lithium');
-    expect(ing.metadata.annotations['alb.ingress.kubernetes.io/healthcheck-path']).toBe('/api/status');
-    expect(ing.metadata.annotations['alb.ingress.kubernetes.io/success-codes'].split(',')).toContain('204');
+  test('lithium ALB health check accepts 204 in both envs', () => {
+    for (const env of ['prod', 'staging'] as const) {
+      const ing = rendered(env).filter((r) => r.app.endsWith('-lithium.yaml')).flatMap((r) => docsOf(r.text))
+        .find((d: any) => d?.kind === 'Ingress' && d.metadata.name === 'lithium');
+      expect(ing.metadata.annotations['alb.ingress.kubernetes.io/healthcheck-path']).toBe('/api/status');
+      expect({ env, codes: ing.metadata.annotations['alb.ingress.kubernetes.io/success-codes'].split(',') }).toEqual({ env, codes: ['200', '204'] });
+    }
   });
 
   // Fixed-code test account (RUNBOOK "Test account"): the Logto pod gets it in staging only.
@@ -828,8 +833,8 @@ describe.skipIf(!R || !existsSync(join(R ?? '', 'staging')))('rendered envs', ()
     expect([s.TEST_ACCOUNT_EMAIL, s.TEST_ACCOUNT_DOMAIN]).toEqual(['audit@snatcherseal.com', 'snatcherseal.com']);
   });
 
-  // Sign in with Google (RUNBOOK "Google sign-in"): staging first, prod off until the owner approves the batch.
-  test('GOOGLE: on for staging (client from the staging SSM tree), absent in prod (= off: no env, no ExternalSecret)', () => {
+  // Sign in with Google (RUNBOOK "Google sign-in"): both envs since the owner prod batch (2026-12-21).
+  test('GOOGLE: on in both envs, each reading the client from its own SSM tree', () => {
     const docs = (env: 'prod' | 'staging') => rendered(env).filter((r) => r.app.endsWith('-lithium.yaml')).flatMap((r) => docsOf(r.text));
     const env_ = (env: 'prod' | 'staging') => {
       const job = docs(env).find((d: any) => d?.kind === 'Job' && d.metadata.name === 'lithium-provisioner');
@@ -837,39 +842,39 @@ describe.skipIf(!R || !existsSync(join(R ?? '', 'staging')))('rendered envs', ()
     };
     const p = env_('prod');
     const s = env_('staging');
-    expect({ prod: p.GOOGLE, staging: s.GOOGLE }).toEqual({ prod: undefined, staging: 'on' });
-    expect([p.GOOGLE_CLIENT_ID, p.GOOGLE_CLIENT_SECRET]).toEqual([undefined, undefined]);
-    // optional: a missing Secret is an empty value, which the provisioner refuses (fail closed), not a stuck pod
-    expect(s.GOOGLE_CLIENT_ID.secretKeyRef).toEqual({ name: 'lithium-google', key: 'GOOGLE_CLIENT_ID', optional: true });
-    expect(s.GOOGLE_CLIENT_SECRET.secretKeyRef).toEqual({ name: 'lithium-google', key: 'GOOGLE_CLIENT_SECRET', optional: true });
-    expect(docs('prod').some((d: any) => d?.kind === 'ExternalSecret' && d.metadata.name === 'lithium-google')).toBe(false);
-    const es = docs('staging').find((d: any) => d?.kind === 'ExternalSecret' && d.metadata.name === 'lithium-google');
-    expect(es.spec.secretStoreRef.name).toBe('aws-ssm-staging');
-    expect(es.spec.data.map((d: any) => d.remoteRef.key).sort()).toEqual(['lithium/GOOGLE_CLIENT_ID', 'lithium/GOOGLE_CLIENT_SECRET']);
-    // the client is read by the provisioner Job only
-    const all = rendered('staging').flatMap((r) => docsOf(r.text));
-    const readers = all.filter((d: any) => JSON.stringify(d).includes('lithium-google') && !['ExternalSecret', 'ConfigMap'].includes(d.kind)).map((d: any) => `${d.kind}/${d.metadata.name}`);
-    expect(readers).toEqual(['Job/lithium-provisioner']);
+    expect({ prod: p.GOOGLE, staging: s.GOOGLE }).toEqual({ prod: 'on', staging: 'on' });
+    for (const [env, e] of [['prod', p], ['staging', s]] as const) {
+      // optional: a missing Secret is an empty value, which the provisioner refuses (fail closed), not a stuck pod
+      expect(e.GOOGLE_CLIENT_ID.secretKeyRef).toEqual({ name: 'lithium-google', key: 'GOOGLE_CLIENT_ID', optional: true });
+      expect(e.GOOGLE_CLIENT_SECRET.secretKeyRef).toEqual({ name: 'lithium-google', key: 'GOOGLE_CLIENT_SECRET', optional: true });
+      const es = docs(env).find((d: any) => d?.kind === 'ExternalSecret' && d.metadata.name === 'lithium-google');
+      expect({ env, store: es.spec.secretStoreRef.name }).toEqual({ env, store: env === 'prod' ? 'aws-ssm' : 'aws-ssm-staging' });
+      expect(es.spec.data.map((d: any) => d.remoteRef.key).sort()).toEqual(['lithium/GOOGLE_CLIENT_ID', 'lithium/GOOGLE_CLIENT_SECRET']);
+      // the client is read by the provisioner Job only
+      const all = rendered(env).flatMap((r) => docsOf(r.text));
+      const readers = all.filter((d: any) => JSON.stringify(d).includes('lithium-google') && !['ExternalSecret', 'ConfigMap'].includes(d.kind)).map((d: any) => `${d.kind}/${d.metadata.name}`);
+      expect({ env, readers }).toEqual({ env, readers: ['Job/lithium-provisioner'] });
+    }
   });
 
-  // zinc's Logto user deletion (nitrite-zinc app): staging first, prod off until the owner approves the batch.
-  test('ZINC_APP: on for staging (seed + provisioner), absent in prod (= off: no role, app or key)', () => {
+  // zinc's Logto user deletion (nitrite-zinc app): both envs since the owner prod batch (2026-12-21).
+  test('ZINC_APP: on in both envs (seed + provisioner)', () => {
     const docs = (env: 'prod' | 'staging') => rendered(env).filter((r) => r.app.endsWith('-lithium.yaml')).flatMap((r) => docsOf(r.text));
     const jobEnv = (env: 'prod' | 'staging', job: string) => {
       const j = docs(env).find((d: any) => d?.kind === 'Job' && d.metadata.name === job);
       return Object.fromEntries(j.spec.template.spec.containers[0].env.map((e: any) => [e.name, e.value]));
     };
     for (const job of ['lithium-provisioner', 'lithium-logto-apps-seed']) {
-      expect({ job, prod: jobEnv('prod', job).ZINC_APP, staging: jobEnv('staging', job).ZINC_APP }).toEqual({ job, prod: undefined, staging: 'on' });
+      expect({ job, prod: jobEnv('prod', job).ZINC_APP, staging: jobEnv('staging', job).ZINC_APP }).toEqual({ job, prod: 'on', staging: 'on' });
     }
-    // and no prod consumer (ExternalSecret) reads the new keys yet
+    // and no prod consumer (ExternalSecret) reads the new keys yet (the zinc prod PR wires them after this one is synced)
     const prodEs = rendered('prod').flatMap((r) => docsOf(r.text)).filter((d: any) => d?.kind === 'ExternalSecret');
     expect(prodEs.length).toBeGreaterThan(0);
     expect(prodEs.filter((d: any) => JSON.stringify(d).includes('ZINC_CLIENT_')).map((d: any) => d.metadata.name)).toEqual([]);
   });
 
-  // lighter hosted sign-in page (slow networks): staging first, prod classic until the owner approves the batch.
-  test('SIGN_IN_ASSETS: light for the staging provisioner, absent in prod (= classic: sign-in page unchanged)', () => {
+  // lighter hosted sign-in page (slow networks): both envs since the owner prod batch (2026-12-21).
+  test('SIGN_IN_ASSETS: light in both envs', () => {
     const job = (env: 'prod' | 'staging') =>
       rendered(env)
         .filter((r) => r.app.endsWith('-lithium.yaml'))
@@ -877,11 +882,12 @@ describe.skipIf(!R || !existsSync(join(R ?? '', 'staging')))('rendered envs', ()
         .find((d: any) => d?.kind === 'Job' && d.metadata.name === 'lithium-provisioner');
     const value = (env: 'prod' | 'staging') =>
       job(env).spec.template.spec.containers[0].env.find((e: any) => e.name === 'SIGN_IN_ASSETS')?.value;
-    expect({ prod: value('prod'), staging: value('staging') }).toEqual({ prod: undefined, staging: 'light' });
+    expect({ prod: value('prod'), staging: value('staging') }).toEqual({ prod: 'light', staging: 'light' });
   });
 
-  // code-only sign-in + the audit test user: staging first, prod unchanged until the owner approves.
-  test('SIGN_IN_POLICY + TEST_ACCOUNT_* + LOGTO_I18N: set for the staging provisioner, absent in prod', () => {
+  // code-only sign-in + the audit test user: staging only. Prod keeps password sign-in until its users (incl. the
+  // admin, no email yet) have verified emails; LOGTO_I18N is on in both envs (owner prod batch 2026-12-21).
+  test('SIGN_IN_POLICY + TEST_ACCOUNT_*: staging only; LOGTO_I18N: both envs', () => {
     const env = (e: 'prod' | 'staging') => {
       const job = rendered(e)
         .filter((r) => r.app.endsWith('-lithium.yaml'))
@@ -890,7 +896,7 @@ describe.skipIf(!R || !existsSync(join(R ?? '', 'staging')))('rendered envs', ()
       const list: any[] = job.spec.template.spec.containers[0].env;
       return Object.fromEntries(['SIGN_IN_POLICY', 'TEST_ACCOUNT_EMAIL', 'TEST_ACCOUNT_DOMAIN', 'LOGTO_I18N'].map((k) => [k, list.find((x) => x.name === k)?.value]));
     };
-    expect(env('prod')).toEqual({ SIGN_IN_POLICY: undefined, TEST_ACCOUNT_EMAIL: undefined, TEST_ACCOUNT_DOMAIN: undefined, LOGTO_I18N: undefined });
+    expect(env('prod')).toEqual({ SIGN_IN_POLICY: undefined, TEST_ACCOUNT_EMAIL: undefined, TEST_ACCOUNT_DOMAIN: undefined, LOGTO_I18N: 'on' });
     expect(env('staging')).toEqual({ SIGN_IN_POLICY: 'code', TEST_ACCOUNT_EMAIL: 'audit@snatcherseal.com', TEST_ACCOUNT_DOMAIN: 'snatcherseal.com', LOGTO_I18N: 'on' });
   });
 
@@ -911,7 +917,7 @@ describe.skipIf(!R || !existsSync(join(R ?? '', 'staging')))('rendered envs', ()
     expect(hosts('prod').some((h) => h.includes('staging'))).toBe(false);
   });
 
-  test('same objects in both envs, except: no backups and no www redirect in staging; Logto SES key + Google client + the quote service staging-only until prod turns them on', () => {
+  test('same objects in both envs, except: no backups and no www redirect in staging; the quote service staging-only', () => {
     const ids = (env: 'prod' | 'staging') =>
       new Set(
         rendered(env).flatMap(({ text }) =>
@@ -922,14 +928,10 @@ describe.skipIf(!R || !existsSync(join(R ?? '', 'staging')))('rendered envs', ()
       );
     const p = ids('prod');
     const s = ids('staging');
-    // lithium-email: staging only until prod email is turned on (its own PR adds it to prod)
-    // lithium-google: staging only until the prod Google PR (the owner's batch)
     // quote: the internal quote service (its app + its read-only DB role password), staging only
     expect([...s].filter((x) => !p.has(x)).sort()).toEqual([
       'ConfigMap/quote-known-hosts',
       'Deployment/quote',
-      'ExternalSecret/lithium-email',
-      'ExternalSecret/lithium-google',
       'ExternalSecret/quote',
       'ExternalSecret/quote-deploy-key',
       'ExternalSecret/quote-maindb-role',

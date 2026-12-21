@@ -21,6 +21,14 @@ bromine:
 
 fullnameOverride: lithium
 
+# Fork build pinned by commit (aldehyde.logto merge bd9b30560a07688e655648ae7040abf8bfae535d: PR 3 seal loader +
+# Shimmer on top of PR 4 test account; chart >= v1.5.0). CI publishes sha-<full commit> for every aldehyde push, so
+# this never moves under us (the old mutable 1.46.0 tag could). Migrations still target the upstream version.
+# Both envs since the owner prod batch (2026-12-21). The test account (app.testAccount) stays STAGING ONLY.
+image:
+  tag: sha-bd9b30560a07688e655648ae7040abf8bfae535d
+  alterationTarget: 1.46.0
+
 # Secret "lithium" (DB_URL from the CNPG app user) is made by
 # gitops/nitrite/data/secrets.yaml; the chart must not create one.
 secrets:
@@ -50,6 +58,9 @@ ingress:
     alb.ingress.kubernetes.io/listen-ports: '[{"HTTP":80},{"HTTPS":443}]'
     alb.ingress.kubernetes.io/ssl-redirect: "443"
     alb.ingress.kubernetes.io/healthcheck-path: /api/status
+    # Logto /api/status answers 204, not 200: with the ALB default (200) every target is unhealthy, the ALB fails
+    # open, and a new pod never passes its target-health readiness gate, so a rollout hangs (infra #116/#117).
+    alb.ingress.kubernetes.io/success-codes: "200,204"
     # external-dns writes the Cloudflare CNAME (DNS-only); TTL 60 for quick cutovers.
     external-dns.alpha.kubernetes.io/ttl: "60"
   hosts:

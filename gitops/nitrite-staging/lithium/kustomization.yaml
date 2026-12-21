@@ -5,43 +5,32 @@
 # staging too since 2026-12-19 (SIGN_IN_MODE SignInAndRegister below, like prod):
 # with it closed, Logto silently sent no code to a new email and refused a new
 # Google account ("social account has not been registered yet").
-# EMAIL: staging first, and ONLY here: prod renders no email settings and no
-# lithium-email ExternalSecret until its own PR (prod's provisioner then runs
-# with EMAIL unset = off). connector = the SES connector only (no user change);
-# the email becomes mandatory (EMAIL ses) by its own PR, after the SES domain is
-# verified and the staging users' addresses are verified in the SES sandbox.
-# GOOGLE: staging only, like EMAIL (RUNBOOK "Google sign-in"): "on" = Logto's Google
-# connector + account linking. Prod leaves it unset = off until its own PR (draft,
-# the owner's batch): prod's Logto and Job env do not change.
-# ZINC_APP: staging only, like EMAIL. "on" = the zinc-user-delete role + the
-# nitrite-zinc M2M app (zinc deletes an erased user's Logto account) and the
-# ZINC_CLIENT_* keys in nitrite-logto-apps. Prod leaves it unset = off: no role,
-# no app, no new key, so prod's Logto and Secret do not change until the owner
-# approves the staging batch (then the prod PR sets it on).
-# SIGN_IN_ASSETS: staging only, like ZINC_APP. "light" = a lighter hosted sign-in
-# page for slow networks (no render-blocking Google Fonts @import, 13 KB logo,
-# 4.5 KB favicon; provision.ts SIGN_IN_CSS_LIGHT). Prod leaves it unset = classic,
-# so the prod sign-in experience does not change until the owner approves the batch.
-# SIGN_IN_POLICY: staging only, like SIGN_IN_ASSETS. "code" = every sign-in is an email code
-# (or Google); no password sign-in, sign-up = email + code (owner: no email + password
-# sign-in without a code; Logto cannot add an email-code step to password sign-ins while
-# code sign-in is on). Prod leaves it unset = password (today's methods).
-# LOGTO_I18N: staging only. "on" = Malay (ms-MY) sign-in pages (Logto custom phrases) and
-# every Logto email in en / ms-MY / zh-CN in the SnatcherSeal email theme. Prod: unset = off.
-# TEST_ACCOUNT_*: staging only. The one audit / app-store review user (no roles, flagged
-# customData.testAccount). Its fixed sign-in code needs the Logto fork + chart
-# app.testAccount too (separate PR). Prod: unset = no test user, until the owner says yes.
+# Owner prod batch (2026-12-21): EMAIL (ses), GOOGLE, ZINC_APP, SIGN_IN_ASSETS (light) and LOGTO_I18N moved
+# into the prod base (gitops/nitrite/lithium, incl. the lithium-email / lithium-google ExternalSecrets, patched
+# below to the staging SSM tree). The env patch below repeats them (same values) and adds what stays STAGING ONLY:
+# SIGN_IN_POLICY=code (prod keeps passwords until its users have verified emails), the audit TEST_ACCOUNT_*, and
+# its own EMAIL_FROM_NAME.
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 namespace: nitrite-staging
 resources:
   - ../../nitrite/lithium
-  - email-externalsecret.yaml # staging only (Logto's SES key)
-  - google-externalsecret.yaml # staging only (Logto's Google OAuth client)
 labels:
   - pairs: { durian.cloud/environment: staging }
     includeSelectors: false
 patches:
+  # Logto's SES key + Google client: the base ExternalSecrets (both envs since the owner prod batch, 2026-12-21)
+  # read the STAGING SSM tree here.
+  - target: { kind: ExternalSecret, name: lithium-email }
+    patch: |-
+      - op: replace
+        path: /spec/secretStoreRef/name
+        value: aws-ssm-staging
+  - target: { kind: ExternalSecret, name: lithium-google }
+    patch: |-
+      - op: replace
+        path: /spec/secretStoreRef/name
+        value: aws-ssm-staging
   # env is merged BY NAME (strategic merge): only these change.
   - target: { kind: Job, name: lithium-provisioner }
     patch: |-
