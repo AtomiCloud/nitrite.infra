@@ -66,6 +66,7 @@ patches:
               createrole: false
               replication: false
               bypassrls: false
-              connectionLimit: 5
+              # budget: the service pool (4) x 2 during a rolling update + 1 per retrain CronJob tick (2)
+              connectionLimit: 10
               inRoles: [pg_read_all_data]
               passwordSecret: { name: quote-maindb-role }

@@ -1452,7 +1452,7 @@ describe.skipIf(!R || !existsSync(join(R ?? '', 'staging')))('rendered: quote se
     const r = roles[0];
     expect({ name: r.name, login: r.login, inRoles: r.inRoles, su: r.superuser, db: r.createdb, cr: r.createrole, rep: r.replication, rls: r.bypassrls, pw: r.passwordSecret })
       .toEqual({ name: 'quote_ro', login: true, inRoles: ['pg_read_all_data'], su: false, db: false, cr: false, rep: false, rls: false, pw: { name: 'quote-maindb-role' } });
-    expect(r.connectionLimit).toBeLessThanOrEqual(5);
+    expect(r.connectionLimit).toBe(10); // service pool 4 x 2 (rolling update) + 2 retrain ticks
     expect(cluster.spec.instances).toBe(1); // -ro has no endpoints with one instance; revisit the URL if a standby is added
     const pdb = docsIn('prod', 'nitrite-data').find((d) => d.kind === 'Cluster' && d.metadata.name === 'zinc-maindb');
     expect(pdb.spec.managed).toBeUndefined();
@@ -1481,7 +1481,7 @@ describe.skipIf(!R || !existsSync(join(R ?? '', 'staging')))('rendered: quote se
     expect(store.spec.storage).toEqual({ size: '1Gi', storageClass: 'gp3' });
     expect(store.spec.bootstrap.initdb).toEqual({ database: 'oracle', owner: 'oracle' });
     expect(store.spec.managed).toBeUndefined(); // no extra roles: only the CNPG owner of its own database
-    expect(store.metadata.annotations['argocd.argoproj.io/sync-options']).toBe('Prune=false');
+    expect(store.metadata.annotations['argocd.argoproj.io/sync-options']).toBe('Prune=false,Delete=false');
     // the service follows the store's live pointer
     const env = deploy().spec.template.spec.containers[0].env;
     expect(env.find((e: any) => e.name === 'STORE_DB_URL').valueFrom).toEqual({ secretKeyRef: { name: 'quote-store-app', key: 'uri' } });
@@ -1501,7 +1501,9 @@ describe.skipIf(!R || !existsSync(join(R ?? '', 'staging')))('rendered: quote se
       expect(init.volumeMounts.map((m: any) => m.name)).toContain('deploy-key');
       expect(main.volumeMounts.map((m: any) => m.name)).not.toContain('deploy-key');
       expect(main.command).toEqual(['bun', 'run', '/app/src/ops/cli.ts', 'tick', name.endsWith('nightly') ? 'nightly' : 'requests']);
-      expect(main.envFrom).toEqual([{ secretRef: { name: 'quote' } }]); // zinc through the read-only role
+      expect(main.envFrom).toBeUndefined(); // never the service's whole Secret (its API token)
+      expect(main.env.find((e: any) => e.name === 'ZINC_DB_URL').valueFrom).toEqual({ secretKeyRef: { name: 'quote', key: 'ZINC_DB_URL' } });
+      expect(JSON.stringify(main.env)).not.toContain('QUOTE_TOKEN');
       expect(main.env.find((e: any) => e.name === 'STORE_DB_URL').valueFrom).toEqual({ secretKeyRef: { name: 'quote-store-app', key: 'uri' } });
       for (const c of [init, main]) expect({ name, c: c.name, ro: c.securityContext.readOnlyRootFilesystem, esc: c.securityContext.allowPrivilegeEscalation }).toEqual({ name, c: c.name, ro: true, esc: false });
       // cost: every pod has a memory ceiling; the poller reserves almost nothing while idle

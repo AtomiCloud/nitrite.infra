@@ -1,4 +1,4 @@
-| Read-only DB role `quote_ro` | CNPG managed role on staging `zinc-maindb` (`gitops/nitrite-staging/data`): `pg_read_all_data`, LOGIN, connection limit 5, nothing else. Password Secret `quote-maindb-role` (ESO). PUBLIC has no CONNECT on `nitrite-zinc`, so the Sync hook Job `quote-db-grant` (wave -1 of the quote app, as the DB owner) grants CONNECT only.| Add a generated key to the running envs | "Add a generated key" below |
+| Read-only DB role `quote_ro` | CNPG managed role on staging `zinc-maindb` (`gitops/nitrite-staging/data`): `pg_read_all_data`, LOGIN, connection limit 10 (service pool 4 x 2 during a rollout + the 2 retrain ticks), nothing else. Password Secret `quote-maindb-role` (ESO). PUBLIC has no CONNECT on `nitrite-zinc`, so the Sync hook Job `quote-db-grant` (wave -1 of the quote app, as the DB owner) grants CONNECT only.| Add a generated key to the running envs | "Add a generated key" below |
 # RUNBOOK — SnatcherSeal starter cluster `raichu-emerald`
 
 Everything is code. The target is: **clean checkout + sops key + AWS creds →
@@ -542,7 +542,7 @@ In-cluster only (ClusterIP, no Ingress). Prod: nothing (no app, no keys, zinc de
 |---|---|
 | Token, DB password, deploy key | terraform generated keys `staging:quote/*` (`ssm.tf`), SOPS `staging_quote.*` |
 | zinc's copy of the token | none: the staging zinc ExternalSecret reads the SAME parameter `quote/QUOTE_TOKEN` |
-| Read-only DB role `quote_ro` | CNPG managed role on staging `zinc-maindb` (`gitops/nitrite-staging/data`): `pg_read_all_data`, LOGIN, connection limit 5, nothing else. Password Secret `quote-maindb-role` (ESO). The service connects through `zinc-maindb-rw` (staging runs ONE instance, so `-ro` has no endpoints; switch to `-ro` if a standby is added) |
+| Read-only DB role `quote_ro` | CNPG managed role on staging `zinc-maindb` (`gitops/nitrite-staging/data`): `pg_read_all_data`, LOGIN, connection limit 10 (service pool 4 x 2 during a rollout + the 2 retrain ticks), nothing else. Password Secret `quote-maindb-role` (ESO). The service connects through `zinc-maindb-rw` (staging runs ONE instance, so `-ro` has no endpoints; switch to `-ro` if a standby is added) |
 
 First rollout (done once; same order as "Add a generated key"): `scripts/tf cluster plan -var
 allow_new_generated_secrets=true` (expect 6 to add: 2 `random_password`, 1 `tls_private_key`, 3
@@ -593,6 +593,8 @@ The quote pod polls the store and swaps to a newly promoted model within a minut
 
 - **Roll back (one line):** `scripts/ss kubectl -n nitrite-staging exec deploy/quote -c quote -- bun run /app/src/ops/cli.ts rollback`
   (`--to <version>` for an older one; `status` / `runs` / `audit` print JSON). The pod switches within a minute.
+- **Make a newly deployed model file live** (a deploy alone never replaces the live model once the store has one):
+  `scripts/ss kubectl -n nitrite-staging exec deploy/quote -c quote -- bun run /app/src/ops/cli.ts activate-file`.
 - **Run a tick now:** `scripts/ss kubectl -n nitrite-staging create job --from=cronjob/quote-retrain-requests quote-retrain-manual-$(date +%s)`.
 - **Base dataset (once, from the model author's export):** port-forward `svc/quote-store-rw` and run
   `STORE_DB_URL=... bun run src/ops/cli.ts dataset-put <dir>` from the private repo (password from `quote-store-app`, never printed).

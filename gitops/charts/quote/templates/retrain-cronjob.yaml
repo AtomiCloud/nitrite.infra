@@ -48,10 +48,10 @@ spec:
                 allowPrivilegeEscalation: false
                 readOnlyRootFilesystem: true
                 capabilities: { drop: [ALL] }
-              envFrom:
-                - secretRef:
-                    name: {{ $.Values.envFromSecret }} # ZINC_DB_URL (read-only role)
               env:
+                # only what the tick needs: zinc through the read-only role (never the service's API token) and the store
+                - name: ZINC_DB_URL
+                  valueFrom: { secretKeyRef: { name: {{ $.Values.envFromSecret }}, key: ZINC_DB_URL } }
                 - name: STORE_DB_URL
                   valueFrom: { secretKeyRef: { name: {{ printf "%s-app" $.Values.store.name }}, key: uri } }
                 - { name: HOME, value: /tmp }
