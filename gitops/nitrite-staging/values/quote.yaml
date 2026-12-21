@@ -10,3 +10,4 @@ store:
   enabled: true
 retrain:
   enabled: true
+  autoPromote: true # staging switches to a model that passes the walk-forward check (lead, 2026-12-21)

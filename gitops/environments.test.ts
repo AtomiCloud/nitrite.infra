@@ -1119,6 +1119,9 @@ describe('quote service (staging only)', () => {
     const bad = helm('retrain.enabled=true');
     expect(bad.exitCode).not.toBe(0);
     expect(bad.stderr.toString()).toContain('retrain.enabled needs store.enabled');
+    // any environment that enables the loop without saying otherwise is log-only
+    const on = helm('store.enabled=true', 'retrain.enabled=true').stdout.toString();
+    expect(on).toContain('name: RETRAIN_AUTO_PROMOTE, value: "false"');
     const off = helm().stdout.toString();
     expect(off).not.toContain('kind: CronJob');
     expect(off).not.toContain('kind: Cluster');
