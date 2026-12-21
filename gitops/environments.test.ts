@@ -31,6 +31,15 @@ const staging = stagingAll.filter((a) => !isStagingOnly(a));
 const suffix = (n: string) => n.replace(/^nitrite-(staging-)?/, '');
 const wave = (a: any) => Number(a.metadata.annotations?.['argocd.argoproj.io/sync-wave'] ?? 0);
 
+test('guarantee FAQ preview is staging-only; checkout sale mode is unchanged', () => {
+  const prod = Bun.YAML.parse(read('gitops/nitrite/values/argon.yaml')) as any;
+  const staging = Bun.YAML.parse(read('gitops/nitrite-staging/values/argon.yaml')) as any;
+  expect(prod.env.GUARANTEE_FAQ_PREVIEW).toBe('false');
+  expect(staging.env.GUARANTEE_FAQ_PREVIEW).toBe('true');
+  const zinc = Bun.YAML.parse(read('gitops/nitrite-staging/values/zinc.yaml')) as any;
+  expect(zinc.appSettings.Guarantee.Mode).toBe('Shadow');
+});
+
 describe('Argo apps: staging mirrors prod', () => {
   test('same apps, same waves, same sync mode (tin manual in both)', () => {
     expect(staging.map((a) => suffix(a.metadata.name))).toEqual(prod.map((a) => suffix(a.metadata.name)));
@@ -1113,6 +1122,17 @@ const repeatedKeys = (text: string): string[] => {
 };
 
 const prodGuaranteeProblems = (app: string, docs: any[]): string[] => {
+  // The landing FAQ preview is explicitly disabled in prod. Only this exact inert entry is allowed;
+  // true, valueFrom, another workload/container or any other guarantee setting still fails the guard.
+  if (app === 'nitrite-argon.yaml') docs = docs.map((d) => {
+    if (d?.kind !== 'Deployment' || d?.metadata?.name !== 'nitrite-argon') return d;
+    const copy = structuredClone(d);
+    for (const c of copy.spec?.template?.spec?.containers ?? []) {
+      if (c.name !== 'argon' || !Array.isArray(c.env)) continue;
+      c.env = c.env.filter((e: any) => !(e.name === 'GUARANTEE_FAQ_PREVIEW' && e.value === 'false' && Object.keys(e).sort().join() === 'name,value'));
+    }
+    return copy;
+  });
   // fail closed on what cannot be read: zinc mounts no binary config at all, and nothing anywhere may be undecodable
   const unreadable = docs.flatMap((d) => [
     ...(app === 'nitrite-zinc.yaml' && d?.binaryData && Object.keys(d.binaryData).length ? [`${app} ${d.kind}/${d.metadata?.name}: zinc must not carry binaryData`] : []),
@@ -1190,6 +1210,16 @@ test('every rendered Application source uses only fields render-envs reproduces 
 
 // the same guard on rendered-style fixtures: it must catch every way around it found in review
 describe('prod Guarantee guard (fixtures)', () => {
+  test('argon may explicitly disable the FAQ preview; enabling or sourcing it is refused', () => {
+    const fixture = (entry: object, container = 'argon', name = 'nitrite-argon') => [{ kind: 'Deployment', metadata: { name }, spec: { template: { spec: { containers: [{ name: container, env: [entry] }] } } } }];
+    const off = { name: 'GUARANTEE_FAQ_PREVIEW', value: 'false' };
+    expect(prodGuaranteeProblems('nitrite-argon.yaml', fixture(off))).toEqual([]);
+    for (const value of ['true', true, false, '0']) expect(prodGuaranteeProblems('nitrite-argon.yaml', fixture({ ...off, value })).length).toBeGreaterThan(0);
+    expect(prodGuaranteeProblems('nitrite-argon.yaml', fixture({ name: off.name, valueFrom: { secretKeyRef: { name: 'x', key: 'x' } } })).length).toBeGreaterThan(0);
+    expect(prodGuaranteeProblems('nitrite-argon.yaml', fixture(off, 'other')).length).toBeGreaterThan(0);
+    expect(prodGuaranteeProblems('nitrite-argon.yaml', fixture(off, 'argon', 'other')).length).toBeGreaterThan(0);
+    expect(prodGuaranteeProblems('nitrite-tin.yaml', fixture(off))).not.toEqual([]);
+  });
   const settings = (g: string) => `Logs:\n  Level: Info\n${g}`;
   const OFF = `Guarantee:\n  BatchSize: 50\n  LookbackHours: 48\n  Mode: 'Off'\n  QuoteToken: ""\n  QuoteUrl: ""\n  SweepSeconds: 30\n  TimeoutSeconds: 5\n`;
   const BOOL = `Guarantee:\n  Mode: false\n  QuoteUrl: ""\n  QuoteToken: ""\n`;

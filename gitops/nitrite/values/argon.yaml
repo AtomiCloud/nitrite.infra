@@ -12,6 +12,8 @@ image:
 envFromSecret: argon
 
 env:
+  # Off until the owner enables a guarantee pilot; zinc's live mode then controls the FAQ.
+  GUARANTEE_FAQ_PREVIEW: "false"
   APP_BASE_URL: https://snatcherseal.com
   # Server-side calls stay inside the cluster (no hairpin through the ALB).
   ZINC_API_URL: http://zinc-api.nitrite.svc.cluster.local
