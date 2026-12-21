@@ -31,6 +31,15 @@ const staging = stagingAll.filter((a) => !isStagingOnly(a));
 const suffix = (n: string) => n.replace(/^nitrite-(staging-)?/, '');
 const wave = (a: any) => Number(a.metadata.annotations?.['argocd.argoproj.io/sync-wave'] ?? 0);
 
+test('guarantee FAQ preview is staging-only; checkout sale mode is unchanged', () => {
+  const prod = Bun.YAML.parse(read('gitops/nitrite/values/argon.yaml')) as any;
+  const staging = Bun.YAML.parse(read('gitops/nitrite-staging/values/argon.yaml')) as any;
+  expect(prod.env.GUARANTEE_FAQ_PREVIEW).toBe('false');
+  expect(staging.env.GUARANTEE_FAQ_PREVIEW).toBe('true');
+  const zinc = Bun.YAML.parse(read('gitops/nitrite-staging/values/zinc.yaml')) as any;
+  expect(zinc.appSettings.Guarantee.Mode).toBe('Shadow');
+});
+
 describe('Argo apps: staging mirrors prod', () => {
   test('same apps, same waves, same sync mode (tin manual in both)', () => {
     expect(staging.map((a) => suffix(a.metadata.name))).toEqual(prod.map((a) => suffix(a.metadata.name)));

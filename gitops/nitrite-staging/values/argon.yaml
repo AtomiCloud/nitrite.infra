@@ -7,6 +7,8 @@
 image:
   tag: v1.31.1 # image-tag:argon (scripts/set-image-tags --env staging)
 env:
+  # Preview the guarantee FAQ while checkout remains in zinc's Shadow mode.
+  GUARANTEE_FAQ_PREVIEW: "true"
   APP_BASE_URL: https://staging.snatcherseal.com
   ZINC_API_URL: http://zinc-api.nitrite-staging.svc.cluster.local
   LOGTO_ENDPOINT: https://auth.staging.snatcherseal.com
