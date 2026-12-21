@@ -4,6 +4,9 @@
 # module that copied it. gitops/environments.test.ts renders BOTH envs and fails
 # if a prod host, prod namespace or prod bucket leaks into staging.
 # Same money fence as prod (Airwallex DEMO, AllowLive false): from the base.
+# Owner prod batch (2026-12-21): prod now has the same Payment (card bookings, PayNow), Booking (cart, multi-slot,
+# boost, KtmbNotPaid), Notification + Smtp and api.configChecksum settings in the base. They are repeated below
+# (same values, harmless); the "prod stays off" notes below are history. Staging-only: hosts, bucket, issuer, Guarantee.
 appSettings: &settings
   Cors:
     - Name: AllowAll

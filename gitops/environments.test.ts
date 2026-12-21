@@ -208,9 +208,9 @@ const LOGTO_DELETION_KEYS = [
 ];
 
 // zinc LogtoUserDeletion: erasing an account also deletes its Logto user (M2M app
-// nitrite-zinc from the lithium provisioner, ZINC_APP=on). Owner rule 2026-12-18:
-// STAGING ONLY until the owner approves the staging batch; prod renders none of it.
-describe('zinc Logto user deletion (staging only: flag + nitrite-zinc creds)', () => {
+// nitrite-zinc from the lithium provisioner, ZINC_APP=on). Staging first (2026-12-18); both envs since the
+// owner prod batch (2026-12-21): the creds-guarded wiring is in the base, staging only swaps the Endpoint.
+describe('zinc Logto user deletion (both envs: flag + nitrite-zinc creds)', () => {
   // Evaluates the guard the way ESO's Go template does, for exactly this shape:
   // {{ if and ARG... }}true{{ else }}false{{ end }}, ARG = (trim .k) | (ne .k "lit").
   // `and` = every arg truthy (Go: a non-empty string). Any other shape fails the test.
@@ -234,29 +234,27 @@ describe('zinc Logto user deletion (staging only: flag + nitrite-zinc creds)', (
     return Bun.YAML.parse(ops) as { op: string; path: string; value: any }[];
   };
 
-  test('prod base: none of it (no flag, no creds, no read of ZINC_CLIENT_*)', () => {
+  test('base: ON only once both creds are real, against the prod Logto; creds from nitrite-logto-apps (local store)', () => {
     const d = es().spec.target.template.data;
-    for (const k of LOGTO_DELETION_KEYS) expect({ k, v: d[k] }).toEqual({ k, v: undefined });
-    expect(JSON.stringify(es().spec.data).includes('ZINC_CLIENT_')).toBe(false);
-  });
-
-  test('staging: ON only once both creds are real, against the staging Logto; creds from nitrite-logto-apps', () => {
-    const ops = stagingOps();
-    const at = (k: string) => ops.find((o) => o.path === `/spec/target/template/data/${k}`);
-    expect(at('ATOMI_LogtoUserDeletion__Enabled')).toEqual({ op: 'add', path: '/spec/target/template/data/ATOMI_LogtoUserDeletion__Enabled', value: GUARD_RENDERED });
-    expect(at('ATOMI_LogtoUserDeletion__Endpoint')?.value).toBe('http://lithium.nitrite-staging.svc');
-    expect(at('ATOMI_LogtoUserDeletion__ClientId')?.value).toBe('{{ if ne .zincLogtoClientId "__UNSET__" }}{{ .zincLogtoClientId }}{{ end }}');
-    expect(at('ATOMI_LogtoUserDeletion__ClientSecret')?.value).toBe('{{ if ne .zincLogtoClientSecret "__UNSET__" }}{{ .zincLogtoClientSecret }}{{ end }}');
-    // local-store entries only (the multi-slot PassportKeySecret entry reads the SSM store)
-    const data = ops.filter((o) => o.path === '/spec/data/-' && o.value.sourceRef).map((o) => [o.op, o.value.secretKey, o.value.remoteRef.key, o.value.remoteRef.property, o.value.sourceRef.storeRef.name]);
-    expect(data).toEqual([
-      ['add', 'zincLogtoClientId', 'nitrite-logto-apps', 'ZINC_CLIENT_ID', 'local'],
-      ['add', 'zincLogtoClientSecret', 'nitrite-logto-apps', 'ZINC_CLIENT_SECRET', 'local'],
+    expect(d.ATOMI_LogtoUserDeletion__Enabled).toBe(GUARD_RENDERED);
+    expect(d.ATOMI_LogtoUserDeletion__Endpoint).toBe('http://lithium.nitrite.svc');
+    expect(d.ATOMI_LogtoUserDeletion__ClientId).toBe('{{ if ne .zincLogtoClientId "__UNSET__" }}{{ .zincLogtoClientId }}{{ end }}');
+    expect(d.ATOMI_LogtoUserDeletion__ClientSecret).toBe('{{ if ne .zincLogtoClientSecret "__UNSET__" }}{{ .zincLogtoClientSecret }}{{ end }}');
+    const local = es().spec.data.filter((x: any) => x.sourceRef && x.remoteRef.property?.startsWith('ZINC_CLIENT_'));
+    expect(local.map((x: any) => [x.secretKey, x.remoteRef.key, x.remoteRef.property, x.sourceRef.storeRef.name])).toEqual([
+      ['zincLogtoClientId', 'nitrite-logto-apps', 'ZINC_CLIENT_ID', 'local'],
+      ['zincLogtoClientSecret', 'nitrite-logto-apps', 'ZINC_CLIENT_SECRET', 'local'],
     ]);
   });
 
-  test('staging guard: ON only when both creds are non-blank and not "__UNSET__"', () => {
-    const v = stagingOps().find((o) => o.path.endsWith('/ATOMI_LogtoUserDeletion__Enabled'))!.value;
+  test('staging: only swaps the Endpoint to its own Logto (no duplicate data entries)', () => {
+    const ops = stagingOps();
+    const logto = ops.filter((o) => o.path.includes('LogtoUserDeletion') || JSON.stringify(o.value ?? '').includes('ZINC_CLIENT_'));
+    expect(logto).toEqual([{ op: 'replace', path: '/spec/target/template/data/ATOMI_LogtoUserDeletion__Endpoint', value: 'http://lithium.nitrite-staging.svc' }]);
+  });
+
+  test('guard: ON only when both creds are non-blank and not "__UNSET__"', () => {
+    const v = es().spec.target.template.data.ATOMI_LogtoUserDeletion__Enabled;
     const cases: [string, string, string][] = [
       ['__UNSET__', '__UNSET__', 'false'],
       ['real-id', '__UNSET__', 'false'],
@@ -314,17 +312,17 @@ describe('zinc PII config (PR 36): reference key + trusted proxies', () => {
     const m = ssm.match(/"staging:zinc\/ATOMI_Booking__PassportKeySecret"\s*=\s*\{ length = (\d+), derived = \["staging_zinc", "passport_key_secret"\] \}/);
     expect(!!m).toBe(true);
     expect(Number(m![1])).toBeGreaterThanOrEqual(64);
-    // prod key (owner prod batch 2026-12-21); the prod ExternalSecret reads it from the zinc prod PR on
+    // prod key (owner prod batch 2026-12-21)
     const p = ssm.match(/"zinc\/ATOMI_Booking__PassportKeySecret"\s*=\s*\{ length = (\d+), derived = \["zinc", "passport_key_secret"\] \}/);
     expect(!!p).toBe(true);
     expect(Number(p![1])).toBeGreaterThanOrEqual(64);
     const derived = Bun.YAML.parse(read('secrets/derived.dec.yaml.example')) as any;
     expect(Object.keys(derived.staging_zinc)).toContain('passport_key_secret');
     expect(Object.keys(derived.zinc)).toContain('passport_key_secret');
+    // the base ExternalSecret reads it (staging: same key name, its own store = its own tree); never added twice
     const prodEs = find('gitops/nitrite/secrets/zinc/externalsecret.yaml', 'ExternalSecret', 'zinc');
-    expect(JSON.stringify(prodEs)).not.toContain('PassportKeySecret');
-    const kz = read('gitops/nitrite-staging/secrets/zinc/kustomization.yaml');
-    expect(kz).toContain('{ secretKey: ATOMI_Booking__PassportKeySecret, remoteRef: { key: zinc/ATOMI_Booking__PassportKeySecret } }');
+    expect(prodEs.spec.data).toContainEqual({ secretKey: 'ATOMI_Booking__PassportKeySecret', remoteRef: { key: 'zinc/ATOMI_Booking__PassportKeySecret' } });
+    expect(read('gitops/nitrite-staging/secrets/zinc/kustomization.yaml')).not.toContain('secretKey: ATOMI_Booking__PassportKeySecret');
   });
 
   test('nothing overrides them: no NITRITE_Pii__* env, no ASPNETCORE_FORWARDEDHEADERS_ENABLED', () => {
@@ -406,14 +404,15 @@ describe('KTMB: one session per account (owner 2026-12-16: prod is the test bed 
 
 // zinc mounts its settings ConfigMap via subPath, so a config-only change is never seen
 // by a running pod and Reloader ignores ConfigMaps: the chart's checksum/config pod
-// annotation (api.configChecksum.enabled) is what rolls it. Staging opts in; prod keeps the
-// chart default so its pod template does not change.
-describe('zinc config checksum (staging only)', () => {
+// annotation (api.configChecksum.enabled) is what rolls it. Both envs opt in (prod since the owner prod batch,
+// 2026-12-21).
+describe('zinc config checksum (both envs)', () => {
   const zincValues = (rel: string) => Bun.YAML.parse(read(rel)) as any;
-  test('staging api opts in; prod sets nothing; the migration Job has no such value', () => {
+  test('the api opts in (base and staging); the migration Job has no such value', () => {
+    expect(zincValues('gitops/nitrite/values/zinc.yaml').api.configChecksum).toEqual({ enabled: true });
     expect(zincValues('gitops/nitrite-staging/values/zinc.yaml').api.configChecksum).toEqual({ enabled: true });
+    expect(zincValues('gitops/nitrite/values/zinc.yaml').migration.configChecksum).toBeUndefined();
     expect(zincValues('gitops/nitrite-staging/values/zinc.yaml').migration.configChecksum).toBeUndefined();
-    expect(JSON.stringify(zincValues('gitops/nitrite/values/zinc.yaml')).includes('configChecksum')).toBe(false);
   });
 });
 
@@ -467,15 +466,21 @@ describe.skipIf(!R || !existsSync(join(R ?? '', 'staging')))('rendered envs', ()
   // key NAMES are plaintext in a sops file; no key needed
   const awLiveSealed = Object.keys((Bun.YAML.parse(read('secrets/secrets.sops.yaml')) as any).airwallex ?? {}).some((k) => k.startsWith('live_'));
 
-  test('zinc Logto user deletion: prod renders NONE of it; staging renders the creds-guarded ON against its own Logto', () => {
+  test('zinc Logto user deletion: both envs render the creds-guarded ON, each against its own Logto', () => {
     const esOf = (env: 'prod' | 'staging') =>
       rendered(env)
         .filter((r) => r.app.endsWith('-zinc.yaml'))
         .flatMap((r) => docsOf(r.text))
         .find((d: any) => d?.kind === 'ExternalSecret' && d.metadata.name === 'zinc');
     const p = esOf('prod');
-    for (const k of LOGTO_DELETION_KEYS) expect({ k, v: p.spec.target.template.data[k] }).toEqual({ k, v: undefined });
-    expect(JSON.stringify(p).includes('ZINC_CLIENT_')).toBe(false);
+    expect(p.spec.target.template.data.ATOMI_LogtoUserDeletion__Enabled).toBe(GUARD_RENDERED);
+    expect(p.spec.target.template.data.ATOMI_LogtoUserDeletion__Endpoint).toBe('http://lithium.nitrite.svc');
+    for (const k of LOGTO_DELETION_KEYS) expect({ k, set: p.spec.target.template.data[k] !== undefined }).toEqual({ k, set: true });
+    expect(p.spec.data.filter((x: any) => x.remoteRef.key === 'nitrite-logto-apps').map((x: any) => x.remoteRef.property).sort()).toEqual([
+      'SITE_APP_ID',
+      'ZINC_CLIENT_ID',
+      'ZINC_CLIENT_SECRET',
+    ]);
     const st = esOf('staging');
     expect(st.spec.target.template.data.ATOMI_LogtoUserDeletion__Enabled).toBe(GUARD_RENDERED);
     expect(st.spec.target.template.data.ATOMI_LogtoUserDeletion__Endpoint).toBe('http://lithium.nitrite-staging.svc');
@@ -503,8 +508,8 @@ describe.skipIf(!R || !existsSync(join(R ?? '', 'staging')))('rendered envs', ()
     expect(zincFlags('staging').require3ds.every(truthy)).toBe(true);
   });
 
-  // zinc Payment:Card:BookingsEnabled (card checkout). Staging ON so customers can
-  // buy by card on the sandbox; prod OFF until the owner approves the batch.
+  // zinc Payment:Card:BookingsEnabled (card checkout). ON in both envs since the owner prod batch (2026-12-21),
+  // Airwallex DEMO sandbox only (never with Airwallex live).
   // The ES env wins at runtime, so it must agree with the settings ConfigMaps.
   const cardBookings = (env: 'prod' | 'staging') => {
     const all = rendered(env).filter((r) => r.app.endsWith('-zinc.yaml')).flatMap((r) => docsOf(r.text));
@@ -524,14 +529,14 @@ describe.skipIf(!R || !existsSync(join(R ?? '', 'staging')))('rendered envs', ()
     return out;
   };
 
-  test('zinc card bookings: ON everywhere in staging, OFF everywhere in prod, and never on with Airwallex live', () => {
+  test('zinc card bookings: ON everywhere in both envs, and never on with Airwallex live', () => {
     const st = cardBookings('staging');
     const pr = cardBookings('prod');
     expect(st.length).toBeGreaterThan(0);
     expect(pr.length).toBeGreaterThan(0);
     expect(st.map(truthy)).toEqual(st.map(() => true));
-    expect(pr.map(truthy)).toEqual(pr.map(() => false));
-    expect(zincFlags('staging').allowLive.some(truthy)).toBe(false);
+    expect(pr.map(truthy)).toEqual(pr.map(() => true));
+    for (const env of ['prod', 'staging'] as const) expect({ env, live: zincFlags(env).allowLive.some(truthy) }).toEqual({ env, live: false });
   });
 
   // zinc Booking:MultiTripSubmitEnabled (the cart: several trips, ONE checkout). Staging ON; prod is not touched
@@ -555,25 +560,28 @@ describe.skipIf(!R || !existsSync(join(R ?? '', 'staging')))('rendered envs', ()
     return out;
   };
 
-  test('zinc multi-trip cart: ON everywhere in staging (with card bookings on), never on in prod', () => {
+  test('zinc multi-trip cart: ON everywhere in both envs (with card bookings on)', () => {
     const st = multiTrip('staging');
     const pr = multiTrip('prod');
     expect(st.length).toBeGreaterThan(0);
     expect(st.map(truthy)).toEqual(st.map(() => true));
-    // prod renders no Booking setting at all (default off); if one is ever written it must be false
-    expect(pr.map(truthy)).toEqual(pr.map(() => false));
-    // the cart needs card bookings: staging has them on everywhere the cart is
-    expect(cardBookings('staging').map(truthy)).toEqual(cardBookings('staging').map(() => true));
+    expect(pr.length).toBeGreaterThan(0);
+    expect(pr.map(truthy)).toEqual(pr.map(() => true));
+    // the cart needs card bookings: on everywhere the cart is
+    for (const env of ['prod', 'staging'] as const) expect(cardBookings(env).map(truthy)).toEqual(cardBookings(env).map(() => true));
     expect(zincFlags('staging').allowLive.some(truthy)).toBe(false);
   });
 
-  test('rendered: staging zinc ExternalSecret reads Booking:PassportKeySecret from the staging store; prod renders none', () => {
+  test('rendered: each env\'s zinc ExternalSecret reads Booking:PassportKeySecret once, from its own store', () => {
     const es = (env: 'prod' | 'staging') =>
       rendered(env).filter((r) => r.app.endsWith('-zinc.yaml')).flatMap((r) => docsOf(r.text)).find((d: any) => d?.kind === 'ExternalSecret' && d.metadata.name === 'zinc');
     const st = es('staging');
     expect(st.spec.secretStoreRef.name).toBe('aws-ssm-staging');
     expect(st.spec.data).toContainEqual({ secretKey: 'ATOMI_Booking__PassportKeySecret', remoteRef: { key: 'zinc/ATOMI_Booking__PassportKeySecret' } });
-    expect(JSON.stringify(es('prod'))).not.toContain('PassportKeySecret');
+    const pr = es('prod');
+    expect(pr.spec.secretStoreRef.name).toBe('aws-ssm');
+    for (const env of ['prod', 'staging'] as const)
+      expect({ env, n: es(env).spec.data.filter((x: any) => x.secretKey === 'ATOMI_Booking__PassportKeySecret').length }).toEqual({ env, n: 1 });
   });
 
   // zinc multi-slot booking (several acceptable times on one trip). Staging ON, prod renders none of it (zinc
@@ -597,19 +605,22 @@ describe.skipIf(!R || !existsSync(join(R ?? '', 'staging')))('rendered envs', ()
     return out;
   };
 
-  test('zinc multi-slot: ON in staging with the slot-aware buyer confirmed and the cart gate; never on in prod', () => {
+  test('zinc multi-slot: ON in both envs with the slot-aware buyer confirmed and the cart gate', () => {
     const st = multiSlot('staging');
     const pr = multiSlot('prod');
     for (const k of Object.keys(st)) {
       expect({ k, found: st[k].length > 0 }).toEqual({ k, found: true });
       expect({ k, v: st[k].map(truthy) }).toEqual({ k, v: st[k].map(() => true) });
-      expect({ k, v: pr[k].map(truthy) }).toEqual({ k, v: pr[k].map(() => false) });
+      expect({ k, found: pr[k].length > 0 }).toEqual({ k, found: true });
+      expect({ k, v: pr[k].map(truthy) }).toEqual({ k, v: pr[k].map(() => true) });
     }
-    expect(multiTrip('staging').map(truthy)).toEqual(multiTrip('staging').map(() => true));
-    expect(cardBookings('staging').map(truthy)).toEqual(cardBookings('staging').map(() => true));
+    for (const env of ['prod', 'staging'] as const) {
+      expect(multiTrip(env).map(truthy)).toEqual(multiTrip(env).map(() => true));
+      expect(cardBookings(env).map(truthy)).toEqual(cardBookings(env).map(() => true));
+    }
   });
 
-  test('zinc multi-time priority boost: ON in staging (with multi-slot), never on in prod', () => {
+  test('zinc multi-time priority boost: ON in both envs (with multi-slot)', () => {
     const pick = (env: 'prod' | 'staging') =>
       rendered(env)
         .filter((r) => r.app.endsWith('-zinc.yaml'))
@@ -619,26 +630,30 @@ describe.skipIf(!R || !existsSync(join(R ?? '', 'staging')))('rendered envs', ()
         .filter((v) => v !== undefined);
     expect(pick('staging').length).toBeGreaterThan(0);
     expect(pick('staging').map(truthy)).toEqual(pick('staging').map(() => true));
-    expect(pick('prod').map(truthy)).toEqual(pick('prod').map(() => false));
-    expect(multiSlot('staging').MultiSlotEnabled.map(truthy)).toContain(true);
+    expect(pick('prod').length).toBeGreaterThan(0);
+    expect(pick('prod').map(truthy)).toEqual(pick('prod').map(() => true));
+    for (const env of ['prod', 'staging'] as const) expect(multiSlot(env).MultiSlotEnabled.map(truthy)).toContain(true);
   });
 
-  test('tin buyer.slotAware: true in staging only; the buyer itself stays OFF and payEnabled is never touched', () => {
+  test('tin buyer.slotAware: true in both envs; the buyer itself stays OFF and payEnabled stays false', () => {
     const stg = Bun.YAML.parse(read('gitops/nitrite-staging/values/tin.yaml')) as any;
     const base = Bun.YAML.parse(read('gitops/nitrite/values/tin.yaml')) as any;
     expect(stg.appSettings.buyer.slotAware).toBe(true);
-    expect(base.appSettings?.buyer?.slotAware ?? false).toBe(false);
+    expect(base.appSettings.buyer.slotAware).toBe(true);
     expect(base.buyer.enabled).toBe(false);
+    expect(base.appSettings.buyer.payEnabled).toBe(false);
     expect(JSON.stringify(stg)).not.toContain('payEnabled');
   });
 
   // Unclear KTMB payment check: tin recoverer.walletCheckEnable + zinc Booking:KtmbNotPaidEnabled travel together,
-  // staging only; prod renders neither (both default off).
-  test('unclear-payment check: ON in staging (tin + zinc together), never on in prod', () => {
+  // both envs since the owner prod batch (2026-12-21); the recoverer itself stays OFF (inert until launch).
+  test('unclear-payment check: ON in both envs (tin + zinc together); the recoverer and repair stay off', () => {
     const stg = Bun.YAML.parse(read('gitops/nitrite-staging/values/tin.yaml')) as any;
     const base = Bun.YAML.parse(read('gitops/nitrite/values/tin.yaml')) as any;
     expect(stg.appSettings.recoverer.walletCheckEnable).toBe(true);
-    expect(base.appSettings?.recoverer?.walletCheckEnable ?? false).toBe(false);
+    expect(base.appSettings.recoverer.walletCheckEnable).toBe(true);
+    expect(base.recoverer.enabled).toBe(false);
+    expect(base.appSettings.recoverer.repairEnable).toBe(false);
     const zincFlag = (env: 'prod' | 'staging') => {
       const found: unknown[] = [];
       for (const d of rendered(env).filter((r) => r.app.endsWith('-zinc.yaml')).flatMap((r) => docsOf(r.text))) {
@@ -657,11 +672,12 @@ describe.skipIf(!R || !existsSync(join(R ?? '', 'staging')))('rendered envs', ()
     };
     expect(zincFlag('staging').length).toBeGreaterThan(0);
     expect(zincFlag('staging').map(truthy)).toEqual(zincFlag('staging').map(() => true));
-    expect(zincFlag('prod').map(truthy)).toEqual(zincFlag('prod').map(() => false));
+    expect(zincFlag('prod').length).toBeGreaterThan(0);
+    expect(zincFlag('prod').map(truthy)).toEqual(zincFlag('prod').map(() => true));
   });
 
-  // zinc Payment:PayNow:{Enabled,BookingsEnabled,AutoRefundEnabled}. Staging ON (DEMO sandbox),
-  // prod OFF until the owner approves the batch. The ES env wins, so both sources must agree.
+  // zinc Payment:PayNow:{Enabled,BookingsEnabled,AutoRefundEnabled}. ON in both envs (DEMO sandbox) since the
+  // owner prod batch (2026-12-21). The ES env wins, so both sources must agree.
   const payNowFlags = (env: 'prod' | 'staging') => {
     const all = rendered(env).filter((r) => r.app.endsWith('-zinc.yaml')).flatMap((r) => docsOf(r.text));
     const keys = ['Enabled', 'BookingsEnabled', 'AutoRefundEnabled'] as const;
@@ -681,10 +697,9 @@ describe.skipIf(!R || !existsSync(join(R ?? '', 'staging')))('rendered envs', ()
     return out;
   };
 
-  test('zinc PayNow: ON everywhere in staging, OFF everywhere in prod, and never on with Airwallex live', () => {
+  test('zinc PayNow: ON everywhere in both envs, and never on with Airwallex live', () => {
     // exact values only: .NET reads "True" / "TRUE" as true too, so anything but an explicit false is not "off"
     const isOn = (v: unknown) => v === true || v === 'true';
-    const isOff = (v: unknown) => v === false || v === 'false';
     const esOf = (env: 'prod' | 'staging') =>
       rendered(env)
         .filter((r) => r.app.endsWith('-zinc.yaml'))
@@ -694,17 +709,17 @@ describe.skipIf(!R || !existsSync(join(R ?? '', 'staging')))('rendered envs', ()
     const pr = payNowFlags('prod');
     for (const k of ['Enabled', 'BookingsEnabled', 'AutoRefundEnabled'] as const) {
       // the ES env wins at runtime: it must pin every flag in both envs
-      expect(isOff(esOf('prod')[`ATOMI_Payment__PayNow__${k}`])).toBe(true);
+      expect(isOn(esOf('prod')[`ATOMI_Payment__PayNow__${k}`])).toBe(true);
       expect(isOn(esOf('staging')[`ATOMI_Payment__PayNow__${k}`])).toBe(true);
       expect(st[k].length).toBeGreaterThan(0);
       expect(pr[k].length).toBeGreaterThan(0);
       expect(st[k].every(isOn)).toBe(true);
-      expect(pr[k].every(isOff)).toBe(true);
+      expect(pr[k].every(isOn)).toBe(true);
     }
-    expect(zincFlags('staging').allowLive.some(truthy)).toBe(false);
+    for (const env of ['prod', 'staging'] as const) expect({ env, live: zincFlags(env).allowLive.some(truthy) }).toEqual({ env, live: false });
   });
 
-  test('zinc email: staging ON over SES from noreply@snatcherseal.com (ES env agrees); prod stays OFF', () => {
+  test('zinc email: ON over SES from noreply@snatcherseal.com in both envs (ES env agrees)', () => {
     const docs = (env: 'prod' | 'staging') => rendered(env).filter((r) => r.app.endsWith('-zinc.yaml')).flatMap((r) => docsOf(r.text));
     const es = (env: 'prod' | 'staging') => docs(env).find((d: any) => d?.kind === 'ExternalSecret' && d.metadata.name === 'zinc');
     const api = (env: 'prod' | 'staging') =>
@@ -712,13 +727,14 @@ describe.skipIf(!R || !existsSync(join(R ?? '', 'staging')))('rendered envs', ()
         .filter((d: any) => d?.kind === 'ConfigMap' && d.metadata.name === 'zinc-api-config')
         .flatMap((d: any) => Object.values(d.data ?? {}).map((v) => Bun.YAML.parse(String(v)) as any))
         .filter((s: any) => s?.Notification);
-    expect(es('staging').spec.target.template.data.ATOMI_Notification__Enabled).toBe('true');
-    // zinc rejects every recipient when AllowAnyRecipient is false (empty allowlists)
-    expect(es('staging').spec.target.template.data.ATOMI_Notification__AllowAnyRecipient).toBe('true');
-    expect(es('prod').spec.target.template.data.ATOMI_Notification__Enabled).toBe('false');
-    expect(es('prod').spec.target.template.data.ATOMI_Notification__AllowAnyRecipient).toBe('false');
-    const st = api('staging');
-    expect(st.length).toBeGreaterThan(0);
+    for (const env of ['prod', 'staging'] as const) {
+      expect({ env, on: es(env).spec.target.template.data.ATOMI_Notification__Enabled }).toEqual({ env, on: 'true' });
+      // zinc rejects every recipient when AllowAnyRecipient is false (empty allowlists)
+      expect({ env, any: es(env).spec.target.template.data.ATOMI_Notification__AllowAnyRecipient }).toEqual({ env, any: 'true' });
+    }
+    const st = [...api('staging'), ...api('prod')];
+    expect(api('staging').length).toBeGreaterThan(0);
+    expect(api('prod').length).toBeGreaterThan(0);
     for (const s of st) {
       expect(s.Notification.Enabled).toBe(true);
       expect(s.Notification.AllowAnyRecipient).toBe(true);
@@ -728,7 +744,6 @@ describe.skipIf(!R || !existsSync(join(R ?? '', 'staging')))('rendered envs', ()
       expect(s.Smtp.TRANSACTIONAL.FromEmail).toBe('noreply@snatcherseal.com');
       expect(s.Brand.SenderEmail).toBe('noreply@snatcherseal.com');
     }
-    for (const s of api('prod')) expect(s.Notification.Enabled).toBe(false);
   });
 
   test('zinc PII config lands in both envs: KnownNetworks in the api settings, ReferenceKey from the env\'s own SSM tree', () => {
@@ -867,10 +882,11 @@ describe.skipIf(!R || !existsSync(join(R ?? '', 'staging')))('rendered envs', ()
     for (const job of ['lithium-provisioner', 'lithium-logto-apps-seed']) {
       expect({ job, prod: jobEnv('prod', job).ZINC_APP, staging: jobEnv('staging', job).ZINC_APP }).toEqual({ job, prod: 'on', staging: 'on' });
     }
-    // and no prod consumer (ExternalSecret) reads the new keys yet (the zinc prod PR wires them after this one is synced)
-    const prodEs = rendered('prod').flatMap((r) => docsOf(r.text)).filter((d: any) => d?.kind === 'ExternalSecret');
-    expect(prodEs.length).toBeGreaterThan(0);
-    expect(prodEs.filter((d: any) => JSON.stringify(d).includes('ZINC_CLIENT_')).map((d: any) => d.metadata.name)).toEqual([]);
+    // the only consumer of the new keys is zinc's ExternalSecret, in both envs
+    for (const env of ['prod', 'staging'] as const) {
+      const all = rendered(env).flatMap((r) => docsOf(r.text)).filter((d: any) => d?.kind === 'ExternalSecret');
+      expect({ env, readers: all.filter((d: any) => JSON.stringify(d).includes('ZINC_CLIENT_')).map((d: any) => d.metadata.name) }).toEqual({ env, readers: ['zinc'] });
+    }
   });
 
   // lighter hosted sign-in page (slow networks): both envs since the owner prod batch (2026-12-21).
@@ -971,14 +987,14 @@ describe.skipIf(!R || !existsSync(join(R ?? '', 'staging')))('rendered envs', ()
   });
 
   // Needs nitrite.zinc main to carry api.configChecksum (zinc chart PR merged first).
-  test('zinc api: staging pod template carries checksum/config (sha256); prod renders none', () => {
+  test('zinc api: the pod template carries checksum/config (sha256) in both envs', () => {
     const apiDeploy = (env: 'prod' | 'staging') =>
       rendered(env)
         .filter((r) => r.app.endsWith('-zinc.yaml'))
         .flatMap((r) => docsOf(r.text))
         .find((d: any) => d?.kind === 'Deployment' && d.metadata.name === 'zinc-api');
     expect(apiDeploy('staging').spec.template.metadata.annotations['checksum/config']).toMatch(/^[0-9a-f]{64}$/);
-    expect(Object.keys(apiDeploy('prod').spec.template.metadata.annotations ?? {}).filter((k) => k.startsWith('checksum/'))).toEqual([]);
+    expect(apiDeploy('prod').spec.template.metadata.annotations['checksum/config']).toMatch(/^[0-9a-f]{64}$/);
     // the migration is a Job: no checksum annotation anywhere in zinc besides the api pod template
     for (const env of ['prod', 'staging'] as const)
       for (const r of rendered(env).filter((r) => r.app.endsWith('-zinc.yaml')))

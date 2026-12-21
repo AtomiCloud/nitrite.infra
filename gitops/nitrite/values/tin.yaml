@@ -91,8 +91,17 @@ appSettings: &appSettings
     # SECOND buy fence (tin lib/buyer): KTMB Pay is refused unless true, even
     # if buyer.enabled is flipped. Owner flips BOTH to buy; nobody else.
     payEnabled: false
+    # Multi-slot: claim bookings on any of their accepted times + fence KTMB Pay in zinc (both envs since the owner
+    # prod batch 2026-12-21; the buyer itself stays OFF, this only makes the deployed code slot-aware). Pairs with
+    # zinc Booking:SlotAwareBuyerConfirmed.
+    slotAware: true
   recoverer:
     repairEnable: false
+    # Settle "payment to KTMB unclear" on multi-slot / party bookings from KTMB (ticket list + e-wallet ledger)
+    # instead of parking them for staff. Both envs since the owner prod batch (2026-12-21); inert while the
+    # recoverer is OFF. Pairs with zinc Booking:KtmbNotPaidEnabled. Binding happens at KTMB login: after the
+    # recoverer is turned on, the KTMB session must re-login once (tin #32 ops note).
+    walletCheckEnable: true
   withdrawer:
     approveEnable: false
   prober:

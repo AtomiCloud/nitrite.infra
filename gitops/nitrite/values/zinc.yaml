@@ -101,10 +101,18 @@ appSettings: &appSettings
       BaseAddress: https://api-demo.airwallex.com
     Card:
       Enabled: true # stage 1 (owner: prod is the test bed until launch; Airwallex sandbox)
-      BookingsEnabled: false
-      # PROD only (staging pins the default, true).
+      # Card BOOKINGS (pay for a seat with the saved card): both envs since the owner prod batch (2026-12-21).
+      # Still the Airwallex DEMO sandbox (AllowLive false above) and tin's buyer + payEnabled stay OFF, so no
+      # real money moves and no KTMB ticket is bought until the launch swap. Also pinned in the ES env (G12).
+      BookingsEnabled: true
       # hosted card page forces 3DS on the setup intent: required again (2026-12-17)
       Require3ds: true
+    # PayNow (refund profile, pay at Buy by QR, automatic PayNow refunds): both envs since the owner prod batch
+    # (2026-12-21), Airwallex DEMO sandbox only. Also pinned in the ES env (G12).
+    PayNow:
+      Enabled: true
+      BookingsEnabled: true
+      AutoRefundEnabled: true
     # Card-only fork: no wallet top-up, withdrawal or customer wallet purchase.
     # zinc defaults these to true; also pinned in the zinc ExternalSecret (G12).
     Wallet:
@@ -114,11 +122,37 @@ appSettings: &appSettings
   HttpClient:
     Airwallex:
       BaseAddress: https://api-demo.airwallex.com
-  # ---- EFFECT FENCE: email ----
-  # No real sending until the owner supplies SMTP + a verified sender domain.
+  # Cart (several trips, ONE checkout; needs Payment:Card:BookingsEnabled) + multi-slot booking (several
+  # acceptable times on one trip) + its priority boost + the unclear-KTMB-payment resolution: both envs since the
+  # owner prod batch (2026-12-21). zinc refuses multi-slot unless SlotAwareBuyerConfirmed (tin >= 1.64 deployed,
+  # buyer.slotAware in values/tin.yaml). Admission also needs the database passport guard turned on by an admin
+  # (zinc multi-slot runbook) with Booking:PassportKeySecret from the zinc ExternalSecret. The boost only shows when
+  # PrioritySettings has rules (admin data, not config). KtmbNotPaid pairs with tin recoverer.walletCheckEnable
+  # (the recoverer itself stays OFF in prod until launch, so it is inert).
+  Booking:
+    MultiTripSubmitEnabled: true
+    MaxLinesPerSubmit: 10
+    MultiSlotEnabled: true
+    PartyTogetherEnabled: true
+    MaxSlotsPerLine: 3
+    SlotAwareBuyerConfirmed: true
+    MultiSlotPriorityEnabled: true
+    MaxOpenMultiSlotBookings: 3
+    KtmbNotPaidEnabled: true
+  # ---- email ----
+  # Customer email (receipts, refunds, card notices) ON in both envs since the owner prod batch (2026-12-21), over
+  # AWS SES (production access granted): Pod Identity role zinc_api may only ses:SendEmail From
+  # noreply@snatcherseal.com (= Brand:SenderEmail). zinc only mails a user's VERIFIED address. Also pinned in the
+  # ES env (G12). Brand support email / legal entity / WhatsApp are still zinc's placeholders (owner to supply).
   Notification:
-    Enabled: false
-    AllowAnyRecipient: false
+    Enabled: true
+    AllowAnyRecipient: true
+  Smtp:
+    TRANSACTIONAL:
+      Transport: Ses
+      Region: ap-southeast-1
+      FromEmail: noreply@snatcherseal.com
+      FromName: SnatcherSeal
   # PII reveal audit (zinc >= PR 36): X-Forwarded-For is trusted ONLY from these
   # peers, so the audit records the real client IP. zinc's direct peer is the
   # internet-facing ALB (target-type ip), which lives in the two PUBLIC subnets
@@ -148,6 +182,10 @@ api:
   image:
     repository: ghcr.io/atomicloud/nitrite.zinc/api
     tag: 1.96.0 # image-tag:zinc (scripts/set-image-tags; nothing is published yet)
+  # Roll the pods when the settings ConfigMap changes (mounted via subPath: kubelet never refreshes it and
+  # Reloader ignores ConfigMaps). Both envs since the owner prod batch (2026-12-21).
+  configChecksum:
+    enabled: true
   securityContext: *securityContext
   podSecurityContext: *podSecurityContext
   replicaCount: 1
