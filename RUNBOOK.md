@@ -1,4 +1,4 @@
-| Read-only DB role `quote_ro` | CNPG managed role on staging `zinc-maindb` (`gitops/nitrite-staging/data`): `pg_read_all_data`, LOGIN, connection limit 10 (service pool 4 x 2 during a rollout + the 2 retrain ticks), nothing else. Password Secret `quote-maindb-role` (ESO). PUBLIC has no CONNECT on `nitrite-zinc`, so the Sync hook Job `quote-db-grant` (wave -1 of the quote app, as the DB owner) grants CONNECT only.| Add a generated key to the running envs | "Add a generated key" below |
+| Read-only DB role `quote_ro` | CNPG managed role on staging `zinc-maindb` (`gitops/nitrite-staging/data`): `pg_read_all_data`, LOGIN, connection limit 5, nothing else. Password Secret `quote-maindb-role` (ESO). PUBLIC has no CONNECT on `nitrite-zinc`, so the Sync hook Job `quote-db-grant` (wave -1 of the quote app, as the DB owner) grants CONNECT only.| Add a generated key to the running envs | "Add a generated key" below |
 # RUNBOOK — SnatcherSeal starter cluster `raichu-emerald`
 
 Everything is code. The target is: **clean checkout + sops key + AWS creds →
@@ -586,7 +586,7 @@ Secret `quote-store-app`, `uri` = `STORE_DB_URL`). zinc's database stays read-on
 
 | CronJob | When | What |
 |---|---|---|
-| `quote-retrain-nightly` | 03:00 Asia/Singapore | checks new tickets, drift and events, decides retrain yes/no (reason logged), trains only when needed; promotes only if the hold-out gate says not worse |
+| `quote-retrain-nightly` | 03:00 Asia/Singapore | checks new tickets, drift and events, decides retrain yes/no (reason logged), trains only when needed; switches only if a 5-week walk-forward check says the new model is not worse (about 10-15 min of one core) |
 | `quote-retrain-requests` | every 10 min | serves the owner's "Retrain now" (the owner page in argon); exits in seconds otherwise |
 
 The quote pod polls the store and swaps to a newly promoted model within a minute. Owner page: argon `/retrain`.
@@ -598,7 +598,7 @@ The quote pod polls the store and swaps to a newly promoted model within a minut
 - **Run a tick now:** `scripts/ss kubectl -n nitrite-staging create job --from=cronjob/quote-retrain-requests quote-retrain-manual-$(date +%s)`.
 - **Base dataset (once, from the model author's export):** port-forward `svc/quote-store-rw` and run
   `STORE_DB_URL=... bun run src/ops/cli.ts dataset-put <dir>` from the private repo (password from `quote-store-app`, never printed).
-- **Store lost?** The pod re-seeds the deployed model file; old versions and run history are gone (staging only).
+- **Store lost?** Running quote pods notice the new store generation within a minute, re-seed the deployed model file and follow it (no restart); old versions and run history are gone (staging only).
 
 ### Email (SES): sign-up codes and notifications
 

@@ -60,7 +60,7 @@ store:
     limits: { memory: 256Mi }
 # Retrain loop (needs store.enabled). Both CronJobs run `src/ops/cli.ts tick` from the same pinned commit:
 #  - nightly: the 03:00 Singapore check (decides retrain yes/no with a logged reason; trains only when needed),
-#    sized for a training run;
+#    sized for a training run (a 5-week walk-forward check + the final fit: ~6-15 min of one core);
 #  - requests: every 10 minutes, serves the owner's "Retrain now" (exits in seconds when there is nothing to do);
 #    small request, same memory ceiling, so an idle tick reserves almost nothing.
 # Neither pod gets a Kubernetes API token. A run that fails is recorded by the service; the next tick moves on
@@ -74,15 +74,15 @@ retrain:
       mode: nightly
       activeDeadlineSeconds: 3600
       resources:
-        requests: { cpu: 500m, memory: 1536Mi }
-        limits: { memory: 2560Mi }
+        requests: { cpu: 500m, memory: 2Gi }
+        limits: { memory: 3Gi } # measured peak 1.93 GB (5-week walk-forward run)
     requests:
       schedule: "*/10 * * * *"
       mode: requests
       activeDeadlineSeconds: 3600
       resources:
         requests: { cpu: 20m, memory: 128Mi }
-        limits: { memory: 2560Mi }
+        limits: { memory: 3Gi }
   tmpSize: 512Mi # the unpacked base dataset + the trainer's scratch
   # false = log only: runs still train, score and log, the live model stays (the private repo's nightly notes)
   autoPromote: true
