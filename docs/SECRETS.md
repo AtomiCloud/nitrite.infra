@@ -70,8 +70,8 @@ the only way in**: two offline copies, each tested with `scripts/secrets/prove-d
 
 ## 1. USER secrets (`secrets/secrets.sops.yaml`)
 
-The fy secret name is always `SNATCHERSEAL_<NAMESPACE>_<KEY>`. The terraform variable is
-`<namespace>_<key>`.
+The fy secret name is `SNATCHERSEAL_<NAMESPACE>_<KEY>`, except `primordial_obs.*`, whose names are the
+unprefixed `PRIMORDIAL_OBS_<KEY>`. The terraform variable is `<namespace>_<key>`.
 
 | SOPS key | fy secret NAME | → SSM (`/nitrite/raichu/…`) | Env var in the pod | Needed |
 |---|---|---|---|---|
@@ -85,6 +85,10 @@ The fy secret name is always `SNATCHERSEAL_<NAMESPACE>_<KEY>`. The terraform var
 | `ktmb.request_signature` | `SNATCHERSEAL_KTMB_REQUEST_SIGNATURE` | `tin/ATOMI_KTMB__REQUESTSIGNATURE` | tin. KTMB web-app constant; helium already ships one in its public config | **REQUIRED** (strict) |
 | `ktmb.contact_number` | `SNATCHERSEAL_KTMB_CONTACT_NUMBER` | `tin/ATOMI_BUYER__CONTACTNUMBER` | tin `ATOMI_BUYER__CONTACTNUMBER`. Only the buyer (OFF) uses it, but ESO needs the key or tin's Secret is not built | **REQUIRED** (strict) |
 | `ktmb.proxy` | `SNATCHERSEAL_KTMB_PROXY` | `tin/ATOMI_KTMB__PROXY` | not wired into the ExternalSecret until needed (RUNBOOK 9, D9) | optional |
+| `google.client_id` | `SNATCHERSEAL_GOOGLE_CLIENT_ID` | `lithium/GOOGLE_CLIENT_ID` (prod AND staging tree) | → ExternalSecret `lithium-google` (staging; prod by its own PR) → env of the `lithium-provisioner` Job only → Logto's Google connector | optional (`__UNSET__`; `GOOGLE=on` fails closed without it) |
+| `google.client_secret` | `SNATCHERSEAL_GOOGLE_CLIENT_SECRET` | `lithium/GOOGLE_CLIENT_SECRET` | same | same |
+| `primordial_obs.cf_access_client_id` | `PRIMORDIAL_OBS_CF_ACCESS_CLIENT_ID` | `/nitrite-staging/raichu/telemetry/CF_ACCESS_CLIENT_ID` (**STAGING tree only**; prod has none) | → (ExternalSecret ships with the collector PR) → the staging telemetry collector's `CF-Access-Client-Id` header. Value: charlotte's Primordial tofu, service token `snatcherseal-staging` | optional (`__UNSET__`) |
+| `primordial_obs.cf_access_client_secret` | `PRIMORDIAL_OBS_CF_ACCESS_CLIENT_SECRET` | `/nitrite-staging/raichu/telemetry/CF_ACCESS_CLIENT_SECRET` (staging only) | same (`CF-Access-Client-Secret`) | same |
 | `airwallex.demo_client_id` | `SNATCHERSEAL_AIRWALLEX_DEMO_CLIENT_ID` | `zinc/ATOMI_Payment__Airwallex__ClientId` | zinc (demo account only) | optional (placeholder) |
 | `airwallex.demo_api_key` | `SNATCHERSEAL_AIRWALLEX_DEMO_API_KEY` | `zinc/ATOMI_Payment__Airwallex__ApiKey` | zinc | optional (placeholder) |
 | `airwallex.demo_webhook_key` | `SNATCHERSEAL_AIRWALLEX_DEMO_WEBHOOK_KEY` | `zinc/ATOMI_Payment__Airwallex__WebhookKey` | zinc (≥ 16 chars) | optional (placeholder) |
@@ -152,6 +156,7 @@ silently mint a new zinc data key. Two more hard stops (`ssm.tf` preconditions):
 | `tin.encryptor_key` | `tin/ATOMI_ENCRYPTOR__KEY` | encrypts FindStore/ReserveDto in KV |
 | `argon.logto_cookie_secret` | `argon/LOGTO_COOKIE_SECRET` | site session cookie |
 | `staging_zinc.encryption_secret`, `staging_zinc.email_token_key`, `staging_tin.encryptor_key`, `staging_argon.logto_cookie_secret` | the same 4 under `/nitrite-staging/raichu/` | STAGING's OWN keys (D19), never prod's. Terraform keys `staging:<svc>/<KEY>` |
+| `staging_quote.quote_token`, `staging_quote.db_password`, `staging_quote.deploy_key` | `/nitrite-staging/raichu/quote/{QUOTE_TOKEN,DB_PASSWORD,DEPLOY_KEY}` | STAGING ONLY: the internal quote service (RUNBOOK "Quote service"). The token is ALSO zinc's `Guarantee:QuoteToken` (the staging zinc ExternalSecret reads the same parameter). `DB_PASSWORD`: its read-only Postgres role `quote_ro`. `DEPLOY_KEY`: an ed25519 OpenSSH private key (`tls_private_key`, not `random_password`); its public half is the output `generated_ssh_public_keys` |
 
 Adding staging to a running prod: its 4 keys are not in `derived.sops.yaml` and not in SSM
 yet, so the apply needs `-var allow_new_generated_secrets=true` once (RUNBOOK "Environments").
@@ -178,8 +183,9 @@ The cookie secret, the email token key and the tin encryptor key are safe to rot
 | k8s `zinc-maindb-app`, `lithium-maindb-app` | Postgres users `zinc`, `logto` (+ `uri`) | CNPG |
 | k8s `nitrite-cache-passwords` (`MAINCACHE`, `STREAMCACHE`, `LIVECACHE`), `nitrite-statecache-password` (`STATECACHE`) | Dragonfly passwords | ESO Password generator, created once |
 | k8s `lithium-bootstrap-m2m` (`LOGTO_M2M_APP_ID` fixed `nitriteprovisionerm2m`, `LOGTO_M2M_APP_SECRET`) | Logto bootstrap master M2M (Management API access) | ESO Password generator, created once; seeded into Logto by the chart Job `lithium-bootstrap-m2m` |
-| k8s `nitrite-logto-apps` (`SITE_APP_ID/SECRET`, `TIN_CLIENT_ID/SECRET`, `HELIUM_CLIENT_ID/SECRET`) | Logto app creds for argon + zinc audience, tin, helium | the `lithium-logto-apps-seed` hook creates it with `__UNSET__` if missing (Argo never renders it); the `lithium-provisioner` Job writes the real values (RUNBOOK 6). Read via the `local` store |
+| k8s `nitrite-logto-apps` (`SITE_APP_ID/SECRET`, `TIN_CLIENT_ID/SECRET`, `HELIUM_CLIENT_ID/SECRET`, `ZINC_CLIENT_ID/SECRET` only where the provisioner runs with `ZINC_APP=on`: staging now) | Logto app creds for argon + zinc audience, tin, helium, and zinc's Logto user deletion (`nitrite-zinc`, Management API) | the `lithium-logto-apps-seed` hook creates it with `__UNSET__` if missing (Argo never renders it); the `lithium-provisioner` Job writes the real values (RUNBOOK 6). Read via the `local` store |
 | k8s `lithium-redis` | Logto's own cache URL | lithium chart |
+| SSM `<prefix>/lithium/SES_ACCESS_KEY_ID`, `SES_SECRET_ACCESS_KEY` → k8s `lithium-email` | Logto's SES send key (send-only IAM user per env, From pinned to `noreply@snatcherseal.com`). `__UNSET__` for an env not in `email_envs` | terraform `terraform/cluster/ses.tf` (`aws_iam_access_key.logto_ses`). **Not in SOPS** and not in `derived.sops.yaml`: it is not data, a rebuild mints a new key and the provisioner hands it to Logto. Rotate: RUNBOOK Day-2. Read only by the `lithium-provisioner` Job |
 | k8s `argocd-initial-admin-secret` | Argo CD admin | Argo CD |
 
 Terraform state also holds every SSM value: an encrypted, private, versioned S3 bucket.
@@ -195,7 +201,7 @@ To add a secret, make a data change in three places:
 
 | Need | Add |
 |---|---|
-| Email (zinc `Notification.Enabled: true`) | `smtp.username`, `smtp.password` → `zinc/ATOMI_Smtp__TRANSACTIONAL__Username/Password` (+ add `smtp` to `TF_NAMESPACES` in `scripts/secrets/lib.ts`), plus a verified sender domain (D-SMTP) |
+| Email (zinc `Notification.Enabled: true`) | **No secret**: zinc sends through SES with EKS Pod Identity (role `zinc_api[_staging]`, `ses:SendEmail`, terraform `ses.tf`; the domain is verified there). Needs the zinc SES transport release and `Smtp.TRANSACTIONAL.Transport: Ses` in the zinc values (RUNBOOK "Email (SES)") |
 
 ## 6. Env names per service (complete)
 
@@ -212,5 +218,8 @@ To add a secret, make a data change in three places:
   `NITRITE_AUTH__{TOKEN_ENDPOINT,CLIENT_ID,CLIENT_SECRET,RESOURCE,SCOPES,TIMEOUT_SECONDS}`.
 - **helium** (Secret `helium`): `ATOMI_KV__LIVE__PASSWORD`, `HELIUM_NITRITE_AUTH__*` (6).
 - **argon** (Secret `argon`): `LOGTO_APP_ID`, `LOGTO_APP_SECRET`, `LOGTO_COOKIE_SECRET`.
-- **lithium** (Secret `lithium`): `DB_URL`.
+- **lithium** (Secret `lithium`): `DB_URL`. Secret `lithium-email` (`SES_ACCESS_KEY_ID`, `SES_SECRET_ACCESS_KEY`): env of the `lithium-provisioner` Job only.
+  Secret `lithium-google` (`GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, staging): env of the `lithium-provisioner` Job only.
 - **external-dns** (Secret `cloudflare-dns`, namespace `external-dns`): `CF_API_TOKEN`.
+- **quote** (staging only; Secret `quote`): `QUOTE_TOKEN`, `ZINC_DB_URL`. Secret `quote-deploy-key` (`DEPLOY_KEY`): the clone init container only.
+  Secret `quote-maindb-role` (basic-auth `quote_ro`): CNPG's managed role password. zinc (staging): `ATOMI_Guarantee__QuoteToken`.

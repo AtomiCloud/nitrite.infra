@@ -7,6 +7,14 @@
 # if a prod host, prod namespace or prod bucket leaks into staging.
 app:
   endpoint: https://auth.staging.snatcherseal.com
+  # Fixed-code test account (aldehyde.logto PR 4, chart v1.6.0): the fork lets
+  # exactly this address sign in with code 123456 (sign-in codes only, read-only,
+  # rate-limited, logged). STAGING ONLY: prod stays off until the owner says yes.
+  # The provisioner creates/flags the user (TEST_ACCOUNT_* in nitrite-staging/lithium).
+  testAccount:
+    email: audit@snatcherseal.com
+    domain: snatcherseal.com
+# ALB success-codes 200,204 and the commit-pinned fork image come from the base (both envs).
 ingress:
   hosts:
     - host: auth.staging.snatcherseal.com

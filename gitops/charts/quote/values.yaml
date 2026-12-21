@@ -1,0 +1,45 @@
+serviceTree:
+  landscape: raichu
+  platform: nitrite
+  service: quote
+  module: api
+# The private service repo and the ONE commit the pod runs. The commit is a full 40-hex SHA
+# (never a branch or tag): a new release is a reviewed bump of `source.commit`.
+source:
+  repo: ""   # git@github.com:<org>/<repo>.git (SSH: the deploy key only works over SSH)
+  commit: "" # 40-hex commit SHA
+  entry: src/server.ts
+# Init container: clones the commit. Pinned by digest.
+git:
+  image: alpine/git:v2.54.1@sha256:27279f417b0d0f6267fe22468fb12ecc2dd84783e6b44a6642d1c31f61e174b7
+# Runtime: same pinned Bun image as the lithium provisioner Jobs.
+image: oven/bun:1.3.13-alpine@sha256:4de475389889577f346c636f956b42a5c31501b654664e9ae5726f94d7bb5349
+replicaCount: 1
+# Secret with QUOTE_TOKEN and ZINC_DB_URL (ExternalSecret `quote`, gitops/nitrite-staging/secrets/quote).
+envFromSecret: quote
+# Secret with DEPLOY_KEY (OpenSSH private key); mounted ONLY into the init container.
+deployKeySecret: quote-deploy-key
+# Extra non-secret env for the service. PORT is set from service.port.
+env: {}
+service:
+  port: 8080
+# GitHub's published SSH host keys (https://api.github.com/meta, "ssh_keys"). ssh runs with
+# StrictHostKeyChecking=yes against ONLY these, so a spoofed github.com fails the clone.
+githubHostKeys:
+  - ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl
+  - ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBEmKSENjQEezOmxkZMy7opKgwFB9nkt5YRrYMjNuG5N87uRgg6CLrbo5wAdT/y6v0mKV0U2w0WZ2YB/++Tpockg=
+  - ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABgQCj7ndNxQowgcQnjshcLrqPEiiphnt+VTTvDP6mHBL9j1aNUkY4Ue1gvwnGLVlOhGeYrnZaMgRK6+PKCUXaDbC7qtbW8gIkhL7aGCsOr/C56SJMy/BCZfxd1nWzAOxSDPgVsmerOBYfNqltV9/hWCqBywINIR+5dIg6JTJ72pcEpEjcYgXkE2YEFXV1JHnsKgbLWNlhScqb2UmyRkQyytRLtL+38TGxkxCflmO+5Z8CSSNY7GidjMIZ7Q4zMjA2n1nGrlTDkzwDCsw+wqFPGQA179cnfGWOWRVruj16z6XyvxvjJwbz0wQZ75XK5tKSb7FNyeIEs4TT4jk+S4dhPeAUC5y+bDYirYgM4GC7uEnztnZyaVWQ7B381AK4Qdrwt51ZqExKbQpTUNn+EjqoTwvqNj4kqx5QUCI0ThS/YkOxJCXmPUWZbhjpCg56i+2aB6CmK2JGhn57K5mj0MNdBXA4/WnwH6XoPWJzK5Nyu2zB3nAZp+S5hpQs+p1vN1/wsjk=
+resources:
+  requests: {cpu: 50m, memory: 128Mi}
+  limits: {memory: 256Mi}
+initResources:
+  requests: {cpu: 20m, memory: 32Mi}
+  limits: {memory: 128Mi}
+# The zinc database gives PUBLIC no CONNECT, so the read-only role (a CNPG managed role in the
+# data app) also needs CONNECT on that database. A Sync hook Job grants exactly that (and
+# nothing else) as the DB owner, before the Deployment rolls. Same pattern as lithium-connect-grant.
+dbGrant:
+  enabled: true
+  appSecret: zinc-maindb-app # CNPG app secret of the DB owner (host, port, dbname, user, password)
+  role: quote_ro
+  image: ghcr.io/cloudnative-pg/postgresql:17.11-minimal-trixie@sha256:eb06deb9dab3706c9dc8dce4b24677f0b55a8887918cd26d2a3cc59b2c12c3ee # psql only; same major as zinc-maindb

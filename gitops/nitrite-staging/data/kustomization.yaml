@@ -9,6 +9,7 @@ kind: Kustomization
 namespace: nitrite-staging
 resources:
   - ../../nitrite/data
+  - quote-role.yaml # STAGING ONLY: the quote service DB role password
 labels:
   - pairs: { durian.cloud/environment: staging }
     includeSelectors: false
@@ -29,3 +30,28 @@ patches:
     patch: |-
       - op: remove
         path: /spec/plugins
+  # STAGING ONLY: the internal quote service reads zinc's database through its own
+  # READ-ONLY role. CNPG creates and keeps it (managed role; password from the Secret
+  # made by quote-role.yaml). pg_read_all_data = SELECT on every table, no write
+  # anywhere (PG 17: PUBLIC has no CREATE on schema public). CNPG managed roles cannot
+  # set role parameters (e.g. default_transaction_read_only), so the grant is the guard.
+  # zinc-maindb runs one instance: the quote app connects through zinc-maindb-rw.
+  - target: { group: postgresql.cnpg.io, kind: Cluster, name: zinc-maindb }
+    patch: |-
+      - op: add
+        path: /spec/managed
+        value:
+          roles:
+            - name: quote_ro
+              comment: internal quote service, read-only (staging)
+              ensure: present
+              login: true
+              inherit: true
+              superuser: false
+              createdb: false
+              createrole: false
+              replication: false
+              bypassrls: false
+              connectionLimit: 5
+              inRoles: [pg_read_all_data]
+              passwordSecret: { name: quote-maindb-role }

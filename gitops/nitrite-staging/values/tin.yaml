@@ -15,13 +15,22 @@
 ktmbLoginReplicas: &ktmbLogin 0
 
 image: &image
-  tag: 1.63.3 # image-tag:tin (scripts/set-image-tags --env staging)
+  tag: 1.66.0 # image-tag:tin (scripts/set-image-tags --env staging)
 
 appSettings: &appSettings
   auth:
     logto:
       tokenEndpoint: https://auth.staging.snatcherseal.com/oidc/token
       resource: https://api.staging.snatcherseal.com
+  # Multi-slot: claim bookings on any of their accepted times and fence KTMB Pay in zinc (staging only; the buyer
+  # itself stays OFF in staging, this only makes the deployed code slot-aware). Prod: base default false.
+  buyer:
+    slotAware: true
+  # Settle "payment to KTMB unclear" on multi-slot / party bookings from KTMB (ticket list + e-wallet ledger) on a
+  # backoff instead of parking them for staff (nitrite.tin docs/contributor/recovery/features/unclear-payment-check.mdx).
+  # Staging only; prod: base default false. Pairs with zinc Booking:KtmbNotPaidEnabled.
+  recoverer:
+    walletCheckEnable: true
   poller:
     pollee:
       namespace: nitrite-staging

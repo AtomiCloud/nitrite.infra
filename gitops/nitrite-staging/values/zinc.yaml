@@ -4,6 +4,9 @@
 # module that copied it. gitops/environments.test.ts renders BOTH envs and fails
 # if a prod host, prod namespace or prod bucket leaks into staging.
 # Same money fence as prod (Airwallex DEMO, AllowLive false): from the base.
+# Owner prod batch (2026-12-21): prod now has the same Payment (card bookings, PayNow), Booking (cart, multi-slot,
+# boost, KtmbNotPaid), Notification + Smtp and api.configChecksum settings in the base. They are repeated below
+# (same values, harmless); the "prod stays off" notes below are history. Staging-only: hosts, bucket, issuer, Guarantee.
 appSettings: &settings
   Cors:
     - Name: AllowAll
@@ -23,11 +26,69 @@ appSettings: &settings
   Payment:
     Card:
       Require3ds: true
+      # Card checkout ON in staging only (Airwallex DEMO sandbox); prod stays false.
+      BookingsEnabled: true
+    # PayNow (refund profile, pay at Buy by QR, automatic PayNow refunds) ON in staging
+    # only (Airwallex DEMO sandbox); prod stays off (the ES env pins it false there).
+    PayNow:
+      Enabled: true
+      BookingsEnabled: true
+      AutoRefundEnabled: true
+  # The cart (several trips, ONE checkout) ON in staging only; prod renders nothing here (zinc default: off). zinc also needs
+  # Payment:Card:BookingsEnabled (true above), else the cart answers 404 and argon hides it.
+  Booking:
+    MultiTripSubmitEnabled: true
+    MaxLinesPerSubmit: 10
+    # Multi-slot booking (several acceptable times on one trip; docs/plans/multi-slot-booking.md in nitrite.zinc)
+    # ON in staging only; prod renders nothing (zinc default: off). zinc refuses to start with these on unless
+    # SlotAwareBuyerConfirmed is true, which is set here only because the slot-aware tin release is deployed below.
+    # Admission also needs the database passport guard turned on by an admin after the PassportKey backfill (runbook).
+    MultiSlotEnabled: true
+    PartyTogetherEnabled: true
+    MaxSlotsPerLine: 3
+    SlotAwareBuyerConfirmed: true
+    # Priority boost on a multi-time booking (one boost covers every chosen time, one fee = the highest). Multi-time
+    # boosts count in a separate per-train pool (MultiSlotPriorityCap; unset = the train's single-time cap), so
+    # single-time priority customers are never crowded out. MaxOpenMultiSlotBookings caps open multi-time bookings per
+    # account. Staging only; prod renders nothing (zinc defaults: boost off, caps 3).
+    MultiSlotPriorityEnabled: true
+    MaxOpenMultiSlotBookings: 3
+    # Unclear KTMB payment on a multi-slot / party booking: accept tin's proven "KTMB kept no money" resolution
+    # (machine/ktmb-not-paid: wallet unchanged + clean ticket scans) and reopen the row. Staging only; prod renders
+    # nothing (zinc default: off). Pairs with tin recoverer.walletCheckEnable below.
+    KtmbNotPaidEnabled: true
+  # Customer email (receipts, refunds, card notices) ON in staging only, over AWS
+  # SES (Pod Identity role zinc_api_staging may only ses:SendEmail From
+  # noreply@snatcherseal.com = Brand:SenderEmail from the base). SES is in its
+  # sandbox (only SES-verified addresses receive) and zinc only mails a user's
+  # VERIFIED address, so AllowAnyRecipient cannot reach strangers. Prod: off.
+  Notification:
+    Enabled: true
+    AllowAnyRecipient: true
+  Smtp:
+    TRANSACTIONAL:
+      Transport: Ses
+      Region: ap-southeast-1
+      FromEmail: noreply@snatcherseal.com
+      FromName: SnatcherSeal
+  # Group guarantee: SHADOW in staging only (quote and store silently, never offer or sell).
+  # zinc asks the internal quote service (gitops/charts/quote, staging only) over the cluster
+  # network; its token is Guarantee:QuoteToken in the zinc Secret (the same SSM parameter as
+  # the service's own). Prod renders nothing here (zinc default: Off, no calls at all).
+  Guarantee:
+    Mode: Shadow
+    QuoteUrl: http://quote.nitrite-staging.svc.cluster.local:8080
 
 api:
   appSettings: *settings
+  # Roll the pods when the settings ConfigMap changes (it is mounted via subPath, so
+  # kubelet never refreshes it, and Reloader ignores ConfigMaps). STAGING ONLY: prod
+  # keeps the chart default (off) so its pod template does not change. The migration
+  # chart is a Job, so it has no such value.
+  configChecksum:
+    enabled: true
   image:
-    tag: 1.83.1 # image-tag:zinc (scripts/set-image-tags --env staging)
+    tag: 1.96.0 # image-tag:zinc (scripts/set-image-tags --env staging)
   ingress:
     hosts:
       - host: api.staging.snatcherseal.com
@@ -38,4 +99,4 @@ api:
 migration:
   appSettings: *settings
   image:
-    tag: 1.83.1 # image-tag:zinc (scripts/set-image-tags --env staging)
+    tag: 1.96.0 # image-tag:zinc (scripts/set-image-tags --env staging)

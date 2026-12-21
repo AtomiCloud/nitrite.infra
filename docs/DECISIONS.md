@@ -307,7 +307,7 @@ terraform variables and their 7 SSM parameters are removed.
 - Sign-in experience as code too: `signInMode` from ONE env value per env (`SIGN_IN_MODE` in the
   provisioner Job). **Owner decision 2026-12-17: sign-up OPEN on prod** (`SignInAndRegister`;
   username + password, Terms ticked in Logto, first sign-in auto-creates the zinc profile via argon
-  `AUTO_ONBOARDING`); staging stays `SignIn`. Brand colour
+  `AUTO_ONBOARDING`); **staging opened too on 2026-12-19** (closed, it sent no code to a new email and refused new Google accounts). Brand colour
   from argon's palette; "SnatcherSeal" as `nitrite-site`'s display name. No users are created.
 
 ## D19 Staging + prod on raichu-emerald — DECIDED (owner ruling + lead, 2026-12-16)

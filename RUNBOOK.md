@@ -1,4 +1,4 @@
-| Add a generated key to the running envs | "Add a generated key" below |
+| Read-only DB role `quote_ro` | CNPG managed role on staging `zinc-maindb` (`gitops/nitrite-staging/data`): `pg_read_all_data`, LOGIN, connection limit 5, nothing else. Password Secret `quote-maindb-role` (ESO). PUBLIC has no CONNECT on `nitrite-zinc`, so the Sync hook Job `quote-db-grant` (wave -1 of the quote app, as the DB owner) grants CONNECT only.| Add a generated key to the running envs | "Add a generated key" below |
 # RUNBOOK — SnatcherSeal starter cluster `raichu-emerald`
 
 Everything is code. The target is: **clean checkout + sops key + AWS creds →
@@ -211,7 +211,7 @@ git commit -am "prod: pin image tags" && git push
 | Order | What | Where |
 |---|---|---|
 | nitrite-data, wave −5 | Secret `lithium-bootstrap-m2m`: fixed app id `nitriteprovisionerm2m` + a secret **generated in-cluster once** (ESO Password, `CreatedOnce`) | `gitops/nitrite/data/secrets.yaml` |
-| lithium, wave −1 | Sync hook Job `lithium-logto-apps-seed` creates Secret `nitrite-logto-apps` with every key `__UNSET__` **only if it is missing**. Argo never renders that Secret, so no sync can reset it | `gitops/nitrite/lithium/provisioner/seed-job.yaml` |
+| lithium, wave −1 | Sync hook Job `lithium-logto-apps-seed` creates Secret `nitrite-logto-apps` with every key `__UNSET__` **only if it is missing**; on an existing Secret it only adds a key a newer release introduced (as `__UNSET__`), never changing a value. Argo never renders that Secret, so no sync can reset it | `gitops/nitrite/lithium/provisioner/seed-job.yaml` |
 | lithium, wave 5 | chart Job `lithium-bootstrap-m2m` DB-seeds that M2M app with Logto's **"Logto Management API access"** role | `values/lithium.yaml` `bootstrap` |
 | lithium, PostSync | Job `lithium-provisioner` (bun, pinned) upserts the objects below **by name**, then writes the ids/secrets into `nitrite-logto-apps` | `gitops/nitrite/lithium/provisioner/` |
 
@@ -224,20 +224,37 @@ What the provisioner makes (same names and shapes as zinc `infra/local/logto/see
 | Roles `admin`, `owner` | User | zinc policies: `admin` (OnlyAdmin/AdminOrTin), `owner` (full P&L history) |
 | `nitrite-site` | Traditional web | redirect URI `https://snatcherseal.com/callback`; post sign-out `https://snatcherseal.com`; CORS allowed origin `https://snatcherseal.com` |
 | `nitrite-tin`, `nitrite-helium` | Machine-to-machine | role `tin` |
+| Role `zinc-user-delete` (only with `ZINC_APP=on`: staging now, prod after the owner approves the staging batch) | Machine-to-machine | grants the **Logto Management API** scope `all` (Logto OSS has no narrower scope, so this is NOT least privilege; zinc only calls `DELETE /api/users/{id}`) |
+| `nitrite-zinc` (only with `ZINC_APP=on`) | Machine-to-machine | role `zinc-user-delete`: zinc deletes the Logto user when an account is erased (flag below) |
 | Custom JWT claim `roles` | access token + client credentials | users: their role names; machines: `["tin"]` when the `tin` scope is granted |
-| Sign-in experience | tenant-wide | **PROD: `signInMode: SignInAndRegister`, sign-up OPEN** (owner decision 2026-12-17; username + password, new users must tick the Terms/Privacy). **STAGING: `SignIn`, sign-up closed.** Brand colour `#15295A` (argon palette "seal"). `nitrite-site` shows the name "SnatcherSeal" |
+| Sign-in experience | tenant-wide | **PROD: `signInMode: SignInAndRegister`, sign-up OPEN** (owner decision 2026-12-17; username + password, new users must tick the Terms/Privacy). **STAGING: `SignInAndRegister`, sign-up OPEN too** (2026-12-19: closed, Logto sent no code to a new email and refused new Google accounts). Brand colour `#15295A` (argon palette "seal"). `nitrite-site` shows the name "SnatcherSeal" |
+| Email connector + sign-up methods | tenant-wide | `EMAIL=ses` (**STAGING now**; prod by its own PR; `EMAIL=smtp` = the same through the SMTP connector): the Amazon SES connector (`aws-ses-mail`, branded code emails) and sign-up = username + password + a **verified email** (code); sign-in by username or email; "forgot password" by email code. Section "Email (SES)" |
+
+| Google connector + social sign-in | tenant-wide | `GOOGLE=on` (**STAGING now**; prod by its own draft PR, the owner's batch): the Logto Google connector with the FIXED id `google` (redirect URI `<auth host>/callback/google`), scope `openid email profile`, listed on the sign-in page, with automatic account linking by verified email. Section "Google sign-in" |
+| Sign-in policy | tenant-wide | `SIGN_IN_POLICY=code` (**STAGING now**; prod unset = `password`, today's methods, until the owner's batch): every sign-in is an **email code** (or Google); no password sign-in at all; sign-up = email + code (+ Terms). Owner ask: no email + password sign-in unless a code is used. Logto 1.46 refuses an email-code MFA step while code sign-in is on, so passwords are off rather than doubled. Needs `EMAIL=ses` or `smtp`. Existing users sign in with the code sent to their verified email |
+| Test account (audit / app-store review) | one user | `TEST_ACCOUNT_EMAIL` + `TEST_ACCOUNT_DOMAIN` (**STAGING now**: `audit@snatcherseal.com`; prod unset = none until the owner says yes): the provisioner makes or adopts that user, sets `customData.testAccount=true` and FAILS if it holds any role (never admin or staff), a password or a linked social identity. Needs `SIGN_IN_POLICY=code` (the run fails otherwise: under the password policy Logto would ask the code-only user for a username and the fork refuses it). Never enable the Logto account center while it is on. Users with no verified email cannot sign in under `SIGN_IN_POLICY=code`. The fixed code 123456 is the Logto fork's (chart `app.testAccount`, same two values; sign-in codes only, flagged user only, rate-limited, logged `[test-account]`). Turn off: unset the chart values (the user stays; delete it in the console if wanted) |
+| Languages + email theme | tenant-wide | `LOGTO_I18N=on` (**STAGING now**; prod unset = off): Malay sign-in pages (Logto has no Malay: custom phrases for `ms-MY`, `provisioner/phrases-ms.ts`; a browser or `ui_locales` asking `ms` gets it) and every Logto email in en / ms-MY / zh-CN in the SnatcherSeal email theme (Logto per-language email templates, `provisioner/email-templates.ts`; the connector fallback is the same English). Phrases are deep-merged (ours win; keys set in the console stay); only changed templates are written |
 
 **Sign-up switch (OWNER ONLY):** `SIGN_IN_MODE` in `gitops/nitrite/lithium/provisioner/job.yaml`
 (prod; `SignInAndRegister` = open, `SignIn` = closed) and in `gitops/nitrite-staging/lithium/kustomization.yaml`
-(staging, pinned `SignIn`). Reviewed commit, push; the next `nitrite-lithium` / `nitrite-staging-lithium`
-sync applies it (one write). Sign-up is username + password: no email connector and no social yet
-(Google later, !A109). A new user's first sign-in creates their zinc profile (argon
+(staging, `SignInAndRegister` since 2026-12-19). Reviewed commit, push; the next `nitrite-lithium` / `nitrite-staging-lithium`
+sync applies it (one write). Sign-up is username + password, plus a verified email where
+`EMAIL=ses` (staging, then prod, each by its own PR: "Email (SES)" below). Google sign-in: `GOOGLE=on` (staging now; prod by its own PR). A new user's first sign-in creates their zinc profile (argon
 `AUTO_ONBOARDING: "true"`, both envs); Terms acceptance is Logto's checkbox (`ManualRegistrationOnly`).
-CI (`gitops/environments.test.ts`) checks prod open, staging closed, onboarding on.
+CI (`gitops/environments.test.ts`) checks prod and staging open, onboarding on.
+
+**Logto user deletion on account erasure (STAGING ONLY for now):** zinc `LogtoUserDeletion`
+(env `ATOMI_LogtoUserDeletion__*`) uses the `nitrite-zinc` M2M app (`ZINC_CLIENT_ID/SECRET` in
+`nitrite-logto-apps`, made by the provisioner with `ZINC_APP=on`). Staging: ON once both creds
+are real (template guard in `gitops/nitrite-staging/secrets/zinc/kustomization.yaml`). Prod renders
+none of it until the owner approves the staging batch; the prod PR then sets `ZINC_APP=on` for
+prod lithium first, and only after that sync wires zinc (ESO fails on a key that does not exist).
+Erasures done while it is off are queued in zinc and run once it is on. CI checks both.
 
 Delivery (no SSM, no SOPS, no human): the creds never leave the cluster.
 
-1. `nitrite-logto-apps` keys `SITE_APP_ID/SECRET`, `TIN_CLIENT_ID/SECRET`, `HELIUM_CLIENT_ID/SECRET`
+1. `nitrite-logto-apps` keys `SITE_APP_ID/SECRET`, `TIN_CLIENT_ID/SECRET`, `HELIUM_CLIENT_ID/SECRET` (and, with `ZINC_APP=on` (staging for now), `ZINC_CLIENT_ID/SECRET`,
+   read by zinc only once the step-2 wiring PR is merged)
    are read by the zinc, argon, tin and helium ExternalSecrets through the `local` store.
    Their templates still turn `__UNSET__` into EMPTY, so before the first provisioning argon
    serves with sign-in off and zinc has no user audience. Nothing waits on Logto.
@@ -364,7 +381,10 @@ there, then prod.**
 | SSM tree / store | `/nitrite/raichu/`, `aws-ssm` | `/nitrite-staging/raichu/`, `aws-ssm-staging` |
 | Generated keys | own (`derived.sops.yaml` `zinc/tin/argon`) | own (`staging_zinc/tin/argon`) |
 | Postgres / Dragonfly | own; daily backups | own; **no backups** (disposable) |
-| Logto | own, provisioner run, sign-up OPEN (2026-12-17) | own, own provisioner run, sign-up closed |
+| Logto | own, provisioner run, sign-up OPEN (2026-12-17) | own, own provisioner run, sign-up OPEN (2026-12-19) |
+| Email (SES, one `snatcherseal.com` identity) | OFF: `EMAIL=off`, not in terraform `email_envs` (its own PR) | ON: `EMAIL=ses`, sign-up asks for a verified email (SES production access granted 2026-12-19: any address receives) |
+| Google sign-in | OFF: `GOOGLE` unset (own draft PR) | ON: `GOOGLE=on`, client from the staging SSM tree |
+| Logto fork image | chart v1.4.0, image tag `1.46.0` (CI never moves this tag) | chart v1.6.0 (v1.5.0+ needed), image `sha-<aldehyde.logto commit>` with `image.alterationTarget: 1.46.0` (migrations stay on the upstream version; the migrate/setup Jobs get a hash suffix); `app.testAccount` (audit@snatcherseal.com, code 123456) ON. Promote image + chart to prod in the owner batch; the test account stays OFF in prod until the owner says yes |
 | Ticket bucket | `…-raichu-store` | `…-raichu-staging-store` |
 | Airwallex | sandbox (DEMO) until launch, then live (launch PR, `airwallex.live_*`, owner only). The webhook stays on prod's `api.` host | the same sandbox keys, permanently |
 | KTMB login (ONE session per account: never shared) | until launch: `ktmb.*` (the current account; prod is the test bed). At launch: `ktmb_prod.*` | OFF until launch (`ktmbLoginReplicas: 0`); after the launch swap: `ktmb.*` |
@@ -475,6 +495,7 @@ only lets keys that are NOT yet in SSM be minted; every prod key still must come
 | Edit secrets by hand | `sops --config secrets/.sops.yaml secrets/secrets.sops.yaml` (in your own terminal), or decrypt to the gitignored `secrets/secrets.dec.yaml`, edit, `bun scripts/secrets/seal.ts --dec`, delete the .dec file |
 | Add a teammate / CI key | their age public key → `secrets/age.pub` → `bun scripts/secrets/recipients.ts` → commit |
 | Rotate a generated key | `docs/SECRETS.md` §3 |
+| Rotate Logto's SES send key | 1. `scripts/tf cluster apply -replace='aws_iam_access_key.logto_ses["staging"]'` (or `["prod"]`) and let it FINISH (both SSM values written; email codes fail from here until step 4). 2. Only then `T=$(date +%s); scripts/ss kubectl -n <ns> annotate externalsecret lithium-email force-sync=$T --overwrite` (a refresh started DURING the apply may hold a new id with the old secret; this one reads both new values). 3. Wait until `scripts/ss kubectl -n <ns> get externalsecret lithium-email -o jsonpath='{.status.refreshTime}'` is later than `$T` and Ready is True. 4. Sync `<app>-lithium`; its log must say `SES test send ok` and `updated email connector` (the test send uses the pair from the Secret, so a mixed pair fails here instead of reaching Logto). No repo change |
 | Rotate a Logto app secret / the bootstrap master key, rerun the Logto provisioner | step 6 "Rotations" (in-cluster only; sync `nitrite-lithium`) |
 | Flip another fence (OWNER ONLY) | edit the flag in `gitops/nitrite/values/<svc>.yaml` (BOTH envs: staging inherits it unless `gitops/nitrite-staging/values/<svc>.yaml` overrides it), reviewed commit, push, manual Sync for tin |
 | On-demand DB backup | `scripts/ss kubectl cnpg backup zinc-maindb -n nitrite --method plugin --plugin-name barman-cloud.cloudnative-pg.io` |
@@ -506,6 +527,273 @@ A new entry in `local.generated` (`terraform/cluster/ssm.tf`) is in neither
 zinc PR 36 also reads `Pii:KnownNetworks` (in `gitops/nitrite/values/zinc.yaml`, both envs):
 the ALB's public subnets, so `X-Forwarded-For` is trusted only from the ALB. After the
 rollout, one staff reveal on staging must log the caller's public IP, not a `10.80.x.x` one.
+
+### Quote service (STAGING ONLY): the internal quote service zinc calls
+
+zinc (`Guarantee:Mode`, staging `Shadow`) calls an internal quote service at
+`http://quote.nitrite-staging.svc.cluster.local:8080` with the header token `Guarantee:QuoteToken`.
+Its code is in a PRIVATE repo, so there is no image to build: app `nitrite-staging-quote`
+(chart `gitops/charts/quote`) runs an init container (pinned `alpine/git`) that clones ONE pinned
+commit (`gitops/nitrite-staging/values/quote.yaml`, full 40-hex SHA) over SSH with a read-only
+deploy key, checking GitHub's published host keys only; then the pinned Bun image runs it.
+In-cluster only (ClusterIP, no Ingress). Prod: nothing (no app, no keys, zinc default `Off`).
+
+| Piece | Where |
+|---|---|
+| Token, DB password, deploy key | terraform generated keys `staging:quote/*` (`ssm.tf`), SOPS `staging_quote.*` |
+| zinc's copy of the token | none: the staging zinc ExternalSecret reads the SAME parameter `quote/QUOTE_TOKEN` |
+| Read-only DB role `quote_ro` | CNPG managed role on staging `zinc-maindb` (`gitops/nitrite-staging/data`): `pg_read_all_data`, LOGIN, connection limit 5, nothing else. Password Secret `quote-maindb-role` (ESO). The service connects through `zinc-maindb-rw` (staging runs ONE instance, so `-ro` has no endpoints; switch to `-ro` if a standby is added) |
+
+First rollout (done once; same order as "Add a generated key"): `scripts/tf cluster plan -var
+allow_new_generated_secrets=true` (expect 6 to add: 2 `random_password`, 1 `tls_private_key`, 3
+`aws_ssm_parameter`, nothing else), apply, `bun scripts/secrets/writeback.ts`, commit
+`secrets/derived.sops.yaml`. Register the public key (`scripts/tf cluster output generated_ssh_public_keys`)
+on the private repo as a **read-only** deploy key. Only then merge the gitops change.
+
+- **Release a new version:** bump `source.commit` in `gitops/nitrite-staging/values/quote.yaml` (reviewed PR).
+  The init container fails (pod stays Init:Error) if the commit is not reachable with the deploy key.
+- **Rotate the token:** `docs/SECRETS.md` §3 with `staging:quote/QUOTE_TOKEN`, then force-sync BOTH
+  ExternalSecrets (`scripts/ss kubectl -n nitrite-staging annotate externalsecret quote zinc force-sync=$(date +%s) --overwrite`;
+  Reloader rolls both). Until both rolled, zinc's calls get 401 and it simply offers no quotes.
+- **Rotate the deploy key** (GitHub allows several deploy keys, so old and new can both be registered).
+  Window: from step 2 until step 3 is done, the NEW key is in SSM (and reaches `quote-deploy-key` within
+  the ESO refresh, up to 1 h) but GitHub does not know it, so any quote pod created then stays in `Init`.
+  Running pods keep serving. Do steps 2 and 3 back to back and do not restart, scale or drain quote pods
+  until step 3 is done:
+  1. Reviewed commit: set `prevent_destroy = false` on `tls_private_key.generated` in `ssm.tf`.
+  2. `TF_VAR_rotate_generated_secrets='["staging:quote/DEPLOY_KEY"]' scripts/tf cluster apply -replace='tls_private_key.generated["staging:quote/DEPLOY_KEY"]'`
+     (only that key; the plan must show nothing else replaced), then `bun scripts/secrets/writeback.ts`.
+  3. Right away: add the NEW public key (`scripts/tf cluster output generated_ssh_public_keys`) as a read-only deploy key.
+  4. Force-sync `quote-deploy-key`, restart `deploy/quote`, check the clone log; only then delete the OLD key on GitHub.
+  5. Restore `prevent_destroy = true`, commit `secrets/` and `ssm.tf`.
+- **Check it** (prints status codes only, never the token or a response body; exits non-zero on failure):
+  ```bash
+  scripts/ss kubectl -n nitrite-staging get deploy/quote externalsecret/quote externalsecret/quote-deploy-key
+  scripts/ss kubectl -n nitrite-staging logs deploy/quote -c clone          # "cloned <sha>"
+  scripts/ss kubectl -n nitrite-staging exec deploy/quote -c quote -- bun -e '
+    const h = { "x-quote-token": process.env.QUOTE_TOKEN };
+    const a = await fetch("http://127.0.0.1:8080/readyz");
+    const b = await fetch("http://127.0.0.1:8080/v1/policy", { headers: h });
+    const ok = a.ok && b.ok && typeof (await b.json()) === "object";
+    console.log("readyz", a.status, "policy", b.status, ok ? "json ok" : "FAILED"); process.exit(ok ? 0 : 1);'
+  ```
+
+### Email (SES): sign-up codes and notifications
+
+One Amazon SES identity, `snatcherseal.com` in ap-southeast-1 (`terraform/cluster/ses.tf`), sending
+as `noreply@snatcherseal.com` (IAM allows no other From).
+
+| Piece | Where | Notes |
+|---|---|---|
+| Domain identity + Easy DKIM (3 CNAMEs `*._domainkey`) | `ses.tf`, Cloudflare | 2048-bit keys |
+| MAIL FROM `mail.snatcherseal.com` (MX → `feedback-smtp.ap-southeast-1.amazonses.com`, SPF `include:amazonses.com`) | `ses.tf`, Cloudflare | SPF passes AND aligns (DMARC) without touching the apex |
+| DMARC `_dmarc.snatcherseal.com` `p=none` | `ses.tf`, Cloudflare | report-only, never blocks mail. `dmarc_rua` adds a report mailbox |
+| **Lark** (apex MX + apex SPF `include:spf.onlarksuite.com`) | Cloudflare, by hand | **untouched**: inbound mail and Lark's own sending keep working |
+| Logto SES key (IAM user `raichu-emerald-lithium-ses[-staging]`, send-only) | `ses.tf` → SSM `<prefix>/lithium/SES_*` → ExternalSecret `lithium-email` (staging overlay only until prod email is on) → `lithium-provisioner` | the ONE AWS key in the cluster: Logto's SES connector takes no default credential chain. Not in SOPS (a rebuild makes a new one) |
+| zinc | Pod Identity (roles `zinc_api[_staging]`, `ses:SendEmail` From-pinned) | no key. Needs the zinc SES transport (zinc PR) + its config; `Notification.Enabled` stays **false on prod** |
+
+`EMAIL` (provisioner Job env, per env): `off` = Logto's connectors and sign-up methods are not
+touched. `connector` = only the SES connector (nothing changes for users). `ses` = the connector
+AND the email becomes mandatory. Before the connector is written or the email made mandatory,
+the provisioner does ONE real send through SES (Logto's connector test, to the SES mailbox
+simulator `success@simulator.amazonses.com`, or `EMAIL_TEST_TO`). If it fails (domain not verified
+yet, bad key, IAM) the run FAILS (sync shows failed) and the email connector and sign-up settings stay as they were; the idempotent resource/app/JWT steps run before this check for SES, so those may already be in place. A missing key fails earlier, while the env is validated, before Logto is contacted at all.
+
+What a user sees with `EMAIL=ses`: sign-up asks for username, password **and email**, then a
+6-digit code mailed from SnatcherSeal. **Existing username-only users** are asked by Logto at
+their next sign-in to add an email and enter its code (Logto's mandatory sign-up profile), then
+continue. That only works if SES can DELIVER to them: in the **SES sandbox** only verified
+addresses get mail, so a user whose address is not verified would be stuck at the code step.
+That is why prod waits for production access, and staging users must be sandbox-verified.
+"Forgot password" works by email code. zinc picks the email up from the next token sync
+(argon), so booking/ticket emails can reach it.
+
+**Rollout (staging first, one step at a time; each PR waits for the step before):**
+
+1. Lead: `scripts/tf cluster plan`, owner reviews, `scripts/tf cluster apply` (PR "SES + Logto
+   email", staging `EMAIL=connector`). Creates the identity, DNS records, the staging Logto key and
+   the zinc staging permission. Within about an hour check:
+   `scripts/ss aws sesv2 get-email-identity --email-identity snatcherseal.com --query '{v:VerifiedForSendingStatus,dkim:DkimAttributes.Status,zone:DkimAttributes.SigningHostedZone}'`
+   Check the ZONE FIRST (it is known at once; DKIM can only succeed with it). Then
+   → `true`, `SUCCESS`, and the zone must equal `ses_dkim_signing_zone` (default `dkim.amazonses.com`;
+   if SES says otherwise, set it in `terraform.tfvars` and apply again). MAIL FROM:
+   `--query MailFromAttributes.MailFromDomainStatus` → `SUCCESS`.
+2. Sync `nitrite-staging-lithium` (it auto-syncs; a run before step 1 is done FAILS at the test send
+   and retries, which is expected). Log: `SES test send ok (mailbox simulator)`, `created email
+   connector aws-ses-mail`. Users see no change.
+3. **SES sandbox test:** put the addresses of EVERY staging user who will sign in into the gitignored
+   `terraform/cluster/terraform.tfvars` (`ses_sandbox_recipients = ["you@example.com"]`), apply, each
+   clicks the link AWS mails them. Real-delivery check: Logto console (port-forward, step 6) →
+   Connectors → Email → AWS → "Send test" to your address; check the headers: `dkim=pass`,
+   `spf=pass` (mail.snatcherseal.com), `dmarc=pass`. Before step 4, EVERY such address must say
+   `true`: `scripts/ss aws sesv2 get-email-identity --email-identity <address> --query VerifiedForSendingStatus`
+   (the provisioner's own test send goes to the SES simulator, which works in the sandbox: it
+   does NOT prove a real user gets the code).
+4. Staging enforcement (PR "staging email sign-up ON", `EMAIL: ses` in the staging overlay): merge,
+   sync. Then on `staging.snatcherseal.com`: sign in with an existing user → asked for an email →
+   code arrives → continue. New registration (staging sign-up is open since 2026-12-19):
+   "Create account" → username +
+   password + email → code → account made, zinc profile has the email.
+5. **Owner (AWS console, only you can do this):** request SES production access with the text in
+   `docs/SES-PRODUCTION-ACCESS.md`. AWS answers within about a day. Sandbox = 200 mails/day, verified recipients only.
+6. Prod (PR "email sign-up ON in prod", only after 4 + 5): first
+   `scripts/ss aws sesv2 get-account --query ProductionAccessEnabled` must say `true` (out of the
+   sandbox; otherwise real users could not get their code). Then apply terraform FIRST (`email_envs` gains
+   `"prod"`: the prod key lands in SSM), then merge (`EMAIL: ses`), sync `nitrite-lithium`, check the log
+   as in step 2, then sign in once on `snatcherseal.com`.
+7. zinc email (later, separate): zinc release with the SES transport, then `Smtp.TRANSACTIONAL`
+   `Transport: Ses` in the zinc values; `Notification.Enabled` true only by an owner decision.
+
+**Turning email sign-up OFF again** (`EMAIL: off` alone changes nothing in Logto), in this order:
+1. Set `EMAIL: off` in that env's Job / overlay (prod `job.yaml`, staging overlay), reviewed commit,
+   push, sync `<app>-lithium` and wait for its `lithium-provisioner` Job to finish. From now on no
+   sync re-applies the email settings. (Doing the console step first: any sync in between would
+   put the email requirement back.)
+2. Logto console (port-forward, step 6) → Sign-in experience: Sign-up back to **username + password
+   only** (no email); Sign-in: remove the **email** method (keep username + password);
+   Forgot password: remove **email verification code** (empty). Save, then reload the page and check
+   all three really show that.
+3. Only then retire the connector (console → Connectors → delete AWS) and the key (remove the env
+   from `email_envs`, apply; `email_envs` also owns the zinc SES send permission for that env, so do
+   this only when zinc does not send through SES either; otherwise leave the env listed and do not revoke the key by hand: Terraform still manages it as Active, so a later apply would reactivate or recreate it and republish it to SSM). Doing 3 earlier breaks every email code and every password reset.
+   `EMAIL: connector` is only for keeping BOTH the connector and the key; never combine it with 3.
+
+**Other email settings** (all optional; unset = exactly the behaviour above):
+
+| Env | Meaning |
+|---|---|
+| `EMAIL=smtp` | Same as `ses` (connector + mandatory verified email) but through Logto's SMTP connector (`simple-mail-transfer-protocol`). Needs `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD` (Secret ref, `optional: true`), `EMAIL_FROM`, optional `EMAIL_FROM_NAME` (default SnatcherSeal) and **`EMAIL_TEST_TO`**. `SMTP_SECURE`: `true` = TLS from the start (default on port 465), else STARTTLS is **required** |
+| `EMAIL_PROVIDER=ses\|smtp` | Only with `EMAIL=connector`: which connector to keep (default `ses`). With `EMAIL=ses` / `smtp` it must match or is left unset |
+| `EMAIL_TEST_TO` | The test-send recipient. SES: default the simulator. **SMTP: required** (no simulator; use a real mailbox you can read). Never put a personal address in git: use a team/QA mailbox |
+| `EMAIL_REPLACE_CONNECTOR=true` | Allow replacing an email connector of the OTHER provider. Default: the run refuses and the email settings stay untouched. With SMTP (`EMAIL=smtp`, or `connector` + `EMAIL_PROVIDER=smtp`) that happens before any write at all; with SES (`ses`, or `connector` with SES) at the connector step, after the same idempotent resource/app/JWT steps as always |
+| `SES_IDENTITY_ARN` | SES delegated sending (`arn:<partition>:ses:<region>:<12 digits>:identity/<id>`, region = `SES_REGION`): passed to the connector as `emailAddressIdentityArn`. The key is still a static IAM user key of the delegate account |
+
+SMTP fails closed like SES: a missing / `__UNSET__` / half credential or no `EMAIL_TEST_TO` fails the
+run before Logto is called; the test send goes through Logto's connector test route with the NEW
+config; if it fails nothing is written for email (for SMTP the test runs before any write; for SES it runs at the
+connector step as it always did, after the idempotent resource/app/JWT steps; the email settings stay
+untouched either way). A rerun with nothing changed makes no write and no test send.
+
+#### Switching the email provider (SES ↔ SMTP)
+
+Logto keeps ONE email connector, and creating one **replaces** the old one in a single call (no gap
+without a connector). The provisioner sends the test mail first, then makes that one call, so the
+connector is never replaced by a broken config. Sign-up/sign-in methods are the same for both
+providers, so users see only a different sender path.
+
+1. **Prepare (no change yet):** the SMTP relay exists; its DKIM/SPF for `EMAIL_FROM` pass and align (DMARC);
+   its credentials are in the secret store / ExternalSecret `lithium-email` (`SMTP_PASSWORD`); a mailbox
+   you can read is named in `EMAIL_TEST_TO`. **Keep the old SES key and `SES_*` env in place** (that is the
+   rollback).
+2. **Freeze (a quiet 10 minutes):** announce it; merge nothing else touching `nitrite[-staging]-lithium`;
+   pause that app's auto-sync if you want it explicit. Prod only: take a Logto DB backup first,
+   `scripts/ss kubectl cnpg backup lithium-maindb -n nitrite --method plugin --plugin-name barman-cloud.cloudnative-pg.io`
+   and wait until that `Backup` shows phase `completed` (`scripts/ss kubectl -n nitrite get backup`) before step 3 (staging has no backups: its data is disposable, so there the connector note below is the only record). Note the current connector: Logto console →
+   Connectors → Email.
+3. **Switch (one reviewed PR):** in that env's Job/overlay keep the mode you run today and change only
+   the provider: `EMAIL: ses` → `EMAIL: smtp` (mandatory email stays), `EMAIL: connector` → `EMAIL: connector`
+   + `EMAIL_PROVIDER: smtp` (connector only: sign-up is NOT changed). `EMAIL_PROVIDER` must always agree
+   with `EMAIL` or be absent: leave it unset when moving from `EMAIL: ses`, never keep `ses` next to
+   `EMAIL: smtp` (the run would abort before any Logto call). Add the `SMTP_*` env,
+   `EMAIL_TEST_TO` and `EMAIL_REPLACE_CONNECTOR: "true"`; sync `<app>-lithium`. Log must show
+   `SMTP test send ok (EMAIL_TEST_TO)` then `replaced email connector aws-ses-mail with
+   simple-mail-transfer-protocol`. The test mail (code 000000) must be in the mailbox. A refusal or a
+   failed test send happens before any Logto write: Logto still has the SES connector, fix and rerun,
+   nothing to roll back. (One exception, still no email write: if Logto's connector list changes
+   during the run, step 5 refuses and says rerun; resource/app/JWT steps that already ran are idempotent.) A failure AFTER the swap (the sign-in patch, or the Kubernetes delivery at the
+   end) leaves SMTP active but the Job red: the rerun is idempotent and finishes the rest; check the Job
+   log and the console (Connectors → Email) rather than assuming SES is still in place.
+4. **Verify real delivery** (same bar as step 3 of the rollout). First check the real settings (Logto
+   console → Sign-in experience): which of email sign-up, email-code sign-in and "forgot password" by
+   email are on. `EMAIL: smtp` enables all three (an existing username-only user is asked to add and verify
+   an email: that is the code mail). Connector-only keeps whatever the tenant already had (a restored DB
+   may have none): then rely on Connectors → Email → "Send test" to your mailbox, and exercise a flow only
+   if the settings enable it. Either way check the headers (`dkim=pass`, `spf=pass`, `dmarc=pass`).
+5. **Unfreeze, then tidy:** remove `EMAIL_REPLACE_CONNECTOR` (a rerun with it set is harmless but the
+   guard is better on). The SES connector needs no deleting: the swap already replaced it. Only after the
+   rollback window, and only if nothing else sends through SES: remove the env from `email_envs` (that is
+   what revokes Logto's key; Terraform manages it, so do not revoke by hand). While zinc still sends
+   through SES leave the env listed (it also owns zinc's SES permission), and keep the SES identity and
+   its DNS until every SES sender has moved.
+
+Why the freeze matters: Logto's Management API has no transactions or compare-and-swap, and `POST
+/connectors` replaces the email connector unconditionally. The provisioner re-reads the connector list
+right before its write and refuses an unexpected provider, but a console edit in the milliseconds
+between that read and the write cannot be detected. So during the switch nobody edits Connectors or
+Sign-in experience in the Logto console, and no second provisioner Job runs (Argo `BeforeHookCreation`
+already makes the Job single). Any failure leaves a state a rerun converges from.
+
+**Rollback** (any time after step 3): restore the env values you had before step 3 (`EMAIL: ses`, or
+`EMAIL: connector`; and remove `EMAIL_PROVIDER: smtp`, or set it to `ses` only with `EMAIL: connector`; the `SES_*` env and key are still there) and set
+`EMAIL_REPLACE_CONNECTOR: "true"`, sync: a test send through SES, then the swap back. **Also remove
+`EMAIL_TEST_TO`** (or set an address verified in the SES sandbox): for SES it overrides the mailbox
+simulator, and a QA mailbox outside the sandbox's verified identities would fail the test send and block
+the rollback. If the SES key was already revoked, rollback needs a NEW valid key first (the old config and any DB backup carry the revoked one): get one first. If the env is still in `email_envs`, rotate with the existing procedure ("Rotate Logto's SES send key": `scripts/tf cluster apply -replace='aws_iam_access_key.logto_ses[...]'`, then force-sync `lithium-email`). If step 5 already removed it from `email_envs`, add it back, apply Terraform (it creates a new key and writes SSM; `-replace` cannot restore a key that is not in the list), and wait until `lithium-email` has refreshed. Then roll back as above; the swap back logs `replaced email connector simple-mail-transfer-protocol with aws-ses-mail` (not `updated email connector`). Switching back never needs a sign-up change: with `EMAIL: ses`/`smtp` the methods are identical for both providers, and with `EMAIL: connector` they are never touched.
+
+### Google sign-in
+
+Logto's official Google connector (`google-universal`), created by the provisioner with the **fixed
+id `google`** (`POST /api/connectors` takes an optional id). Logto sends the browser to Google with
+the redirect URI `<origin>/callback/<connector id>`, so it is always exactly:
+
+- prod `https://auth.snatcherseal.com/callback/google`
+- staging `https://auth.staging.snatcherseal.com/callback/google`
+
+(both are registered on the ONE Google OAuth client, `SNATCHERSEAL_GOOGLE_CLIENT_ID` / `_CLIENT_SECRET`).
+A connector made by hand in the console gets a random id, so a different callback: the provisioner
+refuses it (delete it, rerun). Scope `openid email profile`.
+
+`GOOGLE` (provisioner Job env, per env): `off` (default) = no Google connector, the social
+settings are not touched. `on` = the connector (created, or its client id/secret/scope updated;
+other console-set keys are kept), `google` added to the sign-in page's social connectors, and
+**automatic account linking**: Logto's Google connector hands over the email only when Google says
+`email_verified`; if it equals an existing user's (verified) email, Google signs in AS that user,
+no second account. `GOOGLE=on` with a missing / `__UNSET__` client id or secret FAILS the run
+before Logto is touched (sync shows failed; nothing half-set).
+
+Both envs run `SIGN_IN_MODE: SignInAndRegister` (staging since 2026-12-19): an existing account
+with the same verified email is linked; a brand-new Google user registers. (With `SignIn`, Logto refuses a new Google user: "The social account has not been registered yet.")
+A new Google user still has to finish the mandatory profile Logto asks for (username + password).
+
+**Order (owner stores the client first, the PR merges after):**
+
+1. Owner: `fy secret set SNATCHERSEAL_GOOGLE_CLIENT_ID` and `SNATCHERSEAL_GOOGLE_CLIENT_SECRET`.
+2. `bun scripts/secrets/import.ts google` → commit `secrets/secrets.sops.yaml`.
+3. `scripts/tf cluster apply`: writes SSM `<prefix>/lithium/GOOGLE_CLIENT_ID` + `_CLIENT_SECRET`
+   (both trees; `__UNSET__` until sealed). Plan shows only `aws_ssm_parameter.user[...]` updates.
+4. Merge the staging PR (ExternalSecret `lithium-google` + `GOOGLE=on`); `scripts/ss kubectl -n nitrite-staging
+   get externalsecret lithium-google` must be Ready, then sync `nitrite-staging-lithium`; the
+   provisioner log must say `created Google connector (id google)`.
+5. Check: `https://auth.staging.snatcherseal.com` shows "Continue with Google"; sign in with an
+   address that has a staging account → you land in THAT account.
+6. Prod: the separate draft PR (ExternalSecret `lithium-google` + `GOOGLE=on` in the prod base `gitops/nitrite/lithium`), same steps 4-5 on prod, after the owner's OK.
+
+Merging the staging PR BEFORE step 3 makes the staging provisioner fail closed on every sync (Logto
+and the app creds stay as they were; no outage) until the client is in SSM.
+**Account linking trust (owner decision):** a Google sign-in whose email Google marks `email_verified`
+signs in as the existing account with that email, but only when EXACTLY ONE such account exists
+(Logto's rule). For `@gmail.com` Google is the authority on the address; for other domains it
+vouches for a mailbox check that may be old, so a recycled address could in theory reach the old
+owner's account. Our own side is strict: every account's email is verified by code (`EMAIL=ses`).
+The safer alternative is Logto's manual mode (the user must first sign in to the existing account,
+then Google is linked): change `automaticAccountLinking` to `false` in `provision.ts` (the
+provisioner re-asserts it on every sync, so a console toggle does not stick).
+
+Rotate the client secret (ONE client serves both envs, so do not revoke the old secret early):
+1. Google console: ADD a second client secret (do not delete the old one yet).
+2. `fy secret set SNATCHERSEAL_GOOGLE_CLIENT_SECRET`, then steps 2-3 above.
+3. In EACH env: `scripts/ss kubectl -n <ns> annotate externalsecret lithium-google force-sync=$(date +%s) --overwrite`,
+   wait for Ready, sync `<app>-lithium`; log `updated Google connector (config)`.
+4. Only when both envs logged that: delete the old secret in Google.
+
+Turn it off (ORDER matters: while `GOOGLE=on` every sync recreates the connector):
+1. Set `GOOGLE` to off (or remove it) in git, sync `<app>-lithium` (off touches nothing).
+2. Console: Connectors → Social → delete Google; Sign-in experience → Social sign-in: remove Google
+   and set "Automatic account linking" back to what you want.
+
+### Staging telemetry Access token (Primordial)
+
+STAGING only (prod has no telemetry parameter). Owner: `fy secret set PRIMORDIAL_OBS_CF_ACCESS_CLIENT_ID` and `PRIMORDIAL_OBS_CF_ACCESS_CLIENT_SECRET` (the `snatcherseal-staging` Access service token from charlotte's Primordial tofu), then `bun scripts/secrets/import.ts primordial_obs` → commit `secrets/secrets.sops.yaml` → `scripts/tf cluster apply` (SSM `/nitrite-staging/raichu/telemetry/CF_ACCESS_CLIENT_ID` + `_SECRET`, `__UNSET__` until sealed) (the ExternalSecret that reads them ships with the collector's own PR).
 
 ### KTMB blocks AWS IPs (contingency, D9)
 

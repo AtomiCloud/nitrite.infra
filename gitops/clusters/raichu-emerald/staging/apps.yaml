@@ -6,6 +6,7 @@
 #     (hosts, namespace, bucket, image tags). Image/chart pins are PER ENV:
 #     scripts/set-image-tags --env staging (default) | --env prod.
 #   - tin stays MANUAL sync, as in prod.
+#   - nitrite-staging-quote (the internal quote service): STAGING ONLY, no prod twin yet.
 # environments.test.ts keeps this file in step with prod.
 ---
 apiVersion: argoproj.io/v1alpha1
@@ -49,7 +50,7 @@ spec:
   sources:
     - repoURL: ghcr.io/atomicloud/aldehyde.lithium
       chart: aldehyde-lithium
-      targetRevision: v1.4.0
+      targetRevision: v1.6.0 # same as prod since the owner prod batch (2026-12-21)
       helm:
         releaseName: lithium
         valueFiles: [$values/gitops/nitrite/values/lithium.yaml, $values/gitops/nitrite-staging/values/lithium.yaml]
@@ -175,7 +176,7 @@ spec:
     # start, which is fine while tin is synced by hand after RUNBOOK 6.
     - repoURL: ghcr.io/atomicloud/nitrite.tin
       chart: root-chart
-      targetRevision: 1.63.3 # chart-version:tin (staging pin) (= image tag without a leading "v")
+      targetRevision: 1.66.0 # chart-version:tin (staging pin) (= image tag without a leading "v")
       helm:
         releaseName: tin
         valueFiles: [$values/gitops/nitrite/values/tin.yaml, $values/gitops/nitrite-staging/values/tin.yaml]
@@ -222,6 +223,52 @@ spec:
     - repoURL: https://github.com/AtomiCloud/nitrite.infra.git
       targetRevision: main
       path: gitops/nitrite-staging/secrets/argon
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: nitrite-staging
+  # Reloader (platform.yaml) stamps this annotation to roll the pods when the
+  # env Secret changes; Argo CD must not revert it (that would roll them again).
+  ignoreDifferences:
+    - group: apps
+      kind: Deployment
+      jqPathExpressions:
+        - .spec.template.metadata.annotations."reloader.stakater.com/last-reloaded-from"
+  syncPolicy:
+    automated: { prune: true, selfHeal: true }
+    syncOptions: [RespectIgnoreDifferences=true]
+---
+# STAGING ONLY (no prod twin yet): the internal quote service zinc calls in-cluster
+# (zinc Guarantee:QuoteUrl). Local chart; its code is cloned from a PRIVATE repo at the
+# commit pinned in gitops/nitrite-staging/values/quote.yaml. Its read-only DB role lives
+# in nitrite-staging-data (wave 0).
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: nitrite-staging-quote
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "3"
+  labels:
+    durian.cloud/landscape: raichu
+    durian.cloud/platform: nitrite
+    durian.cloud/environment: staging
+    durian.cloud/service: quote
+spec:
+  project: default
+  sources:
+    - repoURL: https://github.com/AtomiCloud/nitrite.infra.git
+      targetRevision: main
+      path: gitops/charts/quote
+      helm:
+        releaseName: quote
+        valueFiles: [$values/gitops/nitrite-staging/values/quote.yaml]
+    - repoURL: https://github.com/AtomiCloud/nitrite.infra.git
+      targetRevision: main
+      ref: values
+    # Its env Secret + deploy key (ExternalSecrets, wave -1), kept with their consumer.
+    - repoURL: https://github.com/AtomiCloud/nitrite.infra.git
+      targetRevision: main
+      path: gitops/nitrite-staging/secrets/quote
   destination:
     server: https://kubernetes.default.svc
     namespace: nitrite-staging

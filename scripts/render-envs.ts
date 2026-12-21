@@ -100,7 +100,32 @@ function gitChart(cache: string, repoURL: string, rev: string, path: string, val
   return chart;
 }
 
+// The fields this renderer reproduces. Anything else Argo CD would apply (inline helm values/valuesObject/parameters,
+// kustomize or directory options...) would make the render differ from the cluster, so it fails loudly instead.
+export const SUPPORTED_SOURCE_FIELDS = ['repoURL', 'targetRevision', 'path', 'chart', 'ref', 'helm'];
+export const SUPPORTED_HELM_FIELDS = ['releaseName', 'valueFiles'];
+// This repo's files (paths and the $values ref) are read from THIS checkout, so they must track main: a pin or
+// rollback to another revision, or a $values ref to another repo, is not what the checkout shows.
+export const unsupportedSourceFields = (src: any): string[] => [
+  ...Object.keys(src ?? {}).filter((k) => !SUPPORTED_SOURCE_FIELDS.includes(k)),
+  ...Object.keys(src?.helm ?? {}).filter((k) => !SUPPORTED_HELM_FIELDS.includes(k)).map((k) => `helm.${k}`),
+  ...(src?.ref && src.repoURL !== THIS_REPO ? [`ref ${src.ref} from another repo`] : []),
+  ...(src?.repoURL === THIS_REPO && src.targetRevision !== 'main' ? [`targetRevision ${src.targetRevision} (this repo must be main)`] : []),
+];
+
+// Argo CD also merges .argocd-source.yaml / .argocd-source-<app>.yaml from a git source's directory (parameter
+// overrides). The renderer does not, so such a file would make the render differ from the cluster: refuse it.
+export const argocdSourceOverrides = (dir: string): string[] =>
+  existsSync(dir) ? readdirSync(dir).filter((f) => /^\.argocd-source(-.+)?\.ya?ml$/.test(f)) : [];
+const refuseOverrides = (dir: string, what: string) => {
+  const found = argocdSourceOverrides(dir);
+  if (found.length) throw new Error(`render-envs cannot reproduce Argo CD override files ${found.join(', ')} in ${what}`);
+  return dir;
+};
+
 function renderSource(src: any, ns: string, cache: string): string {
+  const unsupported = unsupportedSourceFields(src);
+  if (unsupported.length) throw new Error(`render-envs cannot reproduce source fields ${unsupported.join(', ')} of ${src.repoURL}`);
   if (src.ref && !src.path && !src.chart) return ''; // the $values ref
   const valuePaths: string[] = (src.helm?.valueFiles ?? []).map((f: string) => join(root, f.replace(/^\$values\//, '')));
   const valueArgs = valuePaths.flatMap((f) => ['-f', f]);
@@ -111,7 +136,7 @@ function renderSource(src: any, ns: string, cache: string): string {
     return helm(`oci://${src.repoURL}/${src.chart}`, ['--version', String(src.targetRevision)]);
   }
   if (src.repoURL === THIS_REPO) {
-    const dir = join(root, src.path);
+    const dir = refuseOverrides(join(root, src.path), src.path);
     if (src.helm || existsSync(join(dir, 'Chart.yaml'))) return helm(dir);
     if (existsSync(join(dir, 'kustomization.yaml'))) return run(['kubectl', 'kustomize', dir]);
     return readdirSync(dir)
@@ -120,7 +145,7 @@ function renderSource(src: any, ns: string, cache: string): string {
       .map((f) => readFileSync(join(dir, f), 'utf8'))
       .join('\n---\n');
   }
-  return helm(gitChart(cache, src.repoURL, src.targetRevision, src.path, valuePaths));
+  return helm(refuseOverrides(gitChart(cache, src.repoURL, src.targetRevision, src.path, valuePaths), `${src.repoURL} ${src.path}`));
 }
 
 export function renderAll(out: string): Record<string, string[]> {

@@ -21,8 +21,8 @@ const find = (rel: string, kind: string, name: string) => {
 describe('Secret nitrite-logto-apps: never rendered by Argo', () => {
   test('no manifest in the repo renders it (an Argo sync would reset its data)', () => {
     const k = Bun.YAML.parse(readFileSync(join(root, 'gitops/nitrite/lithium/kustomization.yaml'), 'utf8')) as any;
-    expect(k.resources.sort()).toEqual(['connect-grant.yaml', 'provisioner/job.yaml', 'provisioner/rbac.yaml', 'provisioner/seed-job.yaml']);
-    expect(k.configMapGenerator[0].files).toEqual(['provisioner/provision.ts']);
+    expect(k.resources.sort()).toEqual(['connect-grant.yaml', 'email-externalsecret.yaml', 'google-externalsecret.yaml', 'provisioner/job.yaml', 'provisioner/rbac.yaml', 'provisioner/seed-job.yaml']);
+    expect(k.configMapGenerator[0].files).toEqual(['provisioner/provision.ts', 'provisioner/email-templates.ts', 'provisioner/phrases-ms.ts']);
     const all = Bun.spawnSync(['git', '-C', root, 'grep', '-l', '-E', 'name: nitrite-logto-apps$', '--', 'gitops']).stdout.toString().trim();
     expect(all).toBe('');
   });
@@ -46,7 +46,7 @@ describe('consumers', () => {
   // ExternalSecret -> the nitrite-logto-apps properties it must read
   const expected: Record<string, string[]> = {
     argon: ['SITE_APP_ID', 'SITE_APP_SECRET'],
-    zinc: ['SITE_APP_ID'],
+    zinc: ['SITE_APP_ID', 'ZINC_CLIENT_ID', 'ZINC_CLIENT_SECRET'],
     tin: ['TIN_CLIENT_ID', 'TIN_CLIENT_SECRET'],
     helium: ['HELIUM_CLIENT_ID', 'HELIUM_CLIENT_SECRET'],
   };
@@ -97,8 +97,17 @@ describe('provisioner Job + RBAC', () => {
   });
 
   test('prod sign-up is open (SIGN_IN_MODE SignInAndRegister, owner decision 2026-12-17)', () => {
-    // staging pins SignIn in its overlay; gitops/environments.test.ts checks both rendered envs
+    // staging sets SignInAndRegister too in its overlay; gitops/environments.test.ts checks both rendered envs
     expect(env.SIGN_IN_MODE).toBe('SignInAndRegister');
+  });
+
+  test('email: both envs (owner prod batch 2026-12-21): EMAIL=ses + SES env from lithium-email; the base ExternalSecret reads the prod tree', () => {
+    expect(env.EMAIL).toBe('ses');
+    expect(env.EMAIL_FROM).toBe('noreply@snatcherseal.com');
+    const es = find('gitops/nitrite/lithium/email-externalsecret.yaml', 'ExternalSecret', 'lithium-email');
+    expect(es.metadata.namespace).toBe('nitrite');
+    expect(es.spec.secretStoreRef).toEqual({ kind: 'ClusterSecretStore', name: 'aws-ssm' });
+    expect(es.spec.data.map((d: any) => d.remoteRef.key).sort()).toEqual(['lithium/SES_ACCESS_KEY_ID', 'lithium/SES_SECRET_ACCESS_KEY']);
   });
 
   test('may get/patch its Secret by name, create (pinned by admission policy), patch the consumer ExternalSecrets', () => {
