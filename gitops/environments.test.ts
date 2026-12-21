@@ -1004,9 +1004,13 @@ describe.skipIf(!R || !existsSync(join(R ?? '', 'staging')))('rendered envs', ()
       );
     const p = ids('prod');
     const s = ids('staging');
-    // quote: the internal quote service (its app + its read-only DB role password), staging only
+    // quote: the internal quote service (its app, its read-only DB role password, its private model store and the
+    // retrain CronJobs), staging only
     expect([...s].filter((x) => !p.has(x)).sort()).toEqual([
+      'Cluster/quote-store',
       'ConfigMap/quote-known-hosts',
+      'CronJob/quote-retrain-nightly',
+      'CronJob/quote-retrain-requests',
       'Deployment/quote',
       'ExternalSecret/quote',
       'ExternalSecret/quote-deploy-key',
@@ -1107,6 +1111,18 @@ describe('quote service (staging only)', () => {
       Bun.spawnSync(['helm', 'template', 'quote', join(root, 'gitops/charts/quote'), '--set', 'source.repo=git@github.com:x/y.git', '--set', `source.commit=${commit}`], { stdout: 'pipe', stderr: 'pipe' });
     for (const bad of ['main', 'v1.0.0', 'f8e0ff5', 'F8E0FF5B16B6101E5905F72FBF6753414F50C21F']) expect({ bad, code: helm(bad).exitCode }).not.toEqual({ bad, code: 0 });
     expect(helm('0123456789abcdef0123456789abcdef01234567').exitCode).toBe(0);
+  });
+
+  test('the retrain CronJobs refuse to render without the model store; both are off by default', () => {
+    const helm = (...set: string[]) =>
+      Bun.spawnSync(['helm', 'template', 'quote', join(root, 'gitops/charts/quote'), '--set', 'source.repo=git@github.com:x/y.git', '--set', 'source.commit=0123456789abcdef0123456789abcdef01234567', ...set.flatMap((s) => ['--set', s])], { stdout: 'pipe', stderr: 'pipe' });
+    const bad = helm('retrain.enabled=true');
+    expect(bad.exitCode).not.toBe(0);
+    expect(bad.stderr.toString()).toContain('retrain.enabled needs store.enabled');
+    const off = helm().stdout.toString();
+    expect(off).not.toContain('kind: CronJob');
+    expect(off).not.toContain('kind: Cluster');
+    expect(off).not.toContain('STORE_DB_URL');
   });
 });
 
@@ -1457,6 +1473,41 @@ describe.skipIf(!R || !existsSync(join(R ?? '', 'staging')))('rendered: quote se
     expect(c.env.find((e: any) => e.name === 'ROLE').value).toBe(r.name);
     expect(c.env.find((e: any) => e.name === 'PGUSER').valueFrom.secretKeyRef.name).toBe('zinc-maindb-app');
     expect([...c.args[0].matchAll(/GRANT (\w+)/g)].map((m) => m[1])).toEqual(['CONNECT']);
+  });
+
+  test('retrain loop: a tiny private store, a 03:00 SGT nightly CronJob and a 10-minute requests poller, no API token', () => {
+    const store = quote().find((d) => d.kind === 'Cluster' && d.metadata.name === 'quote-store');
+    expect(store.spec.instances).toBe(1);
+    expect(store.spec.storage).toEqual({ size: '1Gi', storageClass: 'gp3' });
+    expect(store.spec.bootstrap.initdb).toEqual({ database: 'oracle', owner: 'oracle' });
+    expect(store.spec.managed).toBeUndefined(); // no extra roles: only the CNPG owner of its own database
+    expect(store.metadata.annotations['argocd.argoproj.io/sync-options']).toBe('Prune=false');
+    // the service follows the store's live pointer
+    const env = deploy().spec.template.spec.containers[0].env;
+    expect(env.find((e: any) => e.name === 'STORE_DB_URL').valueFrom).toEqual({ secretKeyRef: { name: 'quote-store-app', key: 'uri' } });
+    const jobs = Object.fromEntries(quote().filter((d) => d.kind === 'CronJob').map((d) => [d.metadata.name, d]));
+    expect(Object.keys(jobs).sort()).toEqual(['quote-retrain-nightly', 'quote-retrain-requests']);
+    expect([jobs['quote-retrain-nightly'].spec.schedule, jobs['quote-retrain-requests'].spec.schedule]).toEqual(['0 3 * * *', '*/10 * * * *']);
+    const commit = (Bun.YAML.parse(read('gitops/nitrite-staging/values/quote.yaml')) as any).source.commit;
+    for (const [name, cj] of Object.entries(jobs) as [string, any][]) {
+      expect({ name, tz: cj.spec.timeZone, cp: cj.spec.concurrencyPolicy, backoff: cj.spec.jobTemplate.spec.backoffLimit })
+        .toEqual({ name, tz: 'Asia/Singapore', cp: 'Forbid', backoff: 0 });
+      expect(cj.spec.jobTemplate.spec.activeDeadlineSeconds).toBeLessThanOrEqual(3600);
+      const spec = cj.spec.jobTemplate.spec.template.spec;
+      expect({ name, token: spec.automountServiceAccountToken, sa: spec.serviceAccountName, nonRoot: spec.securityContext.runAsNonRoot }).toEqual({ name, token: false, sa: undefined, nonRoot: true });
+      const [init] = spec.initContainers;
+      const [main] = spec.containers;
+      expect(init.env.find((e: any) => e.name === 'COMMIT').value).toBe(commit); // same pinned commit as the service
+      expect(init.volumeMounts.map((m: any) => m.name)).toContain('deploy-key');
+      expect(main.volumeMounts.map((m: any) => m.name)).not.toContain('deploy-key');
+      expect(main.command).toEqual(['bun', 'run', '/app/src/ops/cli.ts', 'tick', name.endsWith('nightly') ? 'nightly' : 'requests']);
+      expect(main.envFrom).toEqual([{ secretRef: { name: 'quote' } }]); // zinc through the read-only role
+      expect(main.env.find((e: any) => e.name === 'STORE_DB_URL').valueFrom).toEqual({ secretKeyRef: { name: 'quote-store-app', key: 'uri' } });
+      for (const c of [init, main]) expect({ name, c: c.name, ro: c.securityContext.readOnlyRootFilesystem, esc: c.securityContext.allowPrivilegeEscalation }).toEqual({ name, c: c.name, ro: true, esc: false });
+      // cost: every pod has a memory ceiling; the poller reserves almost nothing while idle
+      expect(main.resources.limits.memory).toBe('2560Mi');
+    }
+    expect(jobs['quote-retrain-requests'].spec.jobTemplate.spec.template.spec.containers[0].resources.requests).toEqual({ cpu: '20m', memory: '128Mi' });
   });
 
   test('zinc (staging): Guarantee Mode Shadow, QuoteUrl = the quote Service; token from the shared parameter', () => {

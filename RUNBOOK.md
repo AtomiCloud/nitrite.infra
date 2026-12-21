@@ -578,6 +578,26 @@ on the private repo as a **read-only** deploy key. Only then merge the gitops ch
     console.log("readyz", a.status, "policy", b.status, ok ? "json ok" : "FAILED"); process.exit(ok ? 0 : 1);'
   ```
 
+#### Retrain loop (STAGING ONLY)
+
+The service keeps its models in its own tiny Postgres, `quote-store` (CNPG, 1 instance, 1Gi, no backups; owner
+Secret `quote-store-app`, `uri` = `STORE_DB_URL`). zinc's database stays read-only for it. Two CronJobs run
+`src/ops/cli.ts tick` from the same pinned commit, with no Kubernetes API token:
+
+| CronJob | When | What |
+|---|---|---|
+| `quote-retrain-nightly` | 03:00 Asia/Singapore | checks new tickets, drift and events, decides retrain yes/no (reason logged), trains only when needed; promotes only if the hold-out gate says not worse |
+| `quote-retrain-requests` | every 10 min | serves the owner's "Retrain now" (the owner page in argon); exits in seconds otherwise |
+
+The quote pod polls the store and swaps to a newly promoted model within a minute. Owner page: argon `/retrain`.
+
+- **Roll back (one line):** `scripts/ss kubectl -n nitrite-staging exec deploy/quote -c quote -- bun run /app/src/ops/cli.ts rollback`
+  (`--to <version>` for an older one; `status` / `runs` / `audit` print JSON). The pod switches within a minute.
+- **Run a tick now:** `scripts/ss kubectl -n nitrite-staging create job --from=cronjob/quote-retrain-requests quote-retrain-manual-$(date +%s)`.
+- **Base dataset (once, from the model author's export):** port-forward `svc/quote-store-rw` and run
+  `STORE_DB_URL=... bun run src/ops/cli.ts dataset-put <dir>` from the private repo (password from `quote-store-app`, never printed).
+- **Store lost?** The pod re-seeds the deployed model file; old versions and run history are gone (staging only).
+
 ### Email (SES): sign-up codes and notifications
 
 One Amazon SES identity, `snatcherseal.com` in ap-southeast-1 (`terraform/cluster/ses.tf`), sending
