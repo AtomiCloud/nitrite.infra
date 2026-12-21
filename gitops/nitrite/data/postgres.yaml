@@ -31,7 +31,21 @@ metadata:
     durian.cloud/service: zinc
     durian.cloud/module: maindb
 spec:
-  instances: 1 # starter size; 2 = a standby (same AZ: single-AZ cluster, docs/plans/single-az.md)
+  instances: 2
+  # STANDBY (owner !A155, docs/plans/cnpg-standby.md): primary + 1 streaming
+  # standby, both in ap-southeast-1b (single AZ, D20), on different nodes.
+  # A Karpenter drain (taint karpenter.sh/disrupted, in CNPG's drainTaints) or a
+  # rolling update switches over to the standby first: ~5-30 s instead of a
+  # restart of minutes. Apps use zinc-maindb-rw, which follows the primary.
+  primaryUpdateStrategy: unsupervised
+  primaryUpdateMethod: switchover
+  affinity:
+    enablePodAntiAffinity: true
+    topologyKey: kubernetes.io/hostname
+    podAntiAffinityType: preferred # Karpenter tries a separate node first; 1 node still works
+  # Every base backup from the primary, manual ones too (CNPG default: prefer-standby).
+  backup:
+    target: primary
   imageName: ghcr.io/cloudnative-pg/postgresql:17
   inheritedMetadata:
     labels: *labels
@@ -62,6 +76,7 @@ spec:
   cluster:
     name: zinc-maindb
   method: plugin
+  target: primary # not the CNPG default prefer-standby: back up the primary only
   pluginConfiguration:
     name: barman-cloud.cloudnative-pg.io
 ---
@@ -92,7 +107,21 @@ metadata:
     durian.cloud/service: lithium
     durian.cloud/module: maindb
 spec:
-  instances: 1
+  instances: 2
+  # STANDBY (owner !A155, docs/plans/cnpg-standby.md): primary + 1 streaming
+  # standby, both in ap-southeast-1b (single AZ, D20), on different nodes.
+  # A Karpenter drain (taint karpenter.sh/disrupted, in CNPG's drainTaints) or a
+  # rolling update switches over to the standby first: ~5-30 s instead of a
+  # restart of minutes. Apps use lithium-maindb-rw, which follows the primary.
+  primaryUpdateStrategy: unsupervised
+  primaryUpdateMethod: switchover
+  affinity:
+    enablePodAntiAffinity: true
+    topologyKey: kubernetes.io/hostname
+    podAntiAffinityType: preferred # Karpenter tries a separate node first; 1 node still works
+  # Every base backup from the primary, manual ones too (CNPG default: prefer-standby).
+  backup:
+    target: primary
   imageName: ghcr.io/cloudnative-pg/postgresql:17
   inheritedMetadata:
     labels: *labels
@@ -133,5 +162,6 @@ spec:
   cluster:
     name: lithium-maindb
   method: plugin
+  target: primary # not the CNPG default prefer-standby: back up the primary only
   pluginConfiguration:
     name: barman-cloud.cloudnative-pg.io

@@ -4,6 +4,8 @@
 # Differences from prod:
 #   - NO backups: staging data is disposable (no ObjectStore, ScheduledBackup or
 #     WAL archiving, and no backup IAM role in terraform).
+#   - ONE Postgres instance (prod has a standby, !A155) and no PDB: staging
+#     downtime is fine, and it never holds up a node drain.
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 namespace: nitrite-staging
@@ -30,6 +32,18 @@ patches:
     patch: |-
       - op: remove
         path: /spec/plugins
+      - op: replace
+        path: /spec/instances
+        value: 1
+      # a switchover needs a standby; with one instance, restart in place
+      - op: replace
+        path: /spec/primaryUpdateMethod
+        value: restart
+      # no PDB: a lone staging primary would hold a draining node for up to 24h
+      # (Auto Mode grace period); staging accepts the restart instead
+      - op: add
+        path: /spec/enablePDB
+        value: false
   # STAGING ONLY: the internal quote service reads zinc's database through its own
   # READ-ONLY role. CNPG creates and keeps it (managed role; password from the Secret
   # made by quote-role.yaml). pg_read_all_data = SELECT on every table, no write
