@@ -181,7 +181,7 @@ api:
   appSettings: *appSettings
   image:
     repository: ghcr.io/atomicloud/nitrite.zinc/api
-    tag: 1.96.0 # image-tag:zinc (scripts/set-image-tags; nothing is published yet)
+    tag: 1.97.0 # image-tag:zinc (scripts/set-image-tags; nothing is published yet)
   # Roll the pods when the settings ConfigMap changes (mounted via subPath: kubelet never refreshes it and
   # Reloader ignores ConfigMaps). Both envs since the owner prod batch (2026-12-21).
   configChecksum:
@@ -247,7 +247,7 @@ migration:
       Mode: Migration
   image:
     repository: ghcr.io/atomicloud/nitrite.zinc/migrate
-    tag: 1.96.0 # image-tag:zinc (scripts/set-image-tags; nothing is published yet)
+    tag: 1.97.0 # image-tag:zinc (scripts/set-image-tags; nothing is published yet)
   securityContext:
     <<: *securityContext
     readOnlyRootFilesystem: false
