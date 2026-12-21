@@ -341,3 +341,15 @@ is verified there, then prod. Table and procedures: RUNBOOK "Environments".
 - **No backups for staging Postgres** (disposable). Cost: +~1 node at most (COST.md).
 - Same landscape (`raichu`) for both: the env is the namespace. DurianCloud maps staging to
   its own landscape at the move (MIGRATION).
+
+## D20 Single AZ: nodes, volumes and NAT in ap-southeast-1b — DECIDED (owner order, 2026-12-18)
+
+Owner: "make sure it is single AZ. i dont want to pay for multi-az cost". Every worker
+node (NodePool zone requirement), every new volume (StorageClass `allowedTopologies`)
+and the NAT gateway (`var.primary_az`) live in **ap-southeast-1b**, where the prod
+databases were. 1a keeps only the subnets EKS and the ALB require (free). The built-in
+`system` pool cannot be edited (AWS), so our pool has weight 100 and Argo CD (the only
+pods that tolerate `system`) is pinned to 1b. Saves cross-AZ transfer (≈$1–2/month
+today). Trade-off: an outage of 1b takes the whole app down (already true for the
+single-instance databases). Details, the volume-move procedure and the rollout:
+docs/plans/single-az.md.

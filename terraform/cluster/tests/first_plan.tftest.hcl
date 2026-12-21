@@ -358,6 +358,43 @@ run "alb_subnet_cidrs_output" {
   }
 }
 
+# Single AZ (docs/plans/single-az.md): the NAT sits in var.primary_az (1b),
+# next to the nodes, not in the first AZ.
+run "nat_in_primary_az" {
+  command = plan
+  variables {
+    allow_new_generated_secrets = true
+  }
+  # Known subnet ids at plan time, so the NAT's real subnet_id can be checked.
+  override_resource {
+    target          = aws_subnet.public[0]
+    values          = { id = "subnet-public-1a" }
+    override_during = plan
+  }
+  override_resource {
+    target          = aws_subnet.public[1]
+    values          = { id = "subnet-public-1b" }
+    override_during = plan
+  }
+  assert {
+    condition     = aws_nat_gateway.this.subnet_id == "subnet-public-1b"
+    error_message = "the NAT gateway must use the public subnet of ap-southeast-1b, not public[0]"
+  }
+  assert {
+    condition     = local.primary_az_index == 1 && aws_subnet.public[local.primary_az_index].availability_zone == "ap-southeast-1b"
+    error_message = "the NAT gateway must be in the public subnet of var.primary_az (ap-southeast-1b)"
+  }
+}
+
+run "primary_az_outside_the_vpc_fails" {
+  command = plan
+  variables {
+    allow_new_generated_secrets = true
+    primary_az                  = "ap-southeast-1c"
+  }
+  expect_failures = [aws_nat_gateway.this]
+}
+
 # Email (ses.tf): both envs by default since the owner prod batch (2026-12-21, SES production access granted).
 run "email_both_envs_by_default" {
   command = plan

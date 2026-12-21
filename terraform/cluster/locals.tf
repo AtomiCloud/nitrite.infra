@@ -18,6 +18,8 @@ locals {
   cluster_name = "${var.landscape}-${var.mark}"
 
   azs = slice(data.aws_availability_zones.available.names, 0, var.az_count)
+  # Index of var.primary_az in azs (-1 if absent: the NAT precondition stops that).
+  primary_az_index = contains(local.azs, var.primary_az) ? index(local.azs, var.primary_az) : -1
 
   # /24 public (LB + NAT only), /20 private (Auto Mode nodes AND pods take VPC IPs).
   public_subnet_cidrs  = [for i in range(var.az_count) : cidrsubnet(var.vpc_cidr, 8, i)]     # 10.80.0.0/24, 10.80.1.0/24

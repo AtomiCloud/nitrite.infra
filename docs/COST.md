@@ -13,7 +13,7 @@ prices as known; check them in the AWS Pricing Calculator before relying on them
 | EKS Auto Mode management fee | on those 2 nodes | ≈12% of EC2 (estimate) | 16.54 |
 | EBS node volumes | 2 × 80 GiB gp3 (Auto Mode default) | $0.096/GB-mo | 15.36 |
 | EBS PVCs | 10 + 5 GiB Postgres, 2 × 1 GiB Dragonfly | $0.096/GB-mo | 1.63 |
-| NAT gateway | 1 | $0.059/h + $0.059/GB (~30 GB) | 44.84 |
+| NAT gateway | 1, in the nodes' AZ (single AZ, D20: no cross-AZ transfer) | $0.059/h + $0.059/GB (~30 GB) | 44.84 |
 | ALB (shared, all hosts) | 1, ~1 LCU | $0.0252/h + $0.008/LCU-h | 24.24 |
 | Public IPv4 | NAT EIP + ALB in 2 AZs = 3 | $0.005/h each | 10.95 |
 | S3 (tickets + backups + state) | < 20 GB | $0.025/GB-mo + requests | ~1.00 |
