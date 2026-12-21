@@ -598,7 +598,7 @@ The quote pod polls the store and swaps to a newly promoted model within a minut
 - **Run a tick now:** `scripts/ss kubectl -n nitrite-staging create job --from=cronjob/quote-retrain-requests quote-retrain-manual-$(date +%s)`.
 - **Base dataset (once, from the model author's export):** port-forward `svc/quote-store-rw` and run
   `STORE_DB_URL=... bun run src/ops/cli.ts dataset-put <dir>` from the private repo (password from `quote-store-app`, never printed).
-- **Store lost?** Running quote pods notice the new store generation within a minute, re-seed the deployed model file and follow it (no restart); old versions and run history are gone (staging only).
+- **Store lost or recreated?** CNPG makes a NEW `quote-store-app` password, which the running quote pod does not pick up (Reloader only watches labelled Secrets): restart it right after the store is back, `scripts/ss kubectl -n nitrite-staging rollout restart deploy/quote`. The pod then re-seeds the deployed model file; old versions and run history are gone (staging only). The CronJobs read the Secret fresh on every run.
 
 ### Email (SES): sign-up codes and notifications
 
