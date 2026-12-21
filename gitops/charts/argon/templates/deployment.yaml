@@ -5,6 +5,14 @@ metadata:
   labels: {{- include "argon.labels" . | nindent 4 }}
 spec:
   replicas: {{ .Values.replicaCount }}
+  # The old pod stays until the new one has been Ready for minReadySeconds, and a rollout never takes the
+  # only ready pod away (maxUnavailable 0), so a rollout cannot leave zero ready endpoints.
+  minReadySeconds: {{ .Values.minReadySeconds }}
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: {{ .Values.rollingUpdate.maxSurge }}
+      maxUnavailable: {{ .Values.rollingUpdate.maxUnavailable }}
   selector:
     matchLabels: {{- include "argon.selectorLabels" . | nindent 6 }}
   template:
@@ -37,11 +45,19 @@ spec:
             - name: {{ $k }}
               value: {{ $v | quote }}
             {{- end }}
+          startupProbe:
+            httpGet: { path: /api/health, port: http }
+            periodSeconds: {{ .Values.startupProbe.periodSeconds }}
+            timeoutSeconds: {{ .Values.startupProbe.timeoutSeconds }}
+            failureThreshold: {{ .Values.startupProbe.failureThreshold }}
           readinessProbe:
             httpGet: { path: /api/health, port: http }
-            periodSeconds: 5
+            periodSeconds: {{ .Values.readinessProbe.periodSeconds }}
+            timeoutSeconds: {{ .Values.readinessProbe.timeoutSeconds }}
+            failureThreshold: {{ .Values.readinessProbe.failureThreshold }}
           livenessProbe:
             httpGet: { path: /api/health, port: http }
-            initialDelaySeconds: 20
-            periodSeconds: 10
+            periodSeconds: {{ .Values.livenessProbe.periodSeconds }}
+            timeoutSeconds: {{ .Values.livenessProbe.timeoutSeconds }}
+            failureThreshold: {{ .Values.livenessProbe.failureThreshold }}
           resources: {{- toYaml .Values.resources | nindent 12 }}

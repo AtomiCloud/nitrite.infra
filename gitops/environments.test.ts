@@ -416,6 +416,45 @@ describe('zinc config checksum (both envs)', () => {
   });
 });
 
+// Rollout safety (2026-12-21: a zinc rollout left zero ready endpoints, argon showed "fetch failed"). A rollout
+// must keep the old pod until the new one has been stable, in BOTH envs.
+describe('rollout safety (both envs)', () => {
+  const zincApi = (rel: string) => (Bun.YAML.parse(read(rel)) as any).api;
+  test('zinc api: surge-not-shrink, 30 s of consecutive readiness passes, tolerant timeouts', () => {
+    const api = zincApi('gitops/nitrite/values/zinc.yaml');
+    expect(api.rollingUpdate).toEqual({ maxSurge: 1, maxUnavailable: 0 });
+    const r = api.readinessProbe;
+    expect(r.periodSeconds * r.successThreshold).toBeGreaterThanOrEqual(30); // = minReadySeconds 30
+    expect(r.timeoutSeconds).toBeGreaterThanOrEqual(10);
+    expect(r.periodSeconds * r.failureThreshold).toBeGreaterThanOrEqual(30);
+    expect(api.livenessProbe.timeoutSeconds).toBeGreaterThanOrEqual(10);
+    expect(api.livenessProbe.initialDelaySeconds).toBeGreaterThanOrEqual(90); // no startupProbe in the zinc chart
+    expect(api.replicaCount).toBe(1);
+  });
+  test('staging inherits the zinc probes (it must not override them back)', () => {
+    const api = zincApi('gitops/nitrite-staging/values/zinc.yaml');
+    expect(api.readinessProbe).toBeUndefined();
+    expect(api.livenessProbe).toBeUndefined();
+    expect(api.rollingUpdate).toBeUndefined();
+  });
+  test('argon chart: minReadySeconds, maxUnavailable 0, startupProbe, 5 s probe timeouts', () => {
+    const v = Bun.YAML.parse(read('gitops/charts/argon/values.yaml')) as any;
+    expect(v.minReadySeconds).toBeGreaterThanOrEqual(30);
+    expect(v.rollingUpdate.maxUnavailable).toBe(0);
+    expect(v.rollingUpdate.maxSurge).toBeGreaterThanOrEqual(1);
+    expect(v.startupProbe.periodSeconds * v.startupProbe.failureThreshold).toBeGreaterThanOrEqual(120);
+    expect(v.readinessProbe.timeoutSeconds).toBeGreaterThanOrEqual(5);
+    expect(v.livenessProbe.timeoutSeconds).toBeGreaterThanOrEqual(5);
+    const tpl = read('gitops/charts/argon/templates/deployment.yaml');
+    for (const k of ['minReadySeconds:', 'startupProbe:', 'maxUnavailable:', 'timeoutSeconds:']) expect(tpl).toContain(k);
+    for (const env of ['gitops/nitrite', 'gitops/nitrite-staging']) {
+      const o = Bun.YAML.parse(read(env + '/values/argon.yaml')) as any;
+      expect(o.minReadySeconds).toBeUndefined(); // both envs take the chart default
+      expect(o.rollingUpdate).toBeUndefined();
+    }
+  });
+});
+
 // ---------------- rendered output (RENDER_DIR) ----------------
 const R = process.env.RENDER_DIR;
 const rendered = (env: 'prod' | 'staging') =>
@@ -433,6 +472,27 @@ describe.skipIf(!R || !existsSync(join(R ?? '', 'staging')))('rendered envs', ()
       const hosts = text.replace(/name: TEST_ACCOUNT_DOMAIN\n\s+value: "?snatcherseal\.com"?\n/g, '');
       expect({ app, hit: hosts.match(PROD_HOST)?.[0] }).toEqual({ app, hit: undefined });
       for (const re of PROD_REFS) expect({ app, hit: text.match(re)?.[0] }).toEqual({ app, hit: undefined });
+    }
+  });
+
+  test('rollout safety renders in both envs: zinc-api + argon never drop below the ready pod', () => {
+    for (const env of ['prod', 'staging'] as const) {
+      const deps = rendered(env)
+        .flatMap((r) => docsOf(r.text))
+        .filter((d: any) => d?.kind === 'Deployment' && ['zinc-api', 'nitrite-argon'].includes(d.metadata.name));
+      expect(deps.map((d: any) => d.metadata.name).sort()).toEqual(['nitrite-argon', 'zinc-api']);
+      for (const d of deps as any[]) {
+        expect({ env, n: d.metadata.name, s: d.spec.strategy.rollingUpdate }).toEqual({ env, n: d.metadata.name, s: { maxSurge: 1, maxUnavailable: 0 } });
+        const c = d.spec.template.spec.containers[0];
+        expect(c.readinessProbe.timeoutSeconds).toBeGreaterThanOrEqual(5);
+        if (d.metadata.name === 'zinc-api') {
+          expect(c.readinessProbe.successThreshold * c.readinessProbe.periodSeconds).toBeGreaterThanOrEqual(30);
+          expect(c.livenessProbe.timeoutSeconds).toBeGreaterThanOrEqual(10);
+        } else {
+          expect(d.spec.minReadySeconds).toBeGreaterThanOrEqual(30);
+          expect(c.startupProbe).toBeDefined();
+        }
+      }
     }
   });
 

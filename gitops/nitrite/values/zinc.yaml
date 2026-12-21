@@ -190,12 +190,31 @@ api:
   podSecurityContext: *podSecurityContext
   replicaCount: 1
   autoscaling: { enabled: false }
-  # A cold start can take ~1 min (prod 2026-12-17: killed after 53s, before it
-  # answered); the chart default (5s + 3 x 5s) restarted it on every rollout.
-  # The chart has no startupProbe, so liveness waits instead: up to 90s + 6 x 5s,
-  # then a hang is still caught within 30s. Readiness is unchanged.
+  # ROLLOUT SAFETY (both envs, from this base file; staging layers on top and does not override it).
+  # Incident 2026-12-21 ~22:35 UTC (staging): the new pod passed readiness, the old pod was removed, then the
+  # new pod's readiness AND liveness timed out ("context deadline exceeded", 5 s) => zero ready endpoints =>
+  # argon "fetch failed". The pod was healthy again within minutes with no restart, so it stalled (cold JIT +
+  # ~20 background workers all starting on a 1-CPU-limit pod, console logging every request) right after
+  # taking its first traffic. Fix: the old pod must stay until the new one has been stable for a while.
+  # The zinc chart has no startupProbe / minReadySeconds / PDB values (chart: nitrite.zinc infra/api_chart),
+  # so this is done with the probes it does pass through:
+  #  - readiness successThreshold 6 x period 5 = the new pod needs 30 s of CONSECUTIVE passes before it is
+  #    Ready, so the Deployment (maxSurge 1 / maxUnavailable 0, chart default, pinned below) only removes the
+  #    old pod after that (the same effect as minReadySeconds 30). timeout 10 s, failureThreshold 6 (~30 s)
+  #    so one slow probe does not drop the only endpoint.
+  #  - liveness: a cold start can take ~1 min (prod 2026-12-17: killed after 53s, before it answered), so it
+  #    waits 90 s instead of a startupProbe, timeout 10 s, 6 failures (~30-60 s) before a restart.
+  rollingUpdate: { maxSurge: 1, maxUnavailable: 0 } # = chart default; never drop below the 1 ready pod
+  readinessProbe:
+    initialDelaySeconds: 5
+    periodSeconds: 5
+    timeoutSeconds: 10
+    successThreshold: 6
+    failureThreshold: 6
   livenessProbe:
     initialDelaySeconds: 90
+    periodSeconds: 5
+    timeoutSeconds: 10
     failureThreshold: 6
   # Drain on rollout: the old pod keeps serving while the ALB deregisters its
   # target (takes several seconds; with a 3s preStop one request in ~120 failed
