@@ -47,8 +47,8 @@ run "first_build_plans" {
     error_message = "staging params go under /nitrite-staging/raichu, prod ones stay under /nitrite/raichu"
   }
   assert {
-    condition     = length(aws_ssm_parameter.generated) == 14 && aws_ssm_parameter.generated["staging:zinc/ATOMI_Encryption__Secret"].name == "/nitrite-staging/raichu/zinc/ATOMI_Encryption__Secret" && aws_ssm_parameter.generated["zinc/ATOMI_Encryption__Secret"].name == "/nitrite/raichu/zinc/ATOMI_Encryption__Secret"
-    error_message = "staging has its OWN 9 generated keys (incl. the staging-only multi-slot passport key and the 3 quote service keys); the prod keys keep their names (and addresses)"
+    condition     = length(aws_ssm_parameter.generated) == 15 && aws_ssm_parameter.generated["staging:zinc/ATOMI_Encryption__Secret"].name == "/nitrite-staging/raichu/zinc/ATOMI_Encryption__Secret" && aws_ssm_parameter.generated["zinc/ATOMI_Encryption__Secret"].name == "/nitrite/raichu/zinc/ATOMI_Encryption__Secret"
+    error_message = "staging has its OWN 9 generated keys (incl. its multi-slot passport key and the 3 quote service keys), prod has 6 (incl. its own passport key); the prod keys keep their names (and addresses)"
   }
   assert {
     condition     = aws_acm_certificate.brand.domain_name == "snatcherseal.com" && toset(aws_acm_certificate.brand.subject_alternative_names) == toset(["www.snatcherseal.com", "auth.snatcherseal.com", "api.snatcherseal.com"])
@@ -117,7 +117,7 @@ run "rotation_of_one_key_plans" {
   variables {
     rotate_generated_secrets = ["argon/LOGTO_COOKIE_SECRET"]
     derived_secrets = {
-      zinc          = { encryption_secret = "a0000000000000000000000000000000", email_token_key = "b0000000000000000000000000000000", pii_reference_key = "p000000000000000000000000000000000000000000000000000000000000000" }
+      zinc          = { encryption_secret = "a0000000000000000000000000000000", email_token_key = "b0000000000000000000000000000000", pii_reference_key = "p000000000000000000000000000000000000000000000000000000000000000", passport_key_secret = "j000000000000000000000000000000000000000000000000000000000000000" }
       tin           = { encryptor_key = "c0000000000000000000000000000000" }
       staging_zinc  = { encryption_secret = "e0000000000000000000000000000000", email_token_key = "f0000000000000000000000000000000", pii_reference_key = "q000000000000000000000000000000000000000000000000000000000000000", passport_key_secret = "k000000000000000000000000000000000000000000000000000000000000000" }
       staging_tin   = { encryptor_key = "g0000000000000000000000000000000" }
@@ -144,7 +144,7 @@ run "restore_with_derived_plans" {
   command = plan
   variables {
     derived_secrets = {
-      zinc          = { encryption_secret = "a0000000000000000000000000000000", email_token_key = "b0000000000000000000000000000000", pii_reference_key = "p000000000000000000000000000000000000000000000000000000000000000" }
+      zinc          = { encryption_secret = "a0000000000000000000000000000000", email_token_key = "b0000000000000000000000000000000", pii_reference_key = "p000000000000000000000000000000000000000000000000000000000000000", passport_key_secret = "j000000000000000000000000000000000000000000000000000000000000000" }
       tin           = { encryptor_key = "c0000000000000000000000000000000" }
       argon         = { logto_cookie_secret = "d00000000000000000000000000000000000000000000000" }
       staging_zinc  = { encryption_secret = "e0000000000000000000000000000000", email_token_key = "f0000000000000000000000000000000", pii_reference_key = "q000000000000000000000000000000000000000000000000000000000000000", passport_key_secret = "k000000000000000000000000000000000000000000000000000000000000000" }
@@ -358,15 +358,28 @@ run "alb_subnet_cidrs_output" {
   }
 }
 
-# Email (ses.tf): staging first; prod only by adding it to email_envs.
-run "email_staging_only_by_default" {
+# Email (ses.tf): both envs by default since the owner prod batch (2026-12-21, SES production access granted).
+run "email_both_envs_by_default" {
   command = plan
   variables {
     allow_new_generated_secrets = true
   }
   assert {
+    condition     = toset(keys(aws_iam_user.logto_ses)) == toset(["prod", "staging"]) && contains(data.aws_iam_policy_document.pod["zinc_api"].statement[0].actions, "ses:SendEmail")
+    error_message = "by default BOTH Logtos get an SES key and prod zinc may send"
+  }
+}
+
+# An env can still be left out of email_envs (e.g. rollback of prod email).
+run "email_staging_only" {
+  command = plan
+  variables {
+    allow_new_generated_secrets = true
+    email_envs                  = ["staging"]
+  }
+  assert {
     condition     = keys(aws_iam_user.logto_ses) == ["staging"] && aws_iam_user.logto_ses["staging"].name == "raichu-emerald-lithium-ses-staging"
-    error_message = "by default only STAGING Logto gets an SES key"
+    error_message = "with email_envs = [staging] only STAGING Logto gets an SES key"
   }
   assert {
     condition     = length(aws_ssm_parameter.logto_ses) == 4 && aws_ssm_parameter.logto_ses["prod:SES_ACCESS_KEY_ID"].value == "__UNSET__" && aws_ssm_parameter.logto_ses["prod:SES_SECRET_ACCESS_KEY"].name == "/nitrite/raichu/lithium/SES_SECRET_ACCESS_KEY" && aws_ssm_parameter.logto_ses["staging:SES_ACCESS_KEY_ID"].name == "/nitrite-staging/raichu/lithium/SES_ACCESS_KEY_ID"
@@ -529,7 +542,7 @@ run "adding_staging_passport_key_needs_the_explicit_flag" {
   command = plan
   variables {
     derived_secrets = {
-      zinc          = { encryption_secret = "a0000000000000000000000000000000", email_token_key = "b0000000000000000000000000000000", pii_reference_key = "p000000000000000000000000000000000000000000000000000000000000000" }
+      zinc          = { encryption_secret = "a0000000000000000000000000000000", email_token_key = "b0000000000000000000000000000000", pii_reference_key = "p000000000000000000000000000000000000000000000000000000000000000", passport_key_secret = "j000000000000000000000000000000000000000000000000000000000000000" }
       tin           = { encryptor_key = "c0000000000000000000000000000000" }
       argon         = { logto_cookie_secret = "d00000000000000000000000000000000000000000000000" }
       staging_zinc  = { encryption_secret = "e0000000000000000000000000000000", email_token_key = "f0000000000000000000000000000000", pii_reference_key = "q000000000000000000000000000000000000000000000000000000000000000" }
@@ -553,7 +566,7 @@ run "adding_staging_passport_key_with_the_flag_keeps_live_keys" {
   variables {
     allow_new_generated_secrets = true
     derived_secrets = {
-      zinc          = { encryption_secret = "a0000000000000000000000000000000", email_token_key = "b0000000000000000000000000000000", pii_reference_key = "p000000000000000000000000000000000000000000000000000000000000000" }
+      zinc          = { encryption_secret = "a0000000000000000000000000000000", email_token_key = "b0000000000000000000000000000000", pii_reference_key = "p000000000000000000000000000000000000000000000000000000000000000", passport_key_secret = "j000000000000000000000000000000000000000000000000000000000000000" }
       tin           = { encryptor_key = "c0000000000000000000000000000000" }
       argon         = { logto_cookie_secret = "d00000000000000000000000000000000000000000000000" }
       staging_zinc  = { encryption_secret = "e0000000000000000000000000000000", email_token_key = "f0000000000000000000000000000000", pii_reference_key = "q000000000000000000000000000000000000000000000000000000000000000" }
@@ -574,8 +587,8 @@ run "adding_staging_passport_key_with_the_flag_keeps_live_keys" {
     error_message = "live keys must come from derived.sops.yaml, never a new value"
   }
   assert {
-    condition     = aws_ssm_parameter.generated["staging:zinc/ATOMI_Booking__PassportKeySecret"].name == "/nitrite-staging/raichu/zinc/ATOMI_Booking__PassportKeySecret" && !contains(keys(aws_ssm_parameter.generated), "zinc/ATOMI_Booking__PassportKeySecret")
-    error_message = "the passport key lands where the STAGING zinc ExternalSecret reads it; prod has none"
+    condition     = aws_ssm_parameter.generated["staging:zinc/ATOMI_Booking__PassportKeySecret"].name == "/nitrite-staging/raichu/zinc/ATOMI_Booking__PassportKeySecret" && aws_ssm_parameter.generated["zinc/ATOMI_Booking__PassportKeySecret"].name == "/nitrite/raichu/zinc/ATOMI_Booking__PassportKeySecret"
+    error_message = "each env has its own passport key where its zinc ExternalSecret reads it"
   }
   assert {
     condition     = random_password.generated["staging:zinc/ATOMI_Booking__PassportKeySecret"].length >= 64
@@ -589,7 +602,7 @@ run "adding_staging_quote_keys_needs_the_explicit_flag" {
   command = plan
   variables {
     derived_secrets = {
-      zinc          = { encryption_secret = "a0000000000000000000000000000000", email_token_key = "b0000000000000000000000000000000", pii_reference_key = "p000000000000000000000000000000000000000000000000000000000000000" }
+      zinc          = { encryption_secret = "a0000000000000000000000000000000", email_token_key = "b0000000000000000000000000000000", pii_reference_key = "p000000000000000000000000000000000000000000000000000000000000000", passport_key_secret = "j000000000000000000000000000000000000000000000000000000000000000" }
       tin           = { encryptor_key = "c0000000000000000000000000000000" }
       argon         = { logto_cookie_secret = "d00000000000000000000000000000000000000000000000" }
       staging_zinc  = { encryption_secret = "e0000000000000000000000000000000", email_token_key = "f0000000000000000000000000000000", pii_reference_key = "q000000000000000000000000000000000000000000000000000000000000000", passport_key_secret = "k000000000000000000000000000000000000000000000000000000000000000" }
@@ -613,7 +626,7 @@ run "adding_staging_quote_keys_with_the_flag_keeps_live_keys" {
   variables {
     allow_new_generated_secrets = true
     derived_secrets = {
-      zinc          = { encryption_secret = "a0000000000000000000000000000000", email_token_key = "b0000000000000000000000000000000", pii_reference_key = "p000000000000000000000000000000000000000000000000000000000000000" }
+      zinc          = { encryption_secret = "a0000000000000000000000000000000", email_token_key = "b0000000000000000000000000000000", pii_reference_key = "p000000000000000000000000000000000000000000000000000000000000000", passport_key_secret = "j000000000000000000000000000000000000000000000000000000000000000" }
       tin           = { encryptor_key = "c0000000000000000000000000000000" }
       argon         = { logto_cookie_secret = "d00000000000000000000000000000000000000000000000" }
       staging_zinc  = { encryption_secret = "e0000000000000000000000000000000", email_token_key = "f0000000000000000000000000000000", pii_reference_key = "q000000000000000000000000000000000000000000000000000000000000000", passport_key_secret = "k000000000000000000000000000000000000000000000000000000000000000" }
@@ -656,7 +669,7 @@ run "live_quote_deploy_key_missing_from_derived_fails" {
   variables {
     allow_new_generated_secrets = true
     derived_secrets = {
-      zinc          = { encryption_secret = "a0000000000000000000000000000000", email_token_key = "b0000000000000000000000000000000", pii_reference_key = "p000000000000000000000000000000000000000000000000000000000000000" }
+      zinc          = { encryption_secret = "a0000000000000000000000000000000", email_token_key = "b0000000000000000000000000000000", pii_reference_key = "p000000000000000000000000000000000000000000000000000000000000000", passport_key_secret = "j000000000000000000000000000000000000000000000000000000000000000" }
       tin           = { encryptor_key = "c0000000000000000000000000000000" }
       argon         = { logto_cookie_secret = "d00000000000000000000000000000000000000000000000" }
       staging_zinc  = { encryption_secret = "e0000000000000000000000000000000", email_token_key = "f0000000000000000000000000000000", pii_reference_key = "q000000000000000000000000000000000000000000000000000000000000000", passport_key_secret = "k000000000000000000000000000000000000000000000000000000000000000" }
@@ -677,7 +690,7 @@ run "rotating_the_quote_deploy_key_takes_the_fresh_key" {
   variables {
     rotate_generated_secrets = ["staging:quote/DEPLOY_KEY"]
     derived_secrets = {
-      zinc          = { encryption_secret = "a0000000000000000000000000000000", email_token_key = "b0000000000000000000000000000000", pii_reference_key = "p000000000000000000000000000000000000000000000000000000000000000" }
+      zinc          = { encryption_secret = "a0000000000000000000000000000000", email_token_key = "b0000000000000000000000000000000", pii_reference_key = "p000000000000000000000000000000000000000000000000000000000000000", passport_key_secret = "j000000000000000000000000000000000000000000000000000000000000000" }
       tin           = { encryptor_key = "c0000000000000000000000000000000" }
       argon         = { logto_cookie_secret = "d00000000000000000000000000000000000000000000000" }
       staging_zinc  = { encryption_secret = "e0000000000000000000000000000000", email_token_key = "f0000000000000000000000000000000", pii_reference_key = "q000000000000000000000000000000000000000000000000000000000000000", passport_key_secret = "k000000000000000000000000000000000000000000000000000000000000000" }

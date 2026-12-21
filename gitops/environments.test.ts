@@ -309,15 +309,18 @@ describe('zinc PII config (PR 36): reference key + trusted proxies', () => {
     expect(es.spec.data).toContainEqual({ secretKey: 'ATOMI_Pii__ReferenceKey', remoteRef: { key: 'zinc/ATOMI_Pii__ReferenceKey' } });
   });
 
-  test('Booking:PassportKeySecret (multi-slot): generated STAGING-only secret (>= 32 bytes) wired SSM -> staging ExternalSecret; prod has none', () => {
+  test('Booking:PassportKeySecret (multi-slot): each env has its OWN generated secret (>= 32 bytes) in SSM + SOPS; staging ExternalSecret reads it', () => {
     const ssm = read('terraform/cluster/ssm.tf');
     const m = ssm.match(/"staging:zinc\/ATOMI_Booking__PassportKeySecret"\s*=\s*\{ length = (\d+), derived = \["staging_zinc", "passport_key_secret"\] \}/);
     expect(!!m).toBe(true);
     expect(Number(m![1])).toBeGreaterThanOrEqual(64);
-    expect(ssm).not.toMatch(/"zinc\/ATOMI_Booking__PassportKeySecret"/); // no prod key yet
+    // prod key (owner prod batch 2026-12-21); the prod ExternalSecret reads it from the zinc prod PR on
+    const p = ssm.match(/"zinc\/ATOMI_Booking__PassportKeySecret"\s*=\s*\{ length = (\d+), derived = \["zinc", "passport_key_secret"\] \}/);
+    expect(!!p).toBe(true);
+    expect(Number(p![1])).toBeGreaterThanOrEqual(64);
     const derived = Bun.YAML.parse(read('secrets/derived.dec.yaml.example')) as any;
     expect(Object.keys(derived.staging_zinc)).toContain('passport_key_secret');
-    expect(Object.keys(derived.zinc)).not.toContain('passport_key_secret');
+    expect(Object.keys(derived.zinc)).toContain('passport_key_secret');
     const prodEs = find('gitops/nitrite/secrets/zinc/externalsecret.yaml', 'ExternalSecret', 'zinc');
     expect(JSON.stringify(prodEs)).not.toContain('PassportKeySecret');
     const kz = read('gitops/nitrite-staging/secrets/zinc/kustomization.yaml');
