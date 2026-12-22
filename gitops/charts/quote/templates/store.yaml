@@ -6,7 +6,7 @@ apiVersion: postgresql.cnpg.io/v1
 kind: Cluster
 metadata:
   name: {{ .Values.store.name }}
-  labels: {{- include "quote.labels" . | nindent 4 }}
+  labels: {{- include "quote.partLabels" (list . "store") | nindent 4 }}
   annotations:
     argocd.argoproj.io/sync-options: Prune=false,Delete=false # neither a sync prune nor deleting the Application removes it
     argocd.argoproj.io/sync-wave: "-2" # before the db-grant hook (-1) and the Deployment
@@ -17,7 +17,7 @@ spec:
   primaryUpdateMethod: restart
   enablePDB: false # one instance: never hold up a node drain
   inheritedMetadata:
-    labels: {{- include "quote.labels" . | nindent 6 }}
+    labels: {{- include "quote.partLabels" (list . "store") | nindent 6 }}
   bootstrap:
     initdb:
       database: {{ .Values.store.database }}

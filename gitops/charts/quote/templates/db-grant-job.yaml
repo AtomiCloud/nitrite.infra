@@ -7,7 +7,7 @@ apiVersion: batch/v1
 kind: Job
 metadata:
   name: {{ include "quote.name" . }}-db-grant
-  labels: {{- include "quote.labels" . | nindent 4 }}
+  labels: {{- include "quote.partLabels" (list . "db-grant") | nindent 4 }}
   annotations:
     argocd.argoproj.io/hook: Sync
     argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
@@ -18,7 +18,7 @@ spec:
   ttlSecondsAfterFinished: 3600
   template:
     metadata:
-      labels: {{- include "quote.labels" . | nindent 8 }}
+      labels: {{- include "quote.partLabels" (list . "db-grant") | nindent 8 }}
     spec:
       restartPolicy: Never
       automountServiceAccountToken: false
