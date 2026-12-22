@@ -87,6 +87,18 @@ api:
   # chart is a Job, so it has no such value.
   configChecksum:
     enabled: true
+  # Rollout safety, STAGING FIRST (nitrite.zinc#78, chart 1.98.0+): the chart now has a startupProbe
+  # (/health/live, 5 s x 36, timeout 10 s) and minReadySeconds (default 60), so the base file's workaround
+  # is not needed here: a new pod must stay Ready 60 s before the old one goes (minReadySeconds replaces
+  # readiness successThreshold 6), and the startupProbe holds liveness off while the pod boots (replaces
+  # liveness initialDelaySeconds 90). Liveness keeps the base's 10 s timeout / 6 failures. Prod keeps the
+  # base values until the owner batch. initialDelaySeconds is set to the chart default (5), not removed:
+  # Helm null did not delete a base key in staging (infra#163).
+  minReadySeconds: 60
+  readinessProbe:
+    successThreshold: 1
+  livenessProbe:
+    initialDelaySeconds: 5
   image:
     tag: 1.99.0 # image-tag:zinc (scripts/set-image-tags --env staging)
   ingress:
