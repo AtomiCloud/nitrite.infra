@@ -38,6 +38,8 @@ test('guarantee FAQ preview is staging-only; checkout sale mode is unchanged', (
   expect(staging.env.GUARANTEE_FAQ_PREVIEW).toBe('true');
   const zinc = Bun.YAML.parse(read('gitops/nitrite-staging/values/zinc.yaml')) as any;
   expect(zinc.appSettings.Guarantee.Mode).toBe('Shadow');
+  // several times on one order: silent quotes only on staging, never offered
+  expect(zinc.appSettings.Guarantee.MultiTime).toBe('Shadow');
 });
 
 describe('Argo apps: staging mirrors prod', () => {
