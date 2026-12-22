@@ -961,9 +961,9 @@ describe.skipIf(!R || !existsSync(join(R ?? '', 'staging')))('rendered envs', ()
     expect({ prod: value('prod'), staging: value('staging') }).toEqual({ prod: 'light', staging: 'light' });
   });
 
-  // code-only sign-in + the audit test user: staging only. Prod keeps password sign-in until its users (incl. the
-  // admin, no email yet) have verified emails; LOGTO_I18N is on in both envs (owner prod batch 2026-12-21).
-  test('SIGN_IN_POLICY + TEST_ACCOUNT_*: staging only; LOGTO_I18N: both envs', () => {
+  // the audit test user: staging only. Code-only sign-in (since the admin email step, !A295) and LOGTO_I18N
+  // (owner prod batch 2026-12-21): both envs.
+  test('TEST_ACCOUNT_*: staging only; SIGN_IN_POLICY=code + LOGTO_I18N: both envs', () => {
     const env = (e: 'prod' | 'staging') => {
       const job = rendered(e)
         .filter((r) => r.app.endsWith('-lithium.yaml'))
@@ -972,7 +972,7 @@ describe.skipIf(!R || !existsSync(join(R ?? '', 'staging')))('rendered envs', ()
       const list: any[] = job.spec.template.spec.containers[0].env;
       return Object.fromEntries(['SIGN_IN_POLICY', 'TEST_ACCOUNT_EMAIL', 'TEST_ACCOUNT_DOMAIN', 'LOGTO_I18N'].map((k) => [k, list.find((x) => x.name === k)?.value]));
     };
-    expect(env('prod')).toEqual({ SIGN_IN_POLICY: undefined, TEST_ACCOUNT_EMAIL: undefined, TEST_ACCOUNT_DOMAIN: undefined, LOGTO_I18N: 'on' });
+    expect(env('prod')).toEqual({ SIGN_IN_POLICY: 'code', TEST_ACCOUNT_EMAIL: undefined, TEST_ACCOUNT_DOMAIN: undefined, LOGTO_I18N: 'on' });
     expect(env('staging')).toEqual({ SIGN_IN_POLICY: 'code', TEST_ACCOUNT_EMAIL: 'audit@snatcherseal.com', TEST_ACCOUNT_DOMAIN: 'snatcherseal.com', LOGTO_I18N: 'on' });
   });
 

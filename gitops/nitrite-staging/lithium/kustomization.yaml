@@ -8,7 +8,7 @@
 # Owner prod batch (2026-12-21): EMAIL (ses), GOOGLE, ZINC_APP, SIGN_IN_ASSETS (light) and LOGTO_I18N moved
 # into the prod base (gitops/nitrite/lithium, incl. the lithium-email / lithium-google ExternalSecrets, patched
 # below to the staging SSM tree). The env patch below repeats them (same values) and adds what stays STAGING ONLY:
-# SIGN_IN_POLICY=code (prod keeps passwords until its users have verified emails), the audit TEST_ACCOUNT_*, and
+# the audit TEST_ACCOUNT_* (SIGN_IN_POLICY=code is in both envs since the admin email step, !A295), and
 # its own EMAIL_FROM_NAME.
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
@@ -50,7 +50,7 @@ patches:
                   - { name: ZINC_APP, value: "on" } # staging: nitrite-zinc (prod: unset = off)
                   - { name: SIGN_IN_ASSETS, value: light } # staging: light sign-in page (prod: unset = classic)
                   - { name: LOGTO_I18N, value: "on" } # staging: Malay sign-in pages + emails in en/ms-MY/zh-CN, SnatcherSeal email theme (prod: unset = off)
-                  - { name: SIGN_IN_POLICY, value: code } # staging: email code (or Google) only, no passwords (prod: unset = password)
+                  - { name: SIGN_IN_POLICY, value: code } # email code (or Google) only, no passwords (same as prod)
                   - { name: TEST_ACCOUNT_EMAIL, value: audit@snatcherseal.com } # staging: the audit / review test user (prod: unset = none)
                   - { name: TEST_ACCOUNT_DOMAIN, value: snatcherseal.com }
                   # EMAIL sign-up (RUNBOOK "Email (SES)"): off | connector | ses. Both
