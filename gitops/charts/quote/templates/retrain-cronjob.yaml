@@ -1,0 +1,70 @@
+{{- if .Values.retrain.enabled }}
+{{- if not .Values.store.enabled }}{{- fail "retrain.enabled needs store.enabled" }}{{- end }}
+{{- range $key, $job := .Values.retrain.jobs }}
+---
+# Retrain loop tick ({{ $key }}): see values.yaml `retrain`. Same pinned commit, clone and image as the service.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: {{ include "quote.name" $ }}-retrain-{{ $key }}
+  labels: {{- include "quote.labels" $ | nindent 4 }}
+spec:
+  schedule: {{ $job.schedule | quote }}
+  timeZone: {{ $.Values.retrain.timeZone | quote }}
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 600
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 2
+  jobTemplate:
+    metadata:
+      labels: {{- include "quote.labels" $ | nindent 8 }}
+    spec:
+      backoffLimit: 0
+      activeDeadlineSeconds: {{ $job.activeDeadlineSeconds }}
+      ttlSecondsAfterFinished: 86400
+      template:
+        metadata:
+          labels: {{- include "quote.labels" $ | nindent 12 }}
+            app.kubernetes.io/component: retrain
+        spec:
+          restartPolicy: Never
+          automountServiceAccountToken: false # it never calls the Kubernetes API
+          enableServiceLinks: false
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 1000
+            runAsGroup: 1000
+            fsGroup: 1000
+            seccompProfile: { type: RuntimeDefault }
+          initContainers:
+            {{- include "quote.cloneInit" $ | nindent 12 }}
+          containers:
+            - name: retrain
+              image: {{ $.Values.image | quote }}
+              imagePullPolicy: IfNotPresent
+              workingDir: /app
+              command: [bun, run, /app/src/ops/cli.ts, tick, {{ $job.mode | quote }}]
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities: { drop: [ALL] }
+              env:
+                # only what the tick needs: zinc through the read-only role (never the service's API token) and the store
+                - name: ZINC_DB_URL
+                  valueFrom: { secretKeyRef: { name: {{ $.Values.envFromSecret }}, key: ZINC_DB_URL } }
+                - name: STORE_DB_URL
+                  valueFrom: { secretKeyRef: { name: {{ printf "%s-app" $.Values.store.name }}, key: uri } }
+                - { name: HOME, value: /tmp }
+                - { name: TMPDIR, value: /tmp }
+                - { name: RETRAIN_AUTO_PROMOTE, value: {{ $.Values.retrain.autoPromote | toString | quote }} }
+                - { name: BUN_RUNTIME_TRANSPILER_CACHE_PATH, value: "0" }
+                - { name: DO_NOT_TRACK, value: "1" }
+              resources: {{- toYaml $job.resources | nindent 16 }}
+              volumeMounts:
+                - { name: app, mountPath: /app, readOnly: true }
+                - { name: tmp, mountPath: /tmp }
+          volumes:
+            {{- include "quote.cloneVolumes" $ | nindent 12 }}
+            - { name: tmp, emptyDir: { sizeLimit: {{ $.Values.retrain.tmpSize }} } }
+{{- end }}
+{{- end }}

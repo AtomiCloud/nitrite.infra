@@ -542,7 +542,7 @@ In-cluster only (ClusterIP, no Ingress). Prod: nothing (no app, no keys, zinc de
 |---|---|
 | Token, DB password, deploy key | terraform generated keys `staging:quote/*` (`ssm.tf`), SOPS `staging_quote.*` |
 | zinc's copy of the token | none: the staging zinc ExternalSecret reads the SAME parameter `quote/QUOTE_TOKEN` |
-| Read-only DB role `quote_ro` | CNPG managed role on staging `zinc-maindb` (`gitops/nitrite-staging/data`): `pg_read_all_data`, LOGIN, connection limit 5, nothing else. Password Secret `quote-maindb-role` (ESO). The service connects through `zinc-maindb-rw` (staging runs ONE instance, so `-ro` has no endpoints; switch to `-ro` if a standby is added) |
+| Read-only DB role `quote_ro` | CNPG managed role on staging `zinc-maindb` (`gitops/nitrite-staging/data`): `pg_read_all_data`, LOGIN, connection limit 10 (service pool 4 x 2 during a rollout + the 2 retrain ticks), nothing else. Password Secret `quote-maindb-role` (ESO). The service connects through `zinc-maindb-rw` (staging runs ONE instance, so `-ro` has no endpoints; switch to `-ro` if a standby is added) |
 
 First rollout (done once; same order as "Add a generated key"): `scripts/tf cluster plan -var
 allow_new_generated_secrets=true` (expect 6 to add: 2 `random_password`, 1 `tls_private_key`, 3
@@ -577,6 +577,28 @@ on the private repo as a **read-only** deploy key. Only then merge the gitops ch
     const ok = a.ok && b.ok && typeof (await b.json()) === "object";
     console.log("readyz", a.status, "policy", b.status, ok ? "json ok" : "FAILED"); process.exit(ok ? 0 : 1);'
   ```
+
+#### Retrain loop (STAGING ONLY)
+
+The service keeps its models in its own tiny Postgres, `quote-store` (CNPG, 1 instance, 1Gi, no backups; owner
+Secret `quote-store-app`, `uri` = `STORE_DB_URL`). zinc's database stays read-only for it. Two CronJobs run
+`src/ops/cli.ts tick` from the same pinned commit, with no Kubernetes API token:
+
+| CronJob | When | What |
+|---|---|---|
+| `quote-retrain-nightly` | 03:00 Asia/Singapore | checks new tickets, drift and events, decides retrain yes/no (reason logged), trains only when needed; switches only if a 5-week walk-forward check says the new model is not worse (about 10-15 min of one core) |
+| `quote-retrain-requests` | every 10 min | serves the owner's "Retrain now" (the owner page in argon); exits in seconds otherwise |
+
+The quote pod polls the store and swaps to a newly promoted model within a minute. Owner page: argon `/retrain`.
+
+- **Roll back (one line):** `scripts/ss kubectl -n nitrite-staging exec deploy/quote -c quote -- bun run /app/src/ops/cli.ts rollback`
+  (`--to <version>` for an older one; `status` / `runs` / `audit` print JSON). The pod switches within a minute.
+- **Make a newly deployed model file live** (a deploy alone never replaces the live model once the store has one):
+  `scripts/ss kubectl -n nitrite-staging exec deploy/quote -c quote -- bun run /app/src/ops/cli.ts activate-file`.
+- **Run a tick now:** `scripts/ss kubectl -n nitrite-staging create job --from=cronjob/quote-retrain-requests quote-retrain-manual-$(date +%s)`.
+- **Base dataset (once, from the model author's export):** port-forward `svc/quote-store-rw` and run
+  `STORE_DB_URL=... bun run src/ops/cli.ts dataset-put <dir>` from the private repo (password from `quote-store-app`, never printed).
+- **Store lost or recreated?** CNPG makes a NEW `quote-store-app` password, which the running quote pod does not pick up (Reloader only watches labelled Secrets): restart it right after the store is back, `scripts/ss kubectl -n nitrite-staging rollout restart deploy/quote`. The pod then re-seeds the deployed model file; old versions and run history are gone (staging only). The CronJobs read the Secret fresh on every run.
 
 ### Email (SES): sign-up codes and notifications
 
