@@ -8,6 +8,15 @@ image:
   tag: ""
   pullPolicy: IfNotPresent
 replicaCount: 1
+# Rollout safety: never fewer ready pods than desired, and the old pod stays until the new one has been
+# Ready for minReadySeconds (2026-12-21: a zinc rollout left zero ready endpoints; argon showed "fetch failed").
+minReadySeconds: 30
+rollingUpdate: {maxSurge: 1, maxUnavailable: 0}
+# startupProbe covers a slow first start (up to 5 s x 30 = 150 s); it replaces the liveness initial delay.
+startupProbe: {periodSeconds: 5, timeoutSeconds: 5, failureThreshold: 30}
+# Probes allow 5 s per request (the 1 s default is too tight for a briefly busy Node process).
+readinessProbe: {periodSeconds: 5, timeoutSeconds: 5, failureThreshold: 3}
+livenessProbe: {periodSeconds: 10, timeoutSeconds: 5, failureThreshold: 6}
 # Secret with LOGTO_APP_ID, LOGTO_APP_SECRET, LOGTO_COOKIE_SECRET.
 envFromSecret: argon
 # Non-secret runtime env (src/lib/env.server.ts).

@@ -43,3 +43,47 @@ dbGrant:
   appSecret: zinc-maindb-app # CNPG app secret of the DB owner (host, port, dbname, user, password)
   role: quote_ro
   image: ghcr.io/cloudnative-pg/postgresql:17.11-minimal-trixie@sha256:eb06deb9dab3706c9dc8dce4b24677f0b55a8887918cd26d2a3cc59b2c12c3ee # psql only; same major as zinc-maindb
+# The service's own PRIVATE model store (versioned model files, the live pointer, retrain runs, audit, the frozen
+# base dataset): a tiny one-instance CNPG cluster. zinc's database stays read-only for the service. CNPG makes the
+# owner Secret <name>-app; its `uri` becomes STORE_DB_URL in the service and the retrain Jobs. Off = the deployed
+# model file is the model (no retrain loop).
+store:
+  enabled: false
+  name: quote-store
+  database: oracle
+  owner: oracle
+  image: ghcr.io/cloudnative-pg/postgresql:17.11-minimal-trixie@sha256:eb06deb9dab3706c9dc8dce4b24677f0b55a8887918cd26d2a3cc59b2c12c3ee
+  size: 1Gi
+  storageClass: gp3
+  resources:
+    requests: { cpu: 20m, memory: 128Mi }
+    limits: { memory: 256Mi }
+# Retrain loop (needs store.enabled). Both CronJobs run `src/ops/cli.ts tick` from the same pinned commit:
+#  - nightly: the 03:00 Singapore check (decides retrain yes/no with a logged reason; trains only when needed),
+#    sized for a training run (a 5-week walk-forward check + the final fit: ~6-15 min of one core);
+#  - requests: every 10 minutes, serves the owner's "Retrain now" (exits in seconds when there is nothing to do);
+#    small request, same memory ceiling, so an idle tick reserves almost nothing.
+# Neither pod gets a Kubernetes API token. A run that fails is recorded by the service; the next tick moves on
+# (backoffLimit 0).
+retrain:
+  enabled: false
+  timeZone: Asia/Singapore
+  jobs:
+    nightly:
+      schedule: "0 3 * * *"
+      mode: nightly
+      activeDeadlineSeconds: 3600
+      resources:
+        requests: { cpu: 500m, memory: 2Gi }
+        limits: { memory: 3Gi } # measured peak 1.93 GB (5-week walk-forward run)
+    requests:
+      schedule: "*/10 * * * *"
+      mode: requests
+      activeDeadlineSeconds: 3600
+      resources:
+        requests: { cpu: 20m, memory: 128Mi }
+        limits: { memory: 3Gi }
+  tmpSize: 512Mi # the unpacked base dataset + the trainer's scratch
+  # false = log only: runs still train, score and log, the live model stays (the private repo's nightly notes).
+  # Default false (any new environment, prod included, starts log-only until the owner has seen a staging run).
+  autoPromote: false

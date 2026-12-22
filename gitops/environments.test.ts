@@ -416,6 +416,45 @@ describe('zinc config checksum (both envs)', () => {
   });
 });
 
+// Rollout safety (2026-12-21: a zinc rollout left zero ready endpoints, argon showed "fetch failed"). A rollout
+// must keep the old pod until the new one has been stable, in BOTH envs.
+describe('rollout safety (both envs)', () => {
+  const zincApi = (rel: string) => (Bun.YAML.parse(read(rel)) as any).api;
+  test('zinc api: surge-not-shrink, 30 s of consecutive readiness passes, tolerant timeouts', () => {
+    const api = zincApi('gitops/nitrite/values/zinc.yaml');
+    expect(api.rollingUpdate).toEqual({ maxSurge: 1, maxUnavailable: 0 });
+    const r = api.readinessProbe;
+    expect(r.periodSeconds * r.successThreshold).toBeGreaterThanOrEqual(30); // = minReadySeconds 30
+    expect(r.timeoutSeconds).toBeGreaterThanOrEqual(10);
+    expect(r.periodSeconds * r.failureThreshold).toBeGreaterThanOrEqual(30);
+    expect(api.livenessProbe.timeoutSeconds).toBeGreaterThanOrEqual(10);
+    expect(api.livenessProbe.initialDelaySeconds).toBeGreaterThanOrEqual(90); // no startupProbe in the zinc chart
+    expect(api.replicaCount).toBe(1);
+  });
+  test('staging inherits the zinc probes (it must not override them back)', () => {
+    const api = zincApi('gitops/nitrite-staging/values/zinc.yaml');
+    expect(api.readinessProbe).toBeUndefined();
+    expect(api.livenessProbe).toBeUndefined();
+    expect(api.rollingUpdate).toBeUndefined();
+  });
+  test('argon chart: minReadySeconds, maxUnavailable 0, startupProbe, 5 s probe timeouts', () => {
+    const v = Bun.YAML.parse(read('gitops/charts/argon/values.yaml')) as any;
+    expect(v.minReadySeconds).toBeGreaterThanOrEqual(30);
+    expect(v.rollingUpdate.maxUnavailable).toBe(0);
+    expect(v.rollingUpdate.maxSurge).toBeGreaterThanOrEqual(1);
+    expect(v.startupProbe.periodSeconds * v.startupProbe.failureThreshold).toBeGreaterThanOrEqual(120);
+    expect(v.readinessProbe.timeoutSeconds).toBeGreaterThanOrEqual(5);
+    expect(v.livenessProbe.timeoutSeconds).toBeGreaterThanOrEqual(5);
+    const tpl = read('gitops/charts/argon/templates/deployment.yaml');
+    for (const k of ['minReadySeconds:', 'startupProbe:', 'maxUnavailable:', 'timeoutSeconds:']) expect(tpl).toContain(k);
+    for (const env of ['gitops/nitrite', 'gitops/nitrite-staging']) {
+      const o = Bun.YAML.parse(read(env + '/values/argon.yaml')) as any;
+      expect(o.minReadySeconds).toBeUndefined(); // both envs take the chart default
+      expect(o.rollingUpdate).toBeUndefined();
+    }
+  });
+});
+
 // ---------------- rendered output (RENDER_DIR) ----------------
 const R = process.env.RENDER_DIR;
 const rendered = (env: 'prod' | 'staging') =>
@@ -433,6 +472,27 @@ describe.skipIf(!R || !existsSync(join(R ?? '', 'staging')))('rendered envs', ()
       const hosts = text.replace(/name: TEST_ACCOUNT_DOMAIN\n\s+value: "?snatcherseal\.com"?\n/g, '');
       expect({ app, hit: hosts.match(PROD_HOST)?.[0] }).toEqual({ app, hit: undefined });
       for (const re of PROD_REFS) expect({ app, hit: text.match(re)?.[0] }).toEqual({ app, hit: undefined });
+    }
+  });
+
+  test('rollout safety renders in both envs: zinc-api + argon never drop below the ready pod', () => {
+    for (const env of ['prod', 'staging'] as const) {
+      const deps = rendered(env)
+        .flatMap((r) => docsOf(r.text))
+        .filter((d: any) => d?.kind === 'Deployment' && ['zinc-api', 'nitrite-argon'].includes(d.metadata.name));
+      expect(deps.map((d: any) => d.metadata.name).sort()).toEqual(['nitrite-argon', 'zinc-api']);
+      for (const d of deps as any[]) {
+        expect({ env, n: d.metadata.name, s: d.spec.strategy.rollingUpdate }).toEqual({ env, n: d.metadata.name, s: { maxSurge: 1, maxUnavailable: 0 } });
+        const c = d.spec.template.spec.containers[0];
+        expect(c.readinessProbe.timeoutSeconds).toBeGreaterThanOrEqual(5);
+        if (d.metadata.name === 'zinc-api') {
+          expect(c.readinessProbe.successThreshold * c.readinessProbe.periodSeconds).toBeGreaterThanOrEqual(30);
+          expect(c.livenessProbe.timeoutSeconds).toBeGreaterThanOrEqual(10);
+        } else {
+          expect(d.spec.minReadySeconds).toBeGreaterThanOrEqual(30);
+          expect(c.startupProbe).toBeDefined();
+        }
+      }
     }
   });
 
@@ -944,9 +1004,13 @@ describe.skipIf(!R || !existsSync(join(R ?? '', 'staging')))('rendered envs', ()
       );
     const p = ids('prod');
     const s = ids('staging');
-    // quote: the internal quote service (its app + its read-only DB role password), staging only
+    // quote: the internal quote service (its app, its read-only DB role password, its private model store and the
+    // retrain CronJobs), staging only
     expect([...s].filter((x) => !p.has(x)).sort()).toEqual([
+      'Cluster/quote-store',
       'ConfigMap/quote-known-hosts',
+      'CronJob/quote-retrain-nightly',
+      'CronJob/quote-retrain-requests',
       'Deployment/quote',
       'ExternalSecret/quote',
       'ExternalSecret/quote-deploy-key',
@@ -1047,6 +1111,21 @@ describe('quote service (staging only)', () => {
       Bun.spawnSync(['helm', 'template', 'quote', join(root, 'gitops/charts/quote'), '--set', 'source.repo=git@github.com:x/y.git', '--set', `source.commit=${commit}`], { stdout: 'pipe', stderr: 'pipe' });
     for (const bad of ['main', 'v1.0.0', 'f8e0ff5', 'F8E0FF5B16B6101E5905F72FBF6753414F50C21F']) expect({ bad, code: helm(bad).exitCode }).not.toEqual({ bad, code: 0 });
     expect(helm('0123456789abcdef0123456789abcdef01234567').exitCode).toBe(0);
+  });
+
+  test('the retrain CronJobs refuse to render without the model store; both are off by default', () => {
+    const helm = (...set: string[]) =>
+      Bun.spawnSync(['helm', 'template', 'quote', join(root, 'gitops/charts/quote'), '--set', 'source.repo=git@github.com:x/y.git', '--set', 'source.commit=0123456789abcdef0123456789abcdef01234567', ...set.flatMap((s) => ['--set', s])], { stdout: 'pipe', stderr: 'pipe' });
+    const bad = helm('retrain.enabled=true');
+    expect(bad.exitCode).not.toBe(0);
+    expect(bad.stderr.toString()).toContain('retrain.enabled needs store.enabled');
+    // any environment that enables the loop without saying otherwise is log-only
+    const on = helm('store.enabled=true', 'retrain.enabled=true').stdout.toString();
+    expect(on).toContain('name: RETRAIN_AUTO_PROMOTE, value: "false"');
+    const off = helm().stdout.toString();
+    expect(off).not.toContain('kind: CronJob');
+    expect(off).not.toContain('kind: Cluster');
+    expect(off).not.toContain('STORE_DB_URL');
   });
 });
 
@@ -1376,7 +1455,7 @@ describe.skipIf(!R || !existsSync(join(R ?? '', 'staging')))('rendered: quote se
     const r = roles[0];
     expect({ name: r.name, login: r.login, inRoles: r.inRoles, su: r.superuser, db: r.createdb, cr: r.createrole, rep: r.replication, rls: r.bypassrls, pw: r.passwordSecret })
       .toEqual({ name: 'quote_ro', login: true, inRoles: ['pg_read_all_data'], su: false, db: false, cr: false, rep: false, rls: false, pw: { name: 'quote-maindb-role' } });
-    expect(r.connectionLimit).toBeLessThanOrEqual(5);
+    expect(r.connectionLimit).toBe(10); // service pool 4 x 2 (rolling update) + 2 retrain ticks
     expect(cluster.spec.instances).toBe(1); // -ro has no endpoints with one instance; revisit the URL if a standby is added
     const pdb = docsIn('prod', 'nitrite-data').find((d) => d.kind === 'Cluster' && d.metadata.name === 'zinc-maindb');
     expect(pdb.spec.managed).toBeUndefined();
@@ -1399,6 +1478,57 @@ describe.skipIf(!R || !existsSync(join(R ?? '', 'staging')))('rendered: quote se
     expect([...c.args[0].matchAll(/GRANT (\w+)/g)].map((m) => m[1])).toEqual(['CONNECT']);
   });
 
+  test('only the Deployment pods match the quote Service selector (never the store, the retrain or the grant Jobs)', () => {
+    const svc = quote().find((d) => d.kind === 'Service' && d.metadata.name === 'quote');
+    const sel = Object.entries(svc.spec.selector as Record<string, string>);
+    const matches = (labels: Record<string, string> | undefined) => sel.every(([k, v]) => labels?.[k] === v);
+    const podLabels = quote().flatMap((d) => {
+      if (d.kind === 'Deployment' || d.kind === 'Job') return [{ who: `${d.kind}/${d.metadata.name}`, labels: d.spec.template.metadata.labels }];
+      if (d.kind === 'CronJob') return [{ who: `CronJob/${d.metadata.name}`, labels: d.spec.jobTemplate.spec.template.metadata.labels }];
+      if (d.kind === 'Cluster') return [{ who: `Cluster/${d.metadata.name}`, labels: d.spec.inheritedMetadata?.labels }];
+      return [];
+    });
+    expect(podLabels.filter((p) => matches(p.labels)).map((p) => p.who)).toEqual(['Deployment/quote']);
+  });
+
+  test('retrain loop: a tiny private store, a 03:00 SGT nightly CronJob and a 10-minute requests poller, no API token', () => {
+    const store = quote().find((d) => d.kind === 'Cluster' && d.metadata.name === 'quote-store');
+    expect(store.spec.instances).toBe(1);
+    expect(store.spec.storage).toEqual({ size: '1Gi', storageClass: 'gp3' });
+    expect(store.spec.bootstrap.initdb).toEqual({ database: 'oracle', owner: 'oracle' });
+    expect(store.spec.managed).toBeUndefined(); // no extra roles: only the CNPG owner of its own database
+    expect(store.metadata.annotations['argocd.argoproj.io/sync-options']).toBe('Prune=false,Delete=false');
+    // the service follows the store's live pointer
+    const env = deploy().spec.template.spec.containers[0].env;
+    expect(env.find((e: any) => e.name === 'STORE_DB_URL').valueFrom).toEqual({ secretKeyRef: { name: 'quote-store-app', key: 'uri' } });
+    const jobs = Object.fromEntries(quote().filter((d) => d.kind === 'CronJob').map((d) => [d.metadata.name, d]));
+    expect(Object.keys(jobs).sort()).toEqual(['quote-retrain-nightly', 'quote-retrain-requests']);
+    expect([jobs['quote-retrain-nightly'].spec.schedule, jobs['quote-retrain-requests'].spec.schedule]).toEqual(['0 3 * * *', '*/10 * * * *']);
+    const commit = (Bun.YAML.parse(read('gitops/nitrite-staging/values/quote.yaml')) as any).source.commit;
+    for (const [name, cj] of Object.entries(jobs) as [string, any][]) {
+      expect({ name, tz: cj.spec.timeZone, cp: cj.spec.concurrencyPolicy, backoff: cj.spec.jobTemplate.spec.backoffLimit })
+        .toEqual({ name, tz: 'Asia/Singapore', cp: 'Forbid', backoff: 0 });
+      expect(cj.spec.jobTemplate.spec.activeDeadlineSeconds).toBeLessThanOrEqual(3600);
+      const spec = cj.spec.jobTemplate.spec.template.spec;
+      expect({ name, token: spec.automountServiceAccountToken, sa: spec.serviceAccountName, nonRoot: spec.securityContext.runAsNonRoot }).toEqual({ name, token: false, sa: undefined, nonRoot: true });
+      const [init] = spec.initContainers;
+      const [main] = spec.containers;
+      expect(init.env.find((e: any) => e.name === 'COMMIT').value).toBe(commit); // same pinned commit as the service
+      expect(init.volumeMounts.map((m: any) => m.name)).toContain('deploy-key');
+      expect(main.volumeMounts.map((m: any) => m.name)).not.toContain('deploy-key');
+      expect(main.command).toEqual(['bun', 'run', '/app/src/ops/cli.ts', 'tick', name.endsWith('nightly') ? 'nightly' : 'requests']);
+      expect(main.envFrom).toBeUndefined(); // never the service's whole Secret (its API token)
+      expect(main.env.find((e: any) => e.name === 'ZINC_DB_URL').valueFrom).toEqual({ secretKeyRef: { name: 'quote', key: 'ZINC_DB_URL' } });
+      expect(JSON.stringify(main.env)).not.toContain('QUOTE_TOKEN');
+      expect(main.env.find((e: any) => e.name === 'STORE_DB_URL').valueFrom).toEqual({ secretKeyRef: { name: 'quote-store-app', key: 'uri' } });
+      for (const c of [init, main]) expect({ name, c: c.name, ro: c.securityContext.readOnlyRootFilesystem, esc: c.securityContext.allowPrivilegeEscalation }).toEqual({ name, c: c.name, ro: true, esc: false });
+      // cost: every pod has a memory ceiling; the poller reserves almost nothing while idle
+      expect(main.resources.limits.memory).toBe('3Gi');
+      expect(main.env.find((e: any) => e.name === 'RETRAIN_AUTO_PROMOTE').value).toBe('true');
+    }
+    expect(jobs['quote-retrain-requests'].spec.jobTemplate.spec.template.spec.containers[0].resources.requests).toEqual({ cpu: '20m', memory: '128Mi' });
+  });
+
   test('zinc (staging): Guarantee Mode Shadow, QuoteUrl = the quote Service; token from the shared parameter', () => {
     const z = docsIn('staging', 'nitrite-staging-zinc');
     const settings = z
@@ -1414,5 +1544,40 @@ describe.skipIf(!R || !existsSync(join(R ?? '', 'staging')))('rendered: quote se
     }
     const es = z.find((d) => d.kind === 'ExternalSecret' && d.metadata.name === 'zinc');
     expect(es.spec.data).toContainEqual({ secretKey: 'ATOMI_Guarantee__QuoteToken', remoteRef: { key: 'quote/QUOTE_TOKEN' } });
+  });
+
+  // Cold start (2026-12-21): staging first, prod unchanged until the owner's prod batch.
+  test('zinc-api cold start: CPU limit 2 + no OTel console exporter in both envs', () => {
+    const api = (env: 'prod' | 'staging') =>
+      docsIn(env, env === 'prod' ? 'nitrite-zinc' : 'nitrite-staging-zinc').find((d) => d.kind === 'Deployment' && d.metadata.name === 'zinc-api');
+    const consoleExporter = (env: 'prod' | 'staging') =>
+      docsIn(env, env === 'prod' ? 'nitrite-zinc' : 'nitrite-staging-zinc')
+        .filter((d) => d.kind === 'ConfigMap' && d.metadata.name === 'zinc-api-config')
+        .flatMap((d) => Object.values(d.data ?? {}).map((v) => (Bun.YAML.parse(String(v)) as any)?.Logs?.Exporter?.Console?.Enabled))
+        .filter((v) => v !== undefined);
+    const res = (env: 'prod' | 'staging') => api(env).spec.template.spec.containers[0].resources;
+    expect(res('staging')).toEqual({ limits: { cpu: '2', memory: '1Gi' }, requests: { cpu: '200m', memory: '384Mi' } });
+    expect(res('prod')).toEqual({ limits: { cpu: '2', memory: '1Gi' }, requests: { cpu: '200m', memory: '384Mi' } });
+    expect(consoleExporter('staging').length).toBeGreaterThan(0);
+    expect(new Set(consoleExporter('staging'))).toEqual(new Set([false]));
+    expect(consoleExporter('prod').length).toBeGreaterThan(0);
+    expect(new Set(consoleExporter('prod'))).toEqual(new Set([false]));
+  });
+});
+
+// Cold start (2026-12-22): thread-pool starvation at start-up, not a network fault. Base (prod) + inherited by staging.
+describe('zinc thread-pool floor (both envs)', () => {
+  const ops = () => {
+    const k = Bun.YAML.parse(read('gitops/nitrite-staging/secrets/zinc/kustomization.yaml')) as any;
+    const p = k.patches.find((x: any) => x.target.name === 'zinc' && x.target.kind === 'ExternalSecret').patch;
+    return Bun.YAML.parse(p) as { op: string; path: string; value: any }[];
+  };
+  test('base pins DOTNET_ThreadPool_ForceMinWorkerThreads to hex 0x20 (32); staging inherits it unchanged', () => {
+    const base = find('gitops/nitrite/secrets/zinc/externalsecret.yaml', 'ExternalSecret', 'zinc');
+    const v = base.spec.target.template.data.DOTNET_ThreadPool_ForceMinWorkerThreads;
+    expect(v).toBe('0x20');
+    // CLRConfig parses this DWORD as hex; a bare "32" would mean 50. Keep the 0x prefix explicit.
+    expect(Number.parseInt(v, 16)).toBe(32);
+    expect(ops().some((o) => o.path.endsWith('ForceMinWorkerThreads'))).toBe(false);
   });
 });
