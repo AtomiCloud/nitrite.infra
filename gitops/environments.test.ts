@@ -433,10 +433,12 @@ describe('rollout safety (both envs)', () => {
     expect(api.livenessProbe.initialDelaySeconds).toBeGreaterThanOrEqual(90); // no startupProbe in the zinc chart
     expect(api.replicaCount).toBe(1);
   });
-  test('staging inherits the zinc probes (it must not override them back)', () => {
+  test('staging (first): chart minReadySeconds 60 + startupProbe replace the readiness/liveness workarounds', () => {
     const api = zincApi('gitops/nitrite-staging/values/zinc.yaml');
-    expect(api.readinessProbe).toBeUndefined();
-    expect(api.livenessProbe).toBeUndefined();
+    expect(api.minReadySeconds).toBe(60);
+    expect(api.readinessProbe).toEqual({ successThreshold: 1 }); // everything else inherited from the base
+    expect(api.livenessProbe).toEqual({ initialDelaySeconds: 5 }); // chart default; the startupProbe covers the boot
+    expect(api.startupProbe).toBeUndefined(); // chart default (/health/live, 5 s x 36, 10 s timeout)
     expect(api.rollingUpdate).toBeUndefined();
   });
   test('argon chart: minReadySeconds, maxUnavailable 0, startupProbe, 5 s probe timeouts', () => {
@@ -488,8 +490,17 @@ describe.skipIf(!R || !existsSync(join(R ?? '', 'staging')))('rendered envs', ()
         const c = d.spec.template.spec.containers[0];
         expect(c.readinessProbe.timeoutSeconds).toBeGreaterThanOrEqual(5);
         if (d.metadata.name === 'zinc-api') {
-          expect(c.readinessProbe.successThreshold * c.readinessProbe.periodSeconds).toBeGreaterThanOrEqual(30);
+          // the new pod must stay Ready for 30+ s before the old one goes: consecutive passes (prod) or minReadySeconds (staging)
+          expect(Math.max(c.readinessProbe.successThreshold * c.readinessProbe.periodSeconds, d.spec.minReadySeconds ?? 0)).toBeGreaterThanOrEqual(30);
           expect(c.livenessProbe.timeoutSeconds).toBeGreaterThanOrEqual(10);
+          if (env === 'staging') {
+            expect(d.spec.minReadySeconds).toBe(60);
+            expect(c.readinessProbe.successThreshold).toBe(1);
+            expect(c.livenessProbe.initialDelaySeconds).toBeLessThan(90);
+            expect(c.startupProbe.httpGet.path).toBe('/health/live');
+            expect(c.startupProbe.periodSeconds * c.startupProbe.failureThreshold).toBeGreaterThanOrEqual(120);
+            expect(c.startupProbe.timeoutSeconds).toBeGreaterThanOrEqual(10);
+          }
         } else {
           expect(d.spec.minReadySeconds).toBeGreaterThanOrEqual(30);
           expect(c.startupProbe).toBeDefined();
