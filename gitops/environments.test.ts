@@ -1563,3 +1563,19 @@ describe.skipIf(!R || !existsSync(join(R ?? '', 'staging')))('rendered: quote se
     expect(new Set(consoleExporter('prod'))).toEqual(new Set([true]));
   });
 });
+
+// Cold start (2026-12-22): thread-pool starvation at start-up, not a network fault. Staging first.
+describe('zinc thread-pool floor (staging only)', () => {
+  const ops = () => {
+    const k = Bun.YAML.parse(read('gitops/nitrite-staging/secrets/zinc/kustomization.yaml')) as any;
+    const p = k.patches.find((x: any) => x.target.name === 'zinc' && x.target.kind === 'ExternalSecret').patch;
+    return Bun.YAML.parse(p) as { op: string; path: string; value: any }[];
+  };
+  test('staging pins DOTNET_ThreadPool_ForceMinWorkerThreads to hex 0x20 (32); prod base has none', () => {
+    expect(ops()).toContainEqual({ op: 'add', path: '/spec/target/template/data/DOTNET_ThreadPool_ForceMinWorkerThreads', value: '0x20' });
+    const base = find('gitops/nitrite/secrets/zinc/externalsecret.yaml', 'ExternalSecret', 'zinc');
+    expect(Object.keys(base.spec.target.template.data)).not.toContain('DOTNET_ThreadPool_ForceMinWorkerThreads');
+    // CLRConfig parses this DWORD as hex; a bare "32" would mean 50. Keep the 0x prefix explicit.
+    expect(Number.parseInt(ops().find((o) => o.path.endsWith('ForceMinWorkerThreads'))!.value, 16)).toBe(32);
+  });
+});
