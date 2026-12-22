@@ -1547,7 +1547,7 @@ describe.skipIf(!R || !existsSync(join(R ?? '', 'staging')))('rendered: quote se
   });
 
   // Cold start (2026-12-21): staging first, prod unchanged until the owner's prod batch.
-  test('zinc-api cold start: staging CPU limit 2 + no OTel console exporter; prod unchanged', () => {
+  test('zinc-api cold start: CPU limit 2 + no OTel console exporter in both envs', () => {
     const api = (env: 'prod' | 'staging') =>
       docsIn(env, env === 'prod' ? 'nitrite-zinc' : 'nitrite-staging-zinc').find((d) => d.kind === 'Deployment' && d.metadata.name === 'zinc-api');
     const consoleExporter = (env: 'prod' | 'staging') =>
@@ -1557,25 +1557,27 @@ describe.skipIf(!R || !existsSync(join(R ?? '', 'staging')))('rendered: quote se
         .filter((v) => v !== undefined);
     const res = (env: 'prod' | 'staging') => api(env).spec.template.spec.containers[0].resources;
     expect(res('staging')).toEqual({ limits: { cpu: '2', memory: '1Gi' }, requests: { cpu: '200m', memory: '384Mi' } });
-    expect(res('prod')).toEqual({ limits: { cpu: '1', memory: '1Gi' }, requests: { cpu: '200m', memory: '384Mi' } });
+    expect(res('prod')).toEqual({ limits: { cpu: '2', memory: '1Gi' }, requests: { cpu: '200m', memory: '384Mi' } });
     expect(consoleExporter('staging').length).toBeGreaterThan(0);
     expect(new Set(consoleExporter('staging'))).toEqual(new Set([false]));
-    expect(new Set(consoleExporter('prod'))).toEqual(new Set([true]));
+    expect(consoleExporter('prod').length).toBeGreaterThan(0);
+    expect(new Set(consoleExporter('prod'))).toEqual(new Set([false]));
   });
 });
 
-// Cold start (2026-12-22): thread-pool starvation at start-up, not a network fault. Staging first.
-describe('zinc thread-pool floor (staging only)', () => {
+// Cold start (2026-12-22): thread-pool starvation at start-up, not a network fault. Base (prod) + inherited by staging.
+describe('zinc thread-pool floor (both envs)', () => {
   const ops = () => {
     const k = Bun.YAML.parse(read('gitops/nitrite-staging/secrets/zinc/kustomization.yaml')) as any;
     const p = k.patches.find((x: any) => x.target.name === 'zinc' && x.target.kind === 'ExternalSecret').patch;
     return Bun.YAML.parse(p) as { op: string; path: string; value: any }[];
   };
-  test('staging pins DOTNET_ThreadPool_ForceMinWorkerThreads to hex 0x20 (32); prod base has none', () => {
-    expect(ops()).toContainEqual({ op: 'add', path: '/spec/target/template/data/DOTNET_ThreadPool_ForceMinWorkerThreads', value: '0x20' });
+  test('base pins DOTNET_ThreadPool_ForceMinWorkerThreads to hex 0x20 (32); staging inherits it unchanged', () => {
     const base = find('gitops/nitrite/secrets/zinc/externalsecret.yaml', 'ExternalSecret', 'zinc');
-    expect(Object.keys(base.spec.target.template.data)).not.toContain('DOTNET_ThreadPool_ForceMinWorkerThreads');
+    const v = base.spec.target.template.data.DOTNET_ThreadPool_ForceMinWorkerThreads;
+    expect(v).toBe('0x20');
     // CLRConfig parses this DWORD as hex; a bare "32" would mean 50. Keep the 0x prefix explicit.
-    expect(Number.parseInt(ops().find((o) => o.path.endsWith('ForceMinWorkerThreads'))!.value, 16)).toBe(32);
+    expect(Number.parseInt(v, 16)).toBe(32);
+    expect(ops().some((o) => o.path.endsWith('ForceMinWorkerThreads'))).toBe(false);
   });
 });

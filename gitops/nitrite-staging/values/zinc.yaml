@@ -78,13 +78,6 @@ appSettings: &settings
   Guarantee:
     Mode: Shadow
     QuoteUrl: http://quote.nitrite-staging.svc.cluster.local:8080
-  # Cold start (2026-12-21, staging first): the OpenTelemetry console exporter printed every log record as a
-  # ~40-line block NEXT TO the default .NET console logger, which already writes the same record as 1-3 lines
-  # (~500 stdout lines/s even idle; most of a starting pod's CPU went to it). stdout keeps the compact lines;
-  # nothing reads the exporter blocks (no collector on this cluster, Otlp stays off).
-  Logs:
-    Exporter:
-      Console: { Enabled: false }
 
 api:
   appSettings: *settings
@@ -94,13 +87,6 @@ api:
   # chart is a Job, so it has no such value.
   configChecksum:
     enabled: true
-  # Cold start (2026-12-21, staging first): CPU limit 1 -> 2 (the whole node: t3a.medium, 2 vCPU), the
-  # request stays 200m from the base. A 1-CPU limit throttled the JIT + warm-up burst (CFS quota) and made .NET
-  # size itself for 1 core (ProcessorCount 1: one GC heap, a tiny thread pool), so a new pod answered in > 5 s
-  # for ~40 s after Ready. Raised, not removed: a Helm null does not delete the base file's limits.cpu here (it
-  # renders "cpu: null"). The scheduler still places by the request; memory keeps its 1Gi limit.
-  resources:
-    limits: { cpu: "2", memory: 1Gi }
   image:
     tag: 1.97.1 # image-tag:zinc (scripts/set-image-tags --env staging)
   ingress:

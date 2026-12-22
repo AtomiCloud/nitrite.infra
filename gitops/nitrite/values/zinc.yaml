@@ -54,9 +54,12 @@ appSettings: &appSettings
     # Support email, logo URL and legal entity stay placeholders until the
     # owner supplies them (Notification is off anyway).
   # No collector on this cluster yet: log to stdout, no OTLP export.
+  # Cold start (staging 2026-12-21, prod 2026-12-22): the OpenTelemetry console exporter printed every log
+  # record as a ~40-line block NEXT TO the default .NET console logger, which already writes the same record as
+  # 1-3 lines (~500 stdout lines/s even idle). stdout keeps the compact lines; nothing reads the exporter blocks.
   Logs:
     Exporter:
-      Console: { Enabled: true }
+      Console: { Enabled: false }
       Otlp: { Enabled: false }
   Trace:
     Exporter:
@@ -225,7 +228,10 @@ api:
   terminationGracePeriodSeconds: 35
   resources:
     requests: { cpu: 200m, memory: 384Mi }
-    limits: { cpu: "1", memory: 1Gi }
+    # Cold start (staging 2026-12-21, prod 2026-12-22): CPU limit 1 -> 2 (the whole t3a.medium node). A 1-CPU
+    # limit throttled the JIT + warm-up burst and made .NET size itself for 1 core. The scheduler still places by
+    # the 200m request. Raised, not removed: a Helm null would not delete it in an overlay.
+    limits: { cpu: "2", memory: 1Gi }
   configMountPath: /app/Config
   service:
     type: ClusterIP
