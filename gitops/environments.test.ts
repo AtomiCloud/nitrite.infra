@@ -1478,6 +1478,19 @@ describe.skipIf(!R || !existsSync(join(R ?? '', 'staging')))('rendered: quote se
     expect([...c.args[0].matchAll(/GRANT (\w+)/g)].map((m) => m[1])).toEqual(['CONNECT']);
   });
 
+  test('only the Deployment pods match the quote Service selector (never the store, the retrain or the grant Jobs)', () => {
+    const svc = quote().find((d) => d.kind === 'Service' && d.metadata.name === 'quote');
+    const sel = Object.entries(svc.spec.selector as Record<string, string>);
+    const matches = (labels: Record<string, string> | undefined) => sel.every(([k, v]) => labels?.[k] === v);
+    const podLabels = quote().flatMap((d) => {
+      if (d.kind === 'Deployment' || d.kind === 'Job') return [{ who: `${d.kind}/${d.metadata.name}`, labels: d.spec.template.metadata.labels }];
+      if (d.kind === 'CronJob') return [{ who: `CronJob/${d.metadata.name}`, labels: d.spec.jobTemplate.spec.template.metadata.labels }];
+      if (d.kind === 'Cluster') return [{ who: `Cluster/${d.metadata.name}`, labels: d.spec.inheritedMetadata?.labels }];
+      return [];
+    });
+    expect(podLabels.filter((p) => matches(p.labels)).map((p) => p.who)).toEqual(['Deployment/quote']);
+  });
+
   test('retrain loop: a tiny private store, a 03:00 SGT nightly CronJob and a 10-minute requests poller, no API token', () => {
     const store = quote().find((d) => d.kind === 'Cluster' && d.metadata.name === 'quote-store');
     expect(store.spec.instances).toBe(1);

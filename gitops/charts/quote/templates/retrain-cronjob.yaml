@@ -7,7 +7,7 @@ apiVersion: batch/v1
 kind: CronJob
 metadata:
   name: {{ include "quote.name" $ }}-retrain-{{ $key }}
-  labels: {{- include "quote.labels" $ | nindent 4 }}
+  labels: {{- include "quote.partLabels" (list $ "retrain") | nindent 4 }}
 spec:
   schedule: {{ $job.schedule | quote }}
   timeZone: {{ $.Values.retrain.timeZone | quote }}
@@ -17,15 +17,14 @@ spec:
   failedJobsHistoryLimit: 2
   jobTemplate:
     metadata:
-      labels: {{- include "quote.labels" $ | nindent 8 }}
+      labels: {{- include "quote.partLabels" (list $ "retrain") | nindent 8 }}
     spec:
       backoffLimit: 0
       activeDeadlineSeconds: {{ $job.activeDeadlineSeconds }}
       ttlSecondsAfterFinished: 86400
       template:
         metadata:
-          labels: {{- include "quote.labels" $ | nindent 12 }}
-            app.kubernetes.io/component: retrain
+          labels: {{- include "quote.partLabels" (list $ "retrain") | nindent 12 }}
         spec:
           restartPolicy: Never
           automountServiceAccountToken: false # it never calls the Kubernetes API

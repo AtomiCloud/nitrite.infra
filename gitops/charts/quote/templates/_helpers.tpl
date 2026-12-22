@@ -91,3 +91,16 @@ app.kubernetes.io/managed-by: {{ .Release.Service }}
 - name: known-hosts
   configMap: { name: {{ include "quote.name" . }}-known-hosts }
 {{- end }}
+
+{{/* Labels for the store and the retrain Jobs: the LPSM labels with their own name, and NEVER the Service's
+     selector labels (a pod carrying app.kubernetes.io/name=quote + instance would receive the Service's traffic). */}}
+{{- define "quote.partLabels" -}}
+{{- $root := index . 0 -}}{{- $part := index . 1 -}}
+app.kubernetes.io/name: {{ printf "%s-%s" (include "quote.name" $root) $part }}
+app.kubernetes.io/part-of: {{ include "quote.name" $root }}
+{{- range $k := list "landscape" "platform" "service" }}
+durian.cloud/{{ $k }}: {{ required (printf "serviceTree.%s is required" $k) (get $root.Values.serviceTree $k) | quote }}
+{{- end }}
+durian.cloud/module: {{ $part | quote }}
+app.kubernetes.io/managed-by: {{ $root.Release.Service }}
+{{- end }}
