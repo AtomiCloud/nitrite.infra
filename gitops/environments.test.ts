@@ -1545,4 +1545,21 @@ describe.skipIf(!R || !existsSync(join(R ?? '', 'staging')))('rendered: quote se
     const es = z.find((d) => d.kind === 'ExternalSecret' && d.metadata.name === 'zinc');
     expect(es.spec.data).toContainEqual({ secretKey: 'ATOMI_Guarantee__QuoteToken', remoteRef: { key: 'quote/QUOTE_TOKEN' } });
   });
+
+  // Cold start (2026-12-21): staging first, prod unchanged until the owner's prod batch.
+  test('zinc-api cold start: staging CPU limit 2 + no OTel console exporter; prod unchanged', () => {
+    const api = (env: 'prod' | 'staging') =>
+      docsIn(env, env === 'prod' ? 'nitrite-zinc' : 'nitrite-staging-zinc').find((d) => d.kind === 'Deployment' && d.metadata.name === 'zinc-api');
+    const consoleExporter = (env: 'prod' | 'staging') =>
+      docsIn(env, env === 'prod' ? 'nitrite-zinc' : 'nitrite-staging-zinc')
+        .filter((d) => d.kind === 'ConfigMap' && d.metadata.name === 'zinc-api-config')
+        .flatMap((d) => Object.values(d.data ?? {}).map((v) => (Bun.YAML.parse(String(v)) as any)?.Logs?.Exporter?.Console?.Enabled))
+        .filter((v) => v !== undefined);
+    const res = (env: 'prod' | 'staging') => api(env).spec.template.spec.containers[0].resources;
+    expect(res('staging')).toEqual({ limits: { cpu: '2', memory: '1Gi' }, requests: { cpu: '200m', memory: '384Mi' } });
+    expect(res('prod')).toEqual({ limits: { cpu: '1', memory: '1Gi' }, requests: { cpu: '200m', memory: '384Mi' } });
+    expect(consoleExporter('staging').length).toBeGreaterThan(0);
+    expect(new Set(consoleExporter('staging'))).toEqual(new Set([false]));
+    expect(new Set(consoleExporter('prod'))).toEqual(new Set([true]));
+  });
 });
