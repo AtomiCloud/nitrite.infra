@@ -697,6 +697,25 @@ describe.skipIf(!R || !existsSync(join(R ?? '', 'staging')))('rendered envs', ()
     for (const env of ['prod', 'staging'] as const) expect(multiSlot(env).MultiSlotEnabled.map(truthy)).toContain(true);
   });
 
+  test('zinc card payment auto-expiry: ON in staging only; prod stays off (chart default false)', () => {
+    const pick = (env: 'prod' | 'staging') =>
+      rendered(env)
+        .filter((r) => r.app.endsWith('-zinc.yaml'))
+        .flatMap((r) => docsOf(r.text))
+        .flatMap((d: any) => {
+          if (d?.kind === 'ConfigMap' && /^zinc-.*-config$/.test(d.metadata.name))
+            return Object.values(d.data ?? {}).map((v) => (Bun.YAML.parse(String(v)) as any)?.Booking?.PaymentRecovery?.AutoExpiryEnabled);
+          // the ES env wins at runtime, so it must not set the flag behind the values file
+          if (d?.kind === 'ExternalSecret' && d.metadata.name === 'zinc')
+            return [d.spec.target.template.data.ATOMI_Booking__PaymentRecovery__AutoExpiryEnabled];
+          return [];
+        })
+        .filter((v) => v !== undefined);
+    expect(pick('staging').length).toBeGreaterThan(0);
+    expect(pick('staging').map(truthy)).toEqual(pick('staging').map(() => true));
+    expect(pick('prod').map(truthy)).toEqual(pick('prod').map(() => false));
+  });
+
   test('tin buyer.slotAware: true in both envs; the buyer itself stays OFF and payEnabled stays false', () => {
     const stg = Bun.YAML.parse(read('gitops/nitrite-staging/values/tin.yaml')) as any;
     const base = Bun.YAML.parse(read('gitops/nitrite/values/tin.yaml')) as any;

@@ -502,6 +502,7 @@ only lets keys that are NOT yet in SSM be minted; every prod key still must come
 | Logical dump (for moves) | `scripts/ss kubectl -n nitrite exec zinc-maindb-1 -c postgres -- pg_dump -Fc -d nitrite-zinc > zinc.dump` (keep it private, never commit) |
 | EKS upgrade | bump `kubernetes_version` one minor at a time, `scripts/tf cluster apply` |
 | Argo CD upgrade | bump `argocd_chart_version` in `terraform/platform/variables.tf`, `scripts/tf platform apply` |
+| Card payment auto-expiry (`Booking:PaymentRecovery:AutoExpiryEnabled`) | ON in staging only, prod OFF. Undo: set it to `false` in `gitops/nitrite-staging/values/zinc.yaml`. While the tin terminator is off nothing cancels the ticket: an expired recovery goes to "cancel unresolved" after 30 min and alerts staff. Prod: only after a real no-charge cancellation is proven with the terminator on |
 | Flip the buy (OWNER ONLY) | in ONE reviewed commit, set BOTH `buyer.enabled: true` and `appSettings.buyer.payEnabled: true` in `values/tin.yaml`, AND remove `ATOMI_BUYER__PAYENABLED` from the `tin` ExternalSecret; push; manual Sync |
 
 ### Add a generated key (e.g. zinc `Pii:ReferenceKey`, zinc PR 36)
