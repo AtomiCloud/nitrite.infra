@@ -34,8 +34,8 @@ Sum of pod requests ≈ 1.85 vCPU / 5.2 GiB (with the prod Postgres standbys, D2
 - Apps (zinc, Logto, argon, 5 tin workers, helium cron + pollee jobs), about 0.9 / 1.5.
 
 Karpenter (Auto Mode) packs these onto about 2 × t3a.large, or 1 × t3a.xlarge,
-which costs the same. The NodePool caps the cluster at 12 vCPU / 48 GiB, so a
-runaway can cost at most ≈ $830/month in nodes.
+which costs the same. The NodePool caps the cluster at 32 vCPU / 128 GiB; what a
+runaway can cost is in "Peak size and the node cap" below.
 
 t3a nodes run in "unlimited" burst mode. If they run above 30% CPU for a long
 time, AWS adds surplus CPU-credit charges. Our load is far below that.
@@ -57,10 +57,36 @@ operators.
 | ACM cert, SSM standard params, IAM, extra ALB rules / LCU | | ≈0 |
 | **Delta** | | **≈ +$2 (packs) to ≈ +$87 (one more node)** |
 
-So the cluster goes from ≈ $327 to ≈ $329–414 / month. The NodePool cap (12 vCPU / 48 GiB)
-is unchanged. To keep staging cheap, lower replicas in `gitops/nitrite-staging/values/*.yaml`
+So the cluster goes from ≈ $327 to ≈ $329–414 / month. Staging runs under
+the same NodePool cap. To keep staging cheap, lower replicas in `gitops/nitrite-staging/values/*.yaml`
 (in git: Argo self-heals a hand scale-down) between test windows; Karpenter then removes an
 emptied node within ~10 min.
+
+## Peak size and the node cap
+
+Checked 2026-12-23: 4 × t3a.medium, before credits ≈ $11.3 a day (≈ $344/month) for the
+whole AWS bill. One t3a.medium costs **$46.27/month**: $34.46 EC2 + $4.13 Auto Mode fee +
+$7.68 for its 80 GiB disk.
+
+| Size | Nodes | vCPU | Nodes, $/month |
+|---|---|---|---|
+| Today | 4 | 8 | 185 |
+| Peak load (3 zinc, 7 reservers, up to 15 watcher pods at once) | 8 | 16 | 370 |
+| Full ticket release (up to 50 watcher pods, 72 h) | 15 | 30 | ≈ $32 extra per release |
+| **NodePool cap** (release + 1 while a node is replaced) | 16 | **32** | 740 if it stays full all month |
+
+Node counts are a packing calculation from pod requests, not a load test. The cap counts
+vCPU, not dollars: Karpenter takes the cheapest type that fits, so t3a.medium in practice.
+Only if it had to fill the cap with the dearest common 2-vCPU type (m5.large) would the
+nodes reach ≈ $1,700/month. Busy t3a nodes can also pay for CPU credits ($0.05 per
+vCPU-hour above the baseline).
+
+What guards it (`terraform/cluster/cost.tf`):
+- **AWS quota:** the account may run 16 on-demand vCPU here, less than the cap. The stack
+  asks AWS for 40. Until AWS approves, real capacity stops at 8 nodes.
+- **Cost alarms:** mail when a day passes $20, or a month passes (or is forecast to pass)
+  $600, both before credits. A big release may trip the daily one; that is expected. The
+  data can be up to about a day late, so the cap is the real stop.
 
 ## Ways to cut (owner's call)
 

@@ -50,9 +50,13 @@ spec:
         - key: karpenter.sh/capacity-type
           operator: In
           values: ["on-demand"]
+  # HARD CAP. Sized for peak (docs/COST.md "Peak size and the node cap"): 15
+  # t3a.medium during a full ticket release + 1 while a node is replaced =
+  # 16 nodes = 32 vCPU. A limit costs nothing until pods ask for nodes. Raise it
+  # together with terraform/cluster/cost.tf (AWS vCPU quota + cost alarms).
   limits:
-    cpu: "12"
-    memory: 48Gi
+    cpu: "32"
+    memory: 128Gi
   disruption:
     consolidationPolicy: WhenEmptyOrUnderutilized
     consolidateAfter: 10m
