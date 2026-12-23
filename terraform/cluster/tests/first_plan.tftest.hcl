@@ -15,7 +15,7 @@ mock_provider "aws" {
     defaults = { names = [] }
   }
   mock_data "aws_servicequotas_service_quota" {
-    defaults = { value = 16 }
+    defaults = { value = 40 }
   }
   mock_data "aws_partition" {
     defaults = { partition = "aws" }
@@ -30,7 +30,6 @@ mock_provider "tls" {}
 
 variables {
   cloudflare_dns_token = "test-token-not-real-0123456789"
-  cost_alarm_emails    = ["alarm@example.test"]
 }
 
 run "first_build_plans" {
@@ -751,34 +750,6 @@ run "rotating_the_quote_deploy_key_takes_the_fresh_key" {
   }
 }
 
-run "cost_alarms_ignore_credits_and_mail_someone" {
-  command = plan
-  variables {
-    allow_new_generated_secrets = true
-  }
-  assert {
-    condition     = alltrue([for b in aws_budgets_budget.cost : b.cost_types[0].include_credit == false && b.cost_types[0].include_refund == false])
-    error_message = "credits pay the bill: a budget that counts them never fires"
-  }
-  assert {
-    condition     = toset([for n in aws_budgets_budget.cost["monthly"].notification : n.notification_type]) == toset(["ACTUAL", "FORECASTED"]) && toset([for n in aws_budgets_budget.cost["daily"].notification : n.notification_type]) == toset(["ACTUAL"])
-    error_message = "monthly alarms on actual + forecast; daily only on actual (AWS has no daily forecast)"
-  }
-  assert {
-    condition     = alltrue(flatten([for b in aws_budgets_budget.cost : [for n in b.notification : toset(n.subscriber_email_addresses) == toset(["alarm@example.test"])]]))
-    error_message = "every alarm mails the configured readers"
-  }
-}
-
-run "cost_alarms_without_a_reader_fail" {
-  command = plan
-  variables {
-    allow_new_generated_secrets = true
-    cost_alarm_emails           = []
-  }
-  expect_failures = [var.cost_alarm_emails]
-}
-
 run "aws_vcpu_quota_too_low_warns" {
   command = plan
   variables {
@@ -786,16 +757,7 @@ run "aws_vcpu_quota_too_low_warns" {
   }
   override_data {
     target = data.aws_servicequotas_service_quota.on_demand_vcpu
-    values = { value = 15 } # one below the NodePool cap of 16
+    values = { value = 31 } # one below the NodePool cap of 32
   }
   expect_failures = [check.on_demand_vcpu_quota]
-}
-
-run "cost_alarm_reader_must_be_an_email" {
-  command = plan
-  variables {
-    allow_new_generated_secrets = true
-    cost_alarm_emails           = ["not-an-email"]
-  }
-  expect_failures = [var.cost_alarm_emails]
 }

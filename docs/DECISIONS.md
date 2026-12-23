@@ -38,7 +38,7 @@ approved DurianCloud design (`ProtoDurian/diene-corpus` origin/main:
   `upgrade_policy = STANDARD`, so the cluster never slides into extended support,
   which costs 6× more.
 - Only the built-in `system` pool is on. All workloads land on one custom
-  NodePool `nitrite`: amd64 on-demand t/m/c, 2–4 vCPU, capped at 16 vCPU / 64 GiB
+  NodePool `nitrite`: amd64 on-demand t/m/c, 2–4 vCPU, capped at 32 vCPU / 128 GiB
   (was 12 / 48; sized for peak in COST.md "Peak size and the node cap").
 - S11 caveat: fixed-IP NLB with EIP allocations under Auto Mode is still
   unproven. We do not need it: an ALB with a DNS name (D6) is enough here.

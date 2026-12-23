@@ -96,9 +96,6 @@ scripts/ss aws sts get-caller-identity     # right account?
 
 ## 2. 💸 Stand it all up
 
-First set `cost_alarm_emails` in the gitignored `terraform/cluster/terraform.tfvars` (who gets
-the cost alarms, `terraform/cluster/cost.tf`). It has no default: the cluster plan stops without it.
-
 ```bash
 scripts/up
 ```
@@ -503,7 +500,7 @@ only lets keys that are NOT yet in SSM be minted; every prod key still must come
 | Flip another fence (OWNER ONLY) | edit the flag in `gitops/nitrite/values/<svc>.yaml` (BOTH envs: staging inherits it unless `gitops/nitrite-staging/values/<svc>.yaml` overrides it), reviewed commit, push, manual Sync for tin |
 | On-demand DB backup | `scripts/ss kubectl cnpg backup zinc-maindb -n nitrite --method plugin --plugin-name barman-cloud.cloudnative-pg.io` |
 | Logical dump (for moves) | `scripts/ss kubectl -n nitrite exec zinc-maindb-1 -c postgres -- pg_dump -Fc -d nitrite-zinc > zinc.dump` (keep it private, never commit) |
-| Node cap, AWS vCPU quota, cost alarms | Cap: `limits` in `gitops/platform/nodes/nodepool.yaml` (GitOps). Alarms: `terraform/cluster/cost.tf`, which also warns in the plan while the live AWS quota is too low. Alarm readers (the owner chooses): `cost_alarm_emails = ["you@example.com"]` in the gitignored `terraform/cluster/terraform.tfvars`, then `scripts/tf cluster apply`. It is required: without it every cluster plan and apply stops. Live quota: `scripts/ss aws service-quotas get-service-quota --region ap-southeast-1 --service-code ec2 --quota-code L-1216C47A --query Quota.Value`. Request state: `scripts/ss aws service-quotas list-requested-service-quota-change-history-by-quota --region ap-southeast-1 --service-code ec2 --quota-code L-1216C47A --query 'RequestedQuotas[].[DesiredValue,Status]'`. Ask for more (OWNER OK first, never while one is open): `scripts/ss aws service-quotas request-service-quota-increase --region ap-southeast-1 --service-code ec2 --quota-code L-1216C47A --desired-value 40`. Only the LIVE quota counts: AWS can refuse, or approve less than asked. Then nothing running breaks: on-demand capacity stops at the live quota (16 vCPU = at most 8 nodes of 2 vCPU) and extra pods wait |
+| Node cap, AWS vCPU quota | Cap: `limits` in `gitops/platform/nodes/nodepool.yaml` (GitOps). The cluster plan warns while the live AWS quota is below the cap (`terraform/cluster/quota.tf`). Live quota: `scripts/ss aws service-quotas get-service-quota --region ap-southeast-1 --service-code ec2 --quota-code L-1216C47A --query Quota.Value`. Request state: `scripts/ss aws service-quotas list-requested-service-quota-change-history-by-quota --region ap-southeast-1 --service-code ec2 --quota-code L-1216C47A --query 'RequestedQuotas[].[DesiredValue,Status]'`. Ask for more (OWNER OK first, never while one is open): `scripts/ss aws service-quotas request-service-quota-increase --region ap-southeast-1 --service-code ec2 --quota-code L-1216C47A --desired-value 40`. Only the LIVE quota counts: AWS can refuse, or approve less than asked. Then nothing running breaks: on-demand capacity stops at the live quota (16 vCPU = at most 8 nodes of 2 vCPU) and extra pods wait |
 | EKS upgrade | bump `kubernetes_version` one minor at a time, `scripts/tf cluster apply` |
 | Argo CD upgrade | bump `argocd_chart_version` in `terraform/platform/variables.tf`, `scripts/tf platform apply` |
 | Flip the buy (OWNER ONLY) | in ONE reviewed commit, set BOTH `buyer.enabled: true` and `appSettings.buyer.payEnabled: true` in `values/tin.yaml`, AND remove `ATOMI_BUYER__PAYENABLED` from the `tin` ExternalSecret; push; manual Sync |
