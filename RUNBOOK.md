@@ -322,10 +322,10 @@ staging cannot show this until the launch swap. Do these checks on the first rea
 
 ```bash
 NS=nitrite # or nitrite-staging after the launch swap
-scripts/ss kubectl -n $NS get pods | grep helium-pollee          # 5 new pods every minute, each runs 2 minutes
+scripts/ss kubectl -n $NS get pods | grep helium-pollee          # up to 5 new pods every minute, each runs 2 minutes
 P=$(scripts/ss kubectl -n $NS get pods -o name | grep helium-pollee | head -1)
 scripts/ss kubectl -n $NS logs $P | grep "total summary"         # after the 2 minutes: totalPolls > 0, totalFails 0
-scripts/ss kubectl -n $NS logs $P | grep -i "certificate\|failed to poll" | head   # must print nothing
+scripts/ss kubectl -n $NS logs $P | grep -i "certificate\|failed to poll\|failed to publish" | head   # must print nothing
 scripts/ss kubectl -n $NS get jobs | grep helium-pollee | head   # finished ones say Complete, not Failed
 scripts/ss kubectl -n $NS top pods | grep helium-pollee          # about 50m CPU and 80Mi for a full pod
 ```
