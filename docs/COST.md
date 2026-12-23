@@ -1,6 +1,6 @@
 # Cost — minimum size, ap-southeast-1, per month (730 h)
 
-**≈ US$327 / month** (≈ $0.45/h; +$1.44 for the prod Postgres standbys (D21) and +$0.10 for a Dragonfly volume the table had missed), paid from the owner's AWS credits.
+**≈ US$317 / month** (≈ $0.43/h; +$1.44 for the prod Postgres standbys (D21) and +$0.10 for a Dragonfly volume the table had missed), paid from the owner's AWS credits.
 
 Prices are on-demand list prices for Asia Pacific (Singapore). EC2 prices were
 read from AWS's public price list on 2026-12-15. The other prices are AWS list
