@@ -1,0 +1,27 @@
+// Dragonfly caches (docs/CACHE-LATENCY.md): one version per env, and never a CPU limit.
+import { expect, test } from 'bun:test';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+
+const render = process.env.RENDER_DIR ?? '.render';
+const caches = (f: string) =>
+  (Bun.YAML.parse(readFileSync(join(import.meta.dir, '..', render, f), 'utf8')) as any[]).filter((d) => d?.kind === 'Dragonfly');
+const envs = { prod: caches('prod/nitrite-data.yaml'), staging: caches('staging/nitrite-staging-data.yaml') };
+
+for (const [env, dfs] of Object.entries(envs)) {
+  test(`${env}: four caches, each with a CPU request and NO CPU limit (a limit pauses the cache mid-burst)`, () => {
+    expect(dfs.map((d) => d.metadata.name).sort()).toEqual(['tin-livecache', 'tin-statecache', 'zinc-maincache', 'zinc-streamcache']);
+    for (const d of dfs) {
+      expect(d.spec.resources.requests.cpu).toMatch(/^\d+m$/);
+      expect(d.spec.resources.limits.cpu).toBeUndefined();
+    }
+  });
+}
+
+test('staging: every cache and its snapshot cleaner run v2.2.1; only tin-livecache asks for 250m', () => {
+  for (const d of envs.staging) {
+    expect(d.spec.image).toBe('docker.dragonflydb.io/dragonflydb/dragonfly:v2.2.1');
+    for (const c of d.spec.additionalContainers ?? []) expect(c.image).toBe(d.spec.image);
+    expect(d.spec.resources.requests.cpu).toBe(d.metadata.name === 'tin-livecache' ? '250m' : '50m');
+  }
+});
