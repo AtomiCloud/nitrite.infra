@@ -65,19 +65,19 @@ emptied node within ~10 min.
 ## Peak size and the node cap
 
 Checked 2026-12-23: 4 × t3a.medium, before credits ≈ $11.3 a day (≈ $344/month) for the
-whole AWS bill. One t3a.medium costs **$46.27/month**: $34.46 EC2 + $4.13 Auto Mode fee +
-$7.68 for its 80 GiB disk.
+whole AWS bill. One t3a.medium costs **$41.47/month**: $34.46 EC2 + $4.13 Auto Mode fee +
+$2.88 for its 30 GiB disk (was $46.27 with Auto Mode's default 80 GiB; nodes use 5–9 GB).
 
 | Size | Nodes | vCPU | Nodes, $/month |
 |---|---|---|---|
-| Today | 4 | 8 | 185 |
-| Peak load | 8 | 16 | 370 |
-| Full ticket release (72 h) | 15 | 30 | ≈ $32 extra per release |
-| **NodePool cap** (release + 1 while a node is replaced) | 16 | **32** | 740 if it stays full all month |
+| Today | 4 | 8 | 166 |
+| Peak load | 8 | 16 | 332 |
+| Full ticket release (72 h) | 15 | 30 | ≈ $29 extra per release |
+| **NodePool cap** (release + 1 while a node is replaced) | 16 | **32** | 664 if it stays full all month |
 
 Node counts are a packing calculation from pod requests, not a load test. The cap counts
 vCPU, not dollars. Karpenter takes the cheapest type that fits, t3a.medium so far; if that
-ran out it may take a dearer one (example: 16 × m5.large ≈ $1,700/month). Busy t3a nodes
+ran out it may take a dearer one (example: 16 × m5.large ≈ $1,600/month). Busy t3a nodes
 also pay for CPU credits ($0.05 per vCPU-hour above the 20% baseline): at most ≈ $934/month
 if all 16 ran at 100% CPU all month.
 

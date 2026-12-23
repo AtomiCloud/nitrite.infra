@@ -1,0 +1,29 @@
+# Node settings for our NodePool (nodepool.yaml). A copy of Auto Mode's built-in "default"
+# NodeClass (checked live 2026-12-23) with ONE change: a 30 GiB disk instead of
+# 80. Nodes use 5-9 GB; 80 GiB costs $7.68 per node per month, 30 GiB $2.88.
+# Subnets and the security group are found by tag (their ids stay out of this
+# public repo). The node role already has the EC2 access entry with
+# AmazonEKSAutoNodePolicy: EKS made it for the built-in pools (eks.tf).
+apiVersion: eks.amazonaws.com/v1
+kind: NodeClass
+metadata:
+  name: nitrite
+  labels:
+    durian.cloud/landscape: raichu
+    durian.cloud/cluster: raichu-emerald
+spec:
+  role: raichu-emerald-eks-node
+  subnetSelectorTerms:
+    - tags:
+        kubernetes.io/cluster/raichu-emerald: shared
+        kubernetes.io/role/internal-elb: "1" # private subnets only (vpc.tf)
+  securityGroupSelectorTerms:
+    - tags:
+        kubernetes.io/cluster/raichu-emerald: owned # the EKS cluster security group
+  ephemeralStorage:
+    size: 30Gi
+    iops: 3000
+    throughput: 125
+  networkPolicy: DefaultAllow
+  networkPolicyEventLogs: Disabled
+  snatPolicy: Random

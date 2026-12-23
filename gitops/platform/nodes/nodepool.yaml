@@ -25,7 +25,7 @@ spec:
       nodeClassRef:
         group: eks.amazonaws.com
         kind: NodeClass
-        name: default
+        name: nitrite # nodeclass.yaml: 30 GiB disk. Changing this replaces every node of this pool
       expireAfter: 480h # Auto Mode maximum is 21 days; rotate a bit sooner
       requirements:
         # Single AZ. Nodes elsewhere drift and are replaced here (after their
