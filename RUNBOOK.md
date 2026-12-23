@@ -204,6 +204,37 @@ scripts/set-image-tags --env prod zinc=<tag> tin=<tag> helium=<tag> argon=<tag>
 git commit -am "prod: pin image tags" && git push
 ```
 
+### After a zinc deploy: look once at the termination fee
+
+Our Terms promise a termination fee of 50% of the ticket, at most S$5.00. zinc (from nitrite.zinc
+PR 116) checks this at every start, but only writes a log line, and no log collector runs here
+(D13). So a person looks once after each zinc deploy to prod:
+
+1. Admin fee page (`/fees`): the termination fee reads 50%, at most S$5.00, with no red line.
+2. The log of one new pod, a few minutes after the rollout:
+
+```bash
+scripts/ss kubectl -n nitrite logs deploy/zinc-api --since=1h | grep fee_termination_above_terms
+# no line = good. A line = customers pay more than we promised, or the check could not run.
+```
+
+A line or a red mark: an admin queues a termination fee of 50%, at most S$5.00, on `/fees` (it
+works at once), then restart `deploy/zinc-api` and look again. Tickets ended in the meantime keep
+their old refund: list them and tell the owner. The FIRST prod deploy with PR 116 sets the maximum
+by itself.
+
+### STOP: before SnatcherSeal's first partner invoice
+
+Do not issue one before a zinc release has both of these (lead's decision 2026-12-23; one zinc PR,
+copied from what proved right in BunnyBooker):
+
+1. **Month take-back:** a ticket counted in one month and ended in a later month takes the booked
+   profit back on the later month's invoice (the cut is month end, Singapore time).
+2. **KTMB's real refund** per ended ticket, not an assumed half of the fare.
+
+Already covered by nitrite.zinc PR 119 (must be live too): what we really kept on each ended ticket.
+Until then a draft invoice is only a preview. Remove this section when the release is in prod.
+
 ## 6. Logto: apps, roles and secrets (automatic, no console step)
 
 `nitrite-lithium` (wave 1) provisions Logto as code. Nothing to type, nothing to copy.
