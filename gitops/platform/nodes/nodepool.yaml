@@ -1,6 +1,7 @@
-# The ONLY workload NodePool (terraform turns the built-in general-purpose pool
-# off). Cheap amd64 on-demand burstable/general types, 2-4 vCPU per node, and a
-# hard cap so a runaway HPA or a bad replica count cannot run up the bill.
+# The main workload NodePool (terraform turns the built-in general-purpose pool
+# off). Staging runs on the spot pool (spot.yaml). Cheap amd64 on-demand
+# burstable/general types, 2-4 vCPU per node, and a hard cap so a runaway HPA or
+# a bad replica count cannot run up the bill.
 #
 # SINGLE AZ (owner order 2026-12-18, docs/plans/single-az.md): every node in
 # ap-southeast-1b, where the volumes are (StorageClass gp3 allows only 1b), so
@@ -45,8 +46,8 @@ spec:
         - key: kubernetes.io/arch
           operator: In
           values: ["amd64"]
-        # Spot would save ~60% but the reserver/CNPG dislike surprise evictions.
-        # Owner may add "spot" here later (docs/COST.md).
+        # On-demand only, always: the reserver and CNPG dislike surprise
+        # evictions. Spot is its own, tainted pool (spot.yaml).
         - key: karpenter.sh/capacity-type
           operator: In
           values: ["on-demand"]
@@ -62,3 +63,9 @@ spec:
     consolidateAfter: 10m
     budgets:
       - nodes: "1"
+      # HOLD, temporary: staging has left these nodes, and merging the half-empty
+      # ones would restart prod pods. ENDS with the prod batch PR "spot, part 2",
+      # which deletes this entry. It only stops the merging: node updates (drift)
+      # and repair still go one at a time, and budgets never block expiry.
+      - nodes: "0"
+        reasons: ["Underutilized"]

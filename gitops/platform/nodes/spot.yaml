@@ -1,0 +1,130 @@
+# SPOT: cheap nodes AWS can take back with 2 minutes' notice (docs/COST.md
+# "Spot nodes"). The pool is tainted, so nothing lands on it by default; an
+# admission policy sends every pod of nitrite-staging there, and only there.
+# Forced, not preferred: with free room on an on-demand node the scheduler would
+# simply use that, and no spot node would ever start. No spot capacity = staging
+# waits. Staging can never take prod's room.
+apiVersion: karpenter.sh/v1
+kind: NodePool
+metadata:
+  name: nitrite-spot
+  labels:
+    durian.cloud/landscape: raichu
+    durian.cloud/cluster: raichu-emerald
+spec:
+  template:
+    metadata:
+      labels:
+        durian.cloud/landscape: raichu
+    spec:
+      nodeClassRef:
+        group: eks.amazonaws.com
+        kind: NodeClass
+        name: nitrite
+      expireAfter: 480h
+      taints:
+        - key: durian.cloud/spot
+          value: "true"
+          effect: NoSchedule
+      requirements:
+        - key: karpenter.sh/capacity-type
+          operator: In
+          values: ["spot"]
+        # Single AZ, like the on-demand pool: the staging volumes are in 1b.
+        - key: topology.kubernetes.io/zone
+          operator: In
+          values: ["ap-southeast-1b"]
+        # Many types on purpose: AWS picks the pool with the most spare capacity.
+        - key: eks.amazonaws.com/instance-category
+          operator: In
+          values: ["t", "m", "c"]
+        - key: eks.amazonaws.com/instance-generation
+          operator: Gt
+          values: ["2"]
+        - key: eks.amazonaws.com/instance-cpu
+          operator: In
+          values: ["2", "4"]
+        - key: kubernetes.io/arch
+          operator: In
+          values: ["amd64"]
+  # 6 nodes of 2 vCPU. Staging needs 1 or 2.
+  limits:
+    cpu: "12"
+    memory: 48Gi
+  disruption:
+    consolidationPolicy: WhenEmptyOrUnderutilized
+    consolidateAfter: 10m
+    budgets:
+      - nodes: "1"
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: MutatingAdmissionPolicy
+metadata:
+  name: force-spot
+spec:
+  # If the policy breaks, pods start as before, on on-demand nodes.
+  failurePolicy: Ignore
+  reinvocationPolicy: Never
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE"]
+        resources: ["pods"]
+  variables:
+    - name: toleration
+      expression: >-
+        {"key": "durian.cloud/spot", "operator": "Equal", "value": "true", "effect": "NoSchedule"}
+  mutations:
+    # add to what the pod already has, never replace it
+    - patchType: JSONPatch
+      jsonPatch:
+        expression: >-
+          [
+            has(object.spec.tolerations)
+              ? JSONPatch{op: "add", path: "/spec/tolerations/-", value: variables.toleration}
+              : JSONPatch{op: "add", path: "/spec/tolerations", value: [variables.toleration]},
+            has(object.spec.nodeSelector)
+              ? JSONPatch{op: "add", path: "/spec/nodeSelector/karpenter.sh~1capacity-type", value: "spot"}
+              : JSONPatch{op: "add", path: "/spec/nodeSelector", value: {"karpenter.sh/capacity-type": "spot"}}
+          ]
+---
+# The guard: a prod pod that could land on spot is refused, whoever made it.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: no-spot-in-prod
+spec:
+  failurePolicy: Ignore # a broken guard must not stop prod pods
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["pods"]
+  validations:
+    - expression: >-
+        !has(object.spec.tolerations) || !object.spec.tolerations.exists(t,
+          !has(t.key) || t.key == '' || t.key == 'durian.cloud/spot')
+      message: "prod pods must not tolerate the spot taint (gitops/platform/nodes/spot.yaml)"
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: no-spot-in-prod
+spec:
+  policyName: no-spot-in-prod
+  validationActions: ["Deny"]
+  matchResources:
+    namespaceSelector:
+      matchLabels: { kubernetes.io/metadata.name: nitrite }
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: MutatingAdmissionPolicyBinding
+metadata:
+  name: staging-on-spot
+spec:
+  policyName: force-spot
+  matchResources:
+    namespaceSelector:
+      matchLabels: { kubernetes.io/metadata.name: nitrite-staging }

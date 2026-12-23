@@ -10,7 +10,7 @@ test('the node cap fits a full ticket release (15 nodes of 2 vCPU) plus one node
   const pool = Bun.YAML.parse(readFileSync(join(import.meta.dir, 'platform/nodes/nodepool.yaml'), 'utf8')) as any;
   const cpu = Number(pool.spec.limits.cpu);
   const memoryGi = Number(/^(\d+)Gi$/.exec(pool.spec.limits.memory)?.[1]);
-  expect(pool.spec.disruption.budgets).toEqual([{ nodes: '1' }]);
+  expect(pool.spec.disruption.budgets).toContainEqual({ nodes: '1' }); // one node at a time
   expect(cpu).toBeGreaterThanOrEqual((15 + 1) * 2);
   expect(memoryGi).toBeGreaterThanOrEqual(cpu * 2); // t3a.medium has 2 GiB per vCPU
 });
