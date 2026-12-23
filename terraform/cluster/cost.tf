@@ -15,12 +15,11 @@
 # not lower the quota.
 
 variable "cost_alarm_emails" {
-  description = "Who gets the cost alarm mails. Personal addresses: set them in the gitignored terraform.tfvars, never commit. Empty = the budgets exist but mail nobody (the plan warns)."
+  description = "Who gets the cost alarm mails. REQUIRED, no default on purpose: a checkout without it must stop, not drop the alarms. The owner chooses the address. Set it in the gitignored terraform.tfvars, never commit."
   type        = set(string)
-  default     = []
   validation {
-    condition     = length(var.cost_alarm_emails) <= 10 && alltrue([for e in var.cost_alarm_emails : can(regex("^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$", e))])
-    error_message = "cost_alarm_emails takes at most 10 email addresses (AWS limit per notification)."
+    condition     = length(var.cost_alarm_emails) >= 1 && length(var.cost_alarm_emails) <= 10 && alltrue([for e in var.cost_alarm_emails : can(regex("^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$", e))])
+    error_message = "cost_alarm_emails needs 1 to 10 email addresses (10 is the AWS limit per notification)."
   }
 }
 
@@ -77,9 +76,8 @@ resource "aws_budgets_budget" "cost" {
     include_refund = false
   }
 
-  # AWS refuses a notification without a subscriber.
   dynamic "notification" {
-    for_each = length(var.cost_alarm_emails) > 0 ? toset(each.value.on) : toset([])
+    for_each = toset(each.value.on)
     content {
       comparison_operator        = "GREATER_THAN"
       threshold                  = 100
@@ -87,12 +85,5 @@ resource "aws_budgets_budget" "cost" {
       notification_type          = notification.value
       subscriber_email_addresses = var.cost_alarm_emails
     }
-  }
-}
-
-check "cost_alarm_has_a_reader" {
-  assert {
-    condition     = length(var.cost_alarm_emails) > 0
-    error_message = "cost_alarm_emails is empty: the cost budgets mail nobody. Set it in the gitignored terraform/cluster/terraform.tfvars (applying without that file also REMOVES the alarms)."
   }
 }

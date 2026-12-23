@@ -767,13 +767,13 @@ run "cost_alarms_ignore_credits_and_mail_someone" {
   }
 }
 
-run "cost_alarms_without_a_reader_warn" {
+run "cost_alarms_without_a_reader_fail" {
   command = plan
   variables {
     allow_new_generated_secrets = true
     cost_alarm_emails           = []
   }
-  expect_failures = [check.cost_alarm_has_a_reader]
+  expect_failures = [var.cost_alarm_emails]
 }
 
 run "cost_alarm_reader_must_be_an_email" {
