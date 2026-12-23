@@ -169,10 +169,14 @@ reserver:
   appSettings:
     <<: *appSettings
     ktmb:
-      warmPoolSize: 10 # raichu used 50; one robot account needs far fewer
+      # one per call of a burst (normalConcurrency): KTMB speaks HTTP/1.1, so any call without a warm
+      # connection first pays for a TLS handshake
+      warmPoolSize: 50
   resources:
     requests: { cpu: 100m, memory: 128Mi }
-    limits: { cpu: "1", memory: 512Mi }
+    # a whole node: with 1 CPU the kernel pauses the pod in the middle of a burst (50-180 ms measured on
+    # BunnyBooker), and the seat goes to somebody else. A null does not remove the chart's own limit.
+    limits: { cpu: "4", memory: 512Mi }
 
 # ---------------- OFF (fences) ----------------
 buyer:
