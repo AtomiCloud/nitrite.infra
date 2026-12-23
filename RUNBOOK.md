@@ -345,6 +345,27 @@ The Airwallex demo keys still come from SOPS: `import.ts airwallex` → `scripts
 # then press Sync.
 ```
 
+### First poller pods after a helium or tin update
+
+Pollers run only where the KTMB login is on (`ktmbLoginReplicas: 1`) and a booking waits for a ticket, so
+staging cannot show this until the launch swap. Do these checks on the first real pods, within the first
+5 minutes. Helium from 1.22.3 on runs on Bun 1.5, which was never tried against the real KTMB.
+
+```bash
+NS=nitrite # or nitrite-staging after the launch swap
+scripts/ss kubectl -n $NS get pods | grep helium-pollee          # up to 5 new pods every minute, each runs 2 minutes
+P=$(scripts/ss kubectl -n $NS get pods -o name | grep helium-pollee | head -1)
+scripts/ss kubectl -n $NS logs $P | grep "total summary"         # after the 2 minutes: totalPolls > 0, totalFails 0
+scripts/ss kubectl -n $NS logs $P | grep -i "certificate\|failed to poll\|failed to publish" | head   # must print nothing
+scripts/ss kubectl -n $NS get jobs | grep helium-pollee | head   # finished ones say Complete, not Failed
+scripts/ss kubectl -n $NS top pods | grep helium-pollee          # about 50m CPU and 80Mi for a full pod
+```
+
+- **Certificate or connection errors, or totalPolls 0:** Bun 1.5 does not accept what KTMB sends. Pin helium
+  back to v1.22.1 (step 5; the same tag goes to helium.yaml and to the pollee version in tin.yaml) and sync.
+- **totalFails above 0, polls fine:** read the "Failed to poll schedule" lines first. KTMB errors at night
+  (23:00-00:15 Singapore time) are its daily maintenance.
+
 ## 8. TLS check + smoke test
 
 1. DNS is automatic. external-dns writes DNS-only CNAMEs (TTL 60) for `snatcherseal.com`
