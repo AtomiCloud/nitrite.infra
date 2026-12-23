@@ -5,7 +5,7 @@
 # if a prod host, prod namespace or prod bucket leaks into staging.
 # Same money fence as prod: AIRWALLEX_ENV demo (from the base).
 image:
-  tag: v1.42.0 # image-tag:argon (scripts/set-image-tags --env staging)
+  tag: v1.42.1 # image-tag:argon (scripts/set-image-tags --env staging)
 env:
   # Preview the guarantee FAQ while checkout remains in zinc's Shadow mode.
   GUARANTEE_FAQ_PREVIEW: "true"
