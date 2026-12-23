@@ -223,6 +223,18 @@ works at once), then restart `deploy/zinc-api` and look again. Tickets ended in 
 their old refund: list them and tell the owner. The FIRST prod deploy with PR 116 sets the maximum
 by itself.
 
+### STOP: before SnatcherSeal's first partner invoice
+
+Do not issue one before a zinc release has both of these (lead's decision 2026-12-23; one zinc PR,
+copied from what proved right in BunnyBooker):
+
+1. **Month take-back:** a ticket counted in one month and ended in a later month takes the booked
+   profit back on the later month's invoice (the cut is month end, Singapore time).
+2. **KTMB's real refund** per ended ticket, not an assumed half of the fare.
+
+Already covered by nitrite.zinc PR 119 (must be live too): what we really kept on each ended ticket.
+Until then a draft invoice is only a preview. Remove this section when the release is in prod.
+
 ## 6. Logto: apps, roles and secrets (automatic, no console step)
 
 `nitrite-lithium` (wave 1) provisions Logto as code. Nothing to type, nothing to copy.
