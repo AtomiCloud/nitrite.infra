@@ -214,8 +214,11 @@ PR 116) checks this at every start, but only writes a log line, and no log colle
 2. The log of one new pod, a few minutes after the rollout:
 
 ```bash
-scripts/ss kubectl -n nitrite logs deploy/zinc-api --since=1h | grep fee_termination_above_terms
-# no line = good. A line = customers pay more than we promised, or the check could not run.
+scripts/ss kubectl -n nitrite logs deploy/zinc-api --since=1h \
+  | awk '/fee_termination_above_terms/{print; n++} END{print NR " log lines read, " n+0 " fee warnings"}'
+# good = many log lines read, 0 fee warnings.
+# "0 log lines read" = the log was NOT reached (e.g. no .kube/config here): run scripts/kubeconfig, again.
+# A warning = customers pay more than we promised, or the check could not run.
 ```
 
 A line or a red mark: an admin queues a termination fee of 50%, at most S$5.00, on `/fees` (it
