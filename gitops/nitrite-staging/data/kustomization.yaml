@@ -62,8 +62,8 @@ patches:
       - op: replace
         path: /spec/initContainers/0/image
         value: docker.dragonflydb.io/dragonflydb/dragonfly:v2.2.1
-  # The poller -> reserver messages go through tin-livecache. On a busy node 250m
-  # keeps the slowest 5% near 0.5 ms (50m: ~1.5 ms). No CPU limit on purpose: a limit
+  # The poller -> reserver messages go through tin-livecache. When its node is busy,
+  # 250m keeps the slowest 5% near 0.5 ms for a receiver on another node (50m: ~1.5 ms). No CPU limit on purpose: a limit
   # pauses the cache in the middle of a burst.
   - target: { group: dragonflydb.io, kind: Dragonfly, name: tin-livecache }
     patch: |-

@@ -13,10 +13,14 @@ throwaway t3a.medium nodes, 5,000 messages a run, median of 3 runs. In ms: typic
 | v2.2.1, 250m | same node | 0.28 / 0.44 / 1.01 | 0.30 / 2.46 / 6.24 | 0.31 / 1.12 / 4.42 |
 | v2.2.1, 250m | same node, receiver asks 500m | 0.37 / 1.59 / 3.70 | 0.29 / 0.51 / 2.88 | 0.30 / 0.62 / 2.14 |
 
-- The typical time is 0.3-0.5 ms whatever we do. The cache is not the bottleneck: freed seat -> held is ~145 ms.
-- A CPU request only helps when the node is busy; 250m gets nearly all of it.
-- Not on one node by rule: ~0.1 ms better when quiet, ~2 ms worse when that node is busy.
-- On a busy shared node the receiver's own CPU request matters more than the cache's.
+The receiver asked for 100m CPU unless the row says otherwise. "Slowest 5% / 1%" are the p95 / p99 limits.
 
-Limits: artificial loads; a small test receiver, not the reserver. One of the three quiet rounds was noisier than the
-others, cause unknown.
+- The typical time is 0.3-0.5 ms whatever we do. The cache is not the bottleneck (freed seat -> held was ~145 ms in a
+  separate test against a fake KTMB, not part of these runs).
+- A CPU request only helps when the cache's node is busy; 250m gets nearly all of it.
+- Sharing one node is not worth a rule: ~0.1 ms better when quiet. When that node is busy, a receiver at 100m is ~2 ms
+  worse; a receiver at 500m is as good as one on another node.
+
+Limits: artificial loads; a small test receiver, not the reserver. The busy load ran on the cache's node only, so the
+"other node" receiver always sat on an idle node. One of the three quiet rounds was noisier than the others (two of
+three in the "receiver asks 500m" row), cause unknown: do not read much into small quiet differences.
