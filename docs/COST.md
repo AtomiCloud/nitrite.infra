@@ -66,7 +66,7 @@ emptied node within ~10 min.
 
 Checked 2026-12-23: 4 × t3a.medium, before credits ≈ $11.3 a day (≈ $344/month) for the
 whole AWS bill, still with 80 GiB disks; ≈ $325 with 30 GiB. One t3a.medium costs **$41.47/month**: $34.46 EC2 + $4.13 Auto Mode fee +
-$2.88 for its 30 GiB disk (was $46.27 with Auto Mode's default 80 GiB; nodes use 5–9 GB).
+$2.88 for its 30 GiB disk (was $46.27 with Auto Mode's default 80 GiB; nodes use 7–13 GB).
 
 | Size | Nodes | vCPU | Nodes, $/month |
 |---|---|---|---|
