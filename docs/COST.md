@@ -87,6 +87,10 @@ What guards it:
 - **AWS quota:** all on-demand nodes in the region together. It is 16 vCPU, less than the cap. A raise
   to 40 was requested on 2026-12-23. Until AWS approves, capacity stops at 8 nodes of 2 vCPU;
   the cluster plan warns while the live quota is too low.
+- **Cost alarms:** mail when a day passes $20, or a month passes (or is forecast to pass)
+  $600, both before credits. A big release may trip the daily one; that is expected. They
+  are fixed lines, not live alerts: data can be a day or more late, and one extra node all
+  month stays silent.
 
 ## Ways to cut (owner's call)
 
