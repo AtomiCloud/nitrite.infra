@@ -53,7 +53,7 @@ spec:
   # HARD CAP. Sized for peak (docs/COST.md "Peak size and the node cap"): 15
   # t3a.medium during a full ticket release + 1 while a node is replaced =
   # 16 nodes = 32 vCPU. A limit costs nothing until pods ask for nodes. Raise it
-  # together with terraform/cluster/cost.tf (AWS vCPU quota + cost alarms).
+  # together with terraform/cluster/cost.tf (needed AWS vCPU quota + cost alarms).
   limits:
     cpu: "32"
     memory: 128Gi

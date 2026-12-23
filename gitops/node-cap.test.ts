@@ -17,7 +17,7 @@ describe('node cap', () => {
     expect(memoryCapGi).toBeGreaterThanOrEqual(cpuCap * 2); // t3a.medium has 2 GiB per vCPU
   });
 
-  test('the AWS on-demand vCPU quota we ask for is not below the cap', () => {
+  test('the AWS on-demand vCPU quota we require is not below the cap', () => {
     const block = /variable "on_demand_vcpu_quota" \{[\s\S]*?\n\}/.exec(read('terraform/cluster/cost.tf'))![0];
     expect(Number(/default\s*=\s*(\d+)/.exec(block)![1])).toBeGreaterThanOrEqual(cpuCap);
   });

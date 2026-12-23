@@ -14,6 +14,9 @@ mock_provider "aws" {
   mock_data "aws_ssm_parameters_by_path" {
     defaults = { names = [] }
   }
+  mock_data "aws_servicequotas_service_quota" {
+    defaults = { value = 40 }
+  }
   mock_data "aws_partition" {
     defaults = { partition = "aws" }
   }
@@ -774,6 +777,18 @@ run "cost_alarms_without_a_reader_fail" {
     cost_alarm_emails           = []
   }
   expect_failures = [var.cost_alarm_emails]
+}
+
+run "aws_vcpu_quota_too_low_warns" {
+  command = plan
+  variables {
+    allow_new_generated_secrets = true
+  }
+  override_data {
+    target = data.aws_servicequotas_service_quota.on_demand_vcpu
+    values = { value = 16 }
+  }
+  expect_failures = [check.on_demand_vcpu_quota]
 }
 
 run "cost_alarm_reader_must_be_an_email" {

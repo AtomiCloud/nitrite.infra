@@ -82,8 +82,9 @@ nodes reach ≈ $1,700/month. Busy t3a nodes can also pay for CPU credits ($0.05
 vCPU-hour above the baseline).
 
 What guards it (`terraform/cluster/cost.tf`):
-- **AWS quota:** the account may run 16 on-demand vCPU here, less than the cap. The stack
-  asks AWS for 40. Until AWS approves, real capacity stops at 8 nodes.
+- **AWS quota:** the account may run 16 on-demand vCPU here, less than the cap. A raise
+  to 40 was requested on 2026-12-23. Until AWS approves, real capacity stops at 8 nodes;
+  the cluster plan warns while the live quota is too low.
 - **Cost alarms:** mail when a day passes $20, or a month passes (or is forecast to pass)
   $600, both before credits. A big release may trip the daily one; that is expected. The
   data can be up to about a day late, so the cap is the real stop.
