@@ -11,7 +11,7 @@ prices as known; check them in the AWS Pricing Calculator before relying on them
 | EKS control plane (standard support) | 1 cluster | $0.10/h | 73.00 |
 | EC2 nodes | 2 × t3a.large (2 vCPU, 8 GiB) | $0.0944/h each | 137.82 |
 | EKS Auto Mode management fee | on those 2 nodes | ≈12% of EC2 (estimate) | 16.54 |
-| EBS node volumes | 2 × 80 GiB gp3 (Auto Mode default) | $0.096/GB-mo | 15.36 |
+| EBS node volumes | 2 × 30 GiB gp3 (nodeclass.yaml) | $0.096/GB-mo | 5.76 |
 | EBS PVCs | 2 × (10 + 5) GiB Postgres (primary + standby, D21), 3 × 1 GiB Dragonfly | $0.096/GB-mo | 3.17 |
 | NAT gateway | 1, in the nodes' AZ (single AZ, D20: no cross-AZ transfer) | $0.059/h + $0.059/GB (~30 GB) | 44.84 |
 | ALB (shared, all hosts) | 1, ~1 LCU | $0.0252/h + $0.008/LCU-h | 24.24 |
@@ -19,7 +19,7 @@ prices as known; check them in the AWS Pricing Calculator before relying on them
 | S3 (tickets + backups + state) | < 20 GB | $0.025/GB-mo + requests | ~1.00 |
 | DynamoDB lock, SSM standard params, ACM, aws/ssm KMS key, IAM | — | free / pennies | ~0.10 |
 | CloudWatch | control-plane logs off | — | 0 |
-| **Total** | | | **≈ 327** |
+| **Total** | | | **≈ 317** |
 
 No SOPS KMS key: SOPS is age only (D-SOPS-KMS), so the optional bootstrap key is off (saves ~$1/month).
 
@@ -51,13 +51,13 @@ operators.
 
 | Line | Size | $/month |
 |---|---|---|
-| Nodes | best case: fits on the 2 × t3a.large (≈2.6 of ≈3.8 allocatable vCPU, ≈8 of ≈14 GiB); worst case: Karpenter adds 1 × t3a.large ($68.91 + ≈12% Auto Mode fee + 80 GiB root volume $7.68) | **0 – ≈85** |
+| Nodes | best case: fits on the 2 × t3a.large (≈2.6 of ≈3.8 allocatable vCPU, ≈8 of ≈14 GiB); worst case: Karpenter adds 1 × t3a.large ($68.91 + ≈12% Auto Mode fee + 30 GiB root volume $2.88) | **0 – ≈80** |
 | EBS PVCs | 10 + 5 GiB Postgres, 3 × 1 GiB Dragonfly | ≈1.73 |
 | S3 | staging ticket bucket (no Postgres backups for staging) | pennies |
 | ACM cert, SSM standard params, IAM, extra ALB rules / LCU | | ≈0 |
-| **Delta** | | **≈ +$2 (packs) to ≈ +$87 (one more node)** |
+| **Delta** | | **≈ +$2 (packs) to ≈ +$82 (one more node)** |
 
-So the cluster goes from ≈ $327 to ≈ $329–414 / month. Staging runs under
+So the cluster goes from ≈ $317 to ≈ $319–399 / month. Staging runs under
 the same NodePool cap. To keep staging cheap, lower replicas in `gitops/nitrite-staging/values/*.yaml`
 (in git: Argo self-heals a hand scale-down) between test windows; Karpenter then removes an
 emptied node within ~10 min.
@@ -65,7 +65,7 @@ emptied node within ~10 min.
 ## Peak size and the node cap
 
 Checked 2026-12-23: 4 × t3a.medium, before credits ≈ $11.3 a day (≈ $344/month) for the
-whole AWS bill. One t3a.medium costs **$41.47/month**: $34.46 EC2 + $4.13 Auto Mode fee +
+whole AWS bill, still with 80 GiB disks; ≈ $325 with 30 GiB. One t3a.medium costs **$41.47/month**: $34.46 EC2 + $4.13 Auto Mode fee +
 $2.88 for its 30 GiB disk (was $46.27 with Auto Mode's default 80 GiB; nodes use 5–9 GB).
 
 | Size | Nodes | vCPU | Nodes, $/month |
