@@ -348,6 +348,20 @@ The Airwallex demo keys still come from SOPS: `import.ts airwallex` → `scripts
 # then press Sync.
 ```
 
+### Never turn on helium's `reverter` (staging and prod, also after launch)
+
+It puts every booking that sits in "Buying" for 5 minutes back on sale. A simple PayNow booking has
+no attempt number, so zinc can't refuse that. If the robot was cut off while paying KTMB, tin's
+recoverer takes over after about 5 minutes and waits up to an hour until it is sure. Put back on sale
+in between, **the same seat may be bought twice**. (Card and "together" / several-times bookings are refused by
+zinc.)
+
+- Nothing is lost while it is off: tin's recoverer finds stuck bookings by itself and only puts one
+  back when KTMB's ticket list shows no ticket.
+- Check: `scripts/ss kubectl -n nitrite get cronjobs` lists no `helium-reverter` (the same with
+  `-n nitrite-staging`).
+- Whoever wants it back: zinc must first refuse it for PayNow bookings (lead's decision 2026-12-23).
+
 ### First poller pods after a helium or tin update
 
 Pollers run only where the KTMB login is on (`ktmbLoginReplicas: 1`) and a booking waits for a ticket, so

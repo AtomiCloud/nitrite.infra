@@ -5,7 +5,9 @@
 #   ON   pollee     (rendered here as config only; tin's poller starts the Jobs)
 #   OFF  refunder   posts refunds to zinc (demo Airwallex). Turn on after the
 #                   first booking smoke test; it is demo money only.
-#   OFF  reverter   reverts bookings in zinc. Same as refunder.
+#   OFF  reverter   STAYS OFF, on staging too, also after launch: it can put a booking
+#                   back on sale while KTMB may already be paid for it = the same seat
+#                   bought twice. tin's recoverer does this job. See RUNBOOK.md, step 7.
 # helium's code fence allows raichu, so these flags are the fence.
 # =================================================================
 serviceTree:
