@@ -37,7 +37,7 @@ Karpenter (Auto Mode) packs these onto about 2 × t3a.large, or 1 × t3a.xlarge,
 which costs the same. The NodePool caps the cluster at 32 vCPU / 128 GiB; what a
 runaway can cost is in "Peak size and the node cap" below.
 
-t3a nodes run in "unlimited" burst mode. If they run above 30% CPU for a long
+t3a nodes run in "unlimited" burst mode. If they run above 20% CPU (t3a.medium; 30% for t3a.large) for a long
 time, AWS adds surplus CPU-credit charges. Our load is far below that.
 
 ## Staging environment (D19): what it adds
@@ -71,23 +71,26 @@ $7.68 for its 80 GiB disk.
 | Size | Nodes | vCPU | Nodes, $/month |
 |---|---|---|---|
 | Today | 4 | 8 | 185 |
-| Peak load (3 zinc, 7 reservers, up to 15 watcher pods at once) | 8 | 16 | 370 |
-| Full ticket release (up to 50 watcher pods, 72 h) | 15 | 30 | ≈ $32 extra per release |
+| Peak load | 8 | 16 | 370 |
+| Full ticket release (72 h) | 15 | 30 | ≈ $32 extra per release |
 | **NodePool cap** (release + 1 while a node is replaced) | 16 | **32** | 740 if it stays full all month |
 
 Node counts are a packing calculation from pod requests, not a load test. The cap counts
-vCPU, not dollars: Karpenter takes the cheapest type that fits, so t3a.medium in practice.
-Only if it had to fill the cap with the dearest common 2-vCPU type (m5.large) would the
-nodes reach ≈ $1,700/month. Busy t3a nodes can also pay for CPU credits ($0.05 per
-vCPU-hour above the baseline).
+vCPU, not dollars. Karpenter takes the cheapest type that fits, t3a.medium so far; if that
+ran out it may take a dearer one (example: 16 × m5.large ≈ $1,700/month). Busy t3a nodes
+also pay for CPU credits ($0.05 per vCPU-hour above the 20% baseline): at most ≈ $934/month
+if all 16 ran at 100% CPU all month.
 
-What guards it (`terraform/cluster/cost.tf`):
-- **AWS quota:** the account may run 16 on-demand vCPU here, less than the cap. A raise
-  to 40 was requested on 2026-12-23. Until AWS approves, real capacity stops at 8 nodes;
+What guards it:
+- **The cap** covers this NodePool, not the built-in `system` pool, and Karpenter can briefly
+  overshoot a limit while scaling fast. It is a strong brake, not an exact bill limit.
+- **AWS quota:** all on-demand nodes in the region together. It is 16 vCPU, less than the cap. A raise
+  to 40 was requested on 2026-12-23. Until AWS approves, capacity stops at 8 nodes of 2 vCPU;
   the cluster plan warns while the live quota is too low.
 - **Cost alarms:** mail when a day passes $20, or a month passes (or is forecast to pass)
-  $600, both before credits. A big release may trip the daily one; that is expected. The
-  data can be up to about a day late, so the cap is the real stop.
+  $600, both before credits. A big release may trip the daily one; that is expected. They
+  are fixed lines, not live alerts: data can be a day or more late, and one extra node all
+  month stays silent.
 
 ## Ways to cut (owner's call)
 

@@ -1,18 +1,19 @@
 # Cost guard for the node cap (gitops/platform/nodes/nodepool.yaml, docs/COST.md
 # "Peak size and the node cap").
 #
-#   cap      the NodePool limit (32 vCPU) is what STOPS a runaway.
+#   cap      the NodePool cpu limit is the main brake on a runaway.
 #   quota    AWS's own limit on on-demand vCPU for this account and region. It
 #            was 16, below the cap: Karpenter hits it first and pods wait. The
 #            raise to 40 is requested by hand, once (RUNBOOK "Day-2"). Terraform
 #            only READS the live value and warns while it is too low: the
 #            provider's quota RESOURCE would file its own request, show a clean
 #            plan while AWS is still deciding, and ask again after a refusal.
-#   budgets  mail when spend is above plan. They only warn, they stop nothing.
+#   budgets  mail when spend passes a fixed line. They stop nothing, and slow
+#            growth below the line (e.g. one extra node all month) stays silent.
 #
 # The bill is paid from credits, so net cost is ~0: the budgets EXCLUDE credits
 # and refunds, or they would never fire. AWS refreshes budget data a few times a
-# day, so an alert can come up to about a day after the spend.
+# day, so an alert can come a day or more after the spend.
 
 variable "cost_alarm_emails" {
   description = "Who gets the cost alarm mails. REQUIRED, no default on purpose: a checkout without it must stop, not drop the alarms. The owner chooses the address. Set it in the gitignored terraform.tfvars, never commit."
@@ -35,12 +36,6 @@ variable "monthly_cost_alarm_usd" {
   default     = 600
 }
 
-variable "on_demand_vcpu_quota" {
-  description = "The EC2 quota we need for running on-demand standard (A,C,D,H,I,M,R,T,Z) vCPU in this region. Must be at least the NodePool cpu limit; the rest is room for a node replacement (gitops/node-cap.test.ts checks it)."
-  type        = number
-  default     = 40
-}
-
 data "aws_servicequotas_service_quota" "on_demand_vcpu" {
   service_code = "ec2"
   quota_code   = "L-1216C47A" # Running On-Demand Standard instances
@@ -48,12 +43,15 @@ data "aws_servicequotas_service_quota" "on_demand_vcpu" {
 
 check "on_demand_vcpu_quota" {
   assert {
-    condition     = data.aws_servicequotas_service_quota.on_demand_vcpu.value >= var.on_demand_vcpu_quota
-    error_message = "AWS allows only ${data.aws_servicequotas_service_quota.on_demand_vcpu.value} on-demand vCPU here, we need ${var.on_demand_vcpu_quota}: the node cap is out of reach and pods will wait at peak. See RUNBOOK \"Day-2\", row \"Node cap\"."
+    condition     = data.aws_servicequotas_service_quota.on_demand_vcpu.value >= local.node_cap_vcpu
+    error_message = "AWS allows only ${data.aws_servicequotas_service_quota.on_demand_vcpu.value} on-demand vCPU here, the node cap is ${local.node_cap_vcpu}: the cap is out of reach and pods will wait at peak. See RUNBOOK \"Day-2\", row \"Node cap\"."
   }
 }
 
 locals {
+  # The one source of the cap. Read here so the warning below follows it.
+  node_cap_vcpu = tonumber(yamldecode(file("${path.module}/../../gitops/platform/nodes/nodepool.yaml")).spec.limits.cpu)
+
   cost_budgets = {
     daily = {
       unit   = "DAILY"

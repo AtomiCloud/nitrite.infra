@@ -1,24 +1,16 @@
-// The node cap is one decision written in two places: the Karpenter NodePool
-// limit (GitOps) and the AWS on-demand vCPU quota (terraform/cluster/cost.tf).
-// If the quota is lower, Karpenter hits AWS first and pods wait.
-import { describe, expect, test } from 'bun:test';
+// The node cap must fit peak size (docs/COST.md "Peak size and the node cap").
+// That AWS lets us reach it is checked live by the terraform cluster plan
+// (terraform/cluster/cost.tf, check "on_demand_vcpu_quota"), which reads the cap
+// from the same NodePool file.
+import { expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-const read = (p: string) => readFileSync(join(import.meta.dir, '..', p), 'utf8');
-const pool = Bun.YAML.parse(read('gitops/platform/nodes/nodepool.yaml')) as any;
-const cpuCap = Number(pool.spec.limits.cpu);
-const memoryCapGi = Number(/^(\d+)Gi$/.exec(pool.spec.limits.memory)?.[1]);
-
-describe('node cap', () => {
-  test('fits a full ticket release (15 nodes of 2 vCPU) plus one node being replaced', () => {
-    expect(pool.spec.disruption.budgets).toEqual([{ nodes: '1' }]);
-    expect(cpuCap).toBeGreaterThanOrEqual((15 + 1) * 2);
-    expect(memoryCapGi).toBeGreaterThanOrEqual(cpuCap * 2); // t3a.medium has 2 GiB per vCPU
-  });
-
-  test('the AWS on-demand vCPU quota we require is not below the cap', () => {
-    const block = /variable "on_demand_vcpu_quota" \{[\s\S]*?\n\}/.exec(read('terraform/cluster/cost.tf'))![0];
-    expect(Number(/default\s*=\s*(\d+)/.exec(block)![1])).toBeGreaterThanOrEqual(cpuCap);
-  });
+test('the node cap fits a full ticket release (15 nodes of 2 vCPU) plus one node being replaced', () => {
+  const pool = Bun.YAML.parse(readFileSync(join(import.meta.dir, 'platform/nodes/nodepool.yaml'), 'utf8')) as any;
+  const cpu = Number(pool.spec.limits.cpu);
+  const memoryGi = Number(/^(\d+)Gi$/.exec(pool.spec.limits.memory)?.[1]);
+  expect(pool.spec.disruption.budgets).toEqual([{ nodes: '1' }]);
+  expect(cpu).toBeGreaterThanOrEqual((15 + 1) * 2);
+  expect(memoryGi).toBeGreaterThanOrEqual(cpu * 2); // t3a.medium has 2 GiB per vCPU
 });

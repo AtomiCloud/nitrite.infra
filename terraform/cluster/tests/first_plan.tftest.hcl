@@ -786,7 +786,7 @@ run "aws_vcpu_quota_too_low_warns" {
   }
   override_data {
     target = data.aws_servicequotas_service_quota.on_demand_vcpu
-    values = { value = 16 }
+    values = { value = 31 } # one below the NodePool cap of 32
   }
   expect_failures = [check.on_demand_vcpu_quota]
 }
