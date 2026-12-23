@@ -3,9 +3,9 @@
 #
 #   cap      the NodePool cpu limit is the main brake on a runaway.
 #   quota    AWS's own limit on on-demand vCPU for this account and region. It
-#            was 16, below the cap: Karpenter hits it first and pods wait. The
-#            raise to 40 is requested by hand, once (RUNBOOK "Day-2"). Terraform
-#            only READS the live value and warns while it is too low: the
+#            is 16, the same as the cap. If it is ever below the cap, Karpenter
+#            hits it first and pods wait. Raises are requested by hand
+#            (RUNBOOK "Day-2"). Terraform only READS the live value: the
 #            provider's quota RESOURCE would file its own request, show a clean
 #            plan while AWS is still deciding, and ask again after a refusal.
 #   budgets  mail when spend passes a fixed line. They stop nothing, and slow
@@ -25,15 +25,15 @@ variable "cost_alarm_emails" {
 }
 
 variable "daily_cost_alarm_usd" {
-  description = "Alarm when one day costs more than this, before credits. Peak size is about $17.5 a day."
+  description = "Alarm when one day costs more than this, before credits. Today is about $11.3 a day; the on-demand cap full all day is about $17.4, plus spot nodes and CPU credits."
   type        = number
-  default     = 20
+  default     = 18
 }
 
 variable "monthly_cost_alarm_usd" {
-  description = "Alarm when a month costs, or is forecast to cost, more than this, before credits. Peak size is about $530, plus about $32 per full ticket release."
+  description = "Alarm when a month costs, or is forecast to cost, more than this, before credits. Today is about $345; the on-demand cap full all month is about $530."
   type        = number
-  default     = 600
+  default     = 500
 }
 
 check "on_demand_vcpu_quota" {
