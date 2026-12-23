@@ -226,6 +226,17 @@ works at once), then restart `deploy/zinc-api` and look again. Tickets ended in 
 their old refund: list them and tell the owner. The FIRST prod deploy with PR 116 sets the maximum
 by itself.
 
+### Once, after the first zinc deploy with nitrite.zinc PR 119: save open invoice drafts again
+
+From that release on, an invoice counts what we really kept on each ended ticket. A draft saved
+BEFORE it still holds the old fixed 50%, and it would be issued exactly like that.
+
+1. Admin invoice page, as an owner: look for months with status "Draft" in the list.
+2. For each: choose that month, press "Reload", look at the new preview, press "Save draft". This
+   REPLACES the old draft of the month (a draft can't be edited). Check the numbers typed
+   by hand before you save.
+3. No draft in the list = nothing to do. Issued invoices never change.
+
 ### STOP: before SnatcherSeal's first partner invoice
 
 Do not issue one before a zinc release has both of these (lead's decision 2026-12-23; one zinc PR,
