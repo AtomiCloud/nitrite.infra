@@ -31,15 +31,18 @@ const staging = stagingAll.filter((a) => !isStagingOnly(a));
 const suffix = (n: string) => n.replace(/^nitrite-(staging-)?/, '');
 const wave = (a: any) => Number(a.metadata.annotations?.['argocd.argoproj.io/sync-wave'] ?? 0);
 
-test('guarantee FAQ preview is staging-only; checkout sale mode is unchanged', () => {
+test('guarantee: FAQ preview and paid sales are on in staging only', () => {
   const prod = Bun.YAML.parse(read('gitops/nitrite/values/argon.yaml')) as any;
   const staging = Bun.YAML.parse(read('gitops/nitrite-staging/values/argon.yaml')) as any;
   expect(prod.env.GUARANTEE_FAQ_PREVIEW).toBe('false');
   expect(staging.env.GUARANTEE_FAQ_PREVIEW).toBe('true');
   const zinc = Bun.YAML.parse(read('gitops/nitrite-staging/values/zinc.yaml')) as any;
-  expect(zinc.appSettings.Guarantee.Mode).toBe('Shadow');
-  // several times on one order: silent quotes only on staging, never offered
-  expect(zinc.appSettings.Guarantee.MultiTime).toBe('Shadow');
+  expect(zinc.appSettings.Guarantee.Mode).toBe('PaidPilot'); // owner 2026-12-22: everything on in staging
+  expect(zinc.appSettings.Guarantee.MultiTime).toBe('Live');
+  // prod sells no guarantee until the owner says so
+  const prodZinc = Bun.YAML.parse(read('gitops/nitrite/values/zinc.yaml')) as any;
+  expect(prodZinc.appSettings.Guarantee?.Mode ?? 'Off').toBe('Off');
+  expect(prodZinc.appSettings.Guarantee?.MultiTime ?? 'Off').toBe('Off');
 });
 
 describe('Argo apps: staging mirrors prod', () => {
@@ -1542,7 +1545,7 @@ describe.skipIf(!R || !existsSync(join(R ?? '', 'staging')))('rendered: quote se
     expect(jobs['quote-retrain-requests'].spec.jobTemplate.spec.template.spec.containers[0].resources.requests).toEqual({ cpu: '20m', memory: '128Mi' });
   });
 
-  test('zinc (staging): Guarantee Mode Shadow, QuoteUrl = the quote Service; token from the shared parameter', () => {
+  test('zinc (staging): Guarantee Mode PaidPilot, QuoteUrl = the quote Service; token from the shared parameter', () => {
     const z = docsIn('staging', 'nitrite-staging-zinc');
     const settings = z
       .filter((d) => d.kind === 'ConfigMap' && /^zinc-.*-config$/.test(d.metadata.name))
@@ -1551,7 +1554,7 @@ describe.skipIf(!R || !existsSync(join(R ?? '', 'staging')))('rendered: quote se
     expect(settings.length).toBeGreaterThan(0);
     const svc = quote().find((d) => d.kind === 'Service');
     for (const s of settings) {
-      expect(s.Guarantee.Mode).toBe('Shadow');
+      expect(s.Guarantee.Mode).toBe('PaidPilot');
       expect(s.Guarantee.QuoteUrl).toBe(`http://${svc.metadata.name}.${STAGING_NS}.svc.cluster.local:${svc.spec.ports[0].port}`);
       expect(s.Guarantee.QuoteToken ?? '').toBe(''); // the token is a secret: env only (the chart default is empty)
     }
