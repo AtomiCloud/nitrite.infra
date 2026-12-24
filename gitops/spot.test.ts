@@ -101,3 +101,14 @@ test('the policy logic is the one that was tried on a real API server', () => {
     "!has(object.spec.tolerations) || !object.spec.tolerations.exists(t, !has(t.key) || t.key == '' || t.key == 'durian.cloud/spot')",
   ]);
 });
+
+const envDir = (env: string) => process.env.RENDER_DIR && join(process.env.RENDER_DIR, env);
+test.if(['staging', 'prod'].every((e) => envDir(e) && existsSync(envDir(e)!)))('only staging\'s zinc database asks Karpenter to stay put (one instance: every move cuts it)', () => {
+  const holders = (env: string) =>
+    readdirSync(envDir(env)!)
+      .flatMap((f) => docsOf(readFileSync(join(envDir(env)!, f), 'utf8')))
+      .filter((d) => d.kind === 'Cluster' && d.spec.inheritedMetadata?.annotations?.['karpenter.sh/do-not-disrupt'] === 'true')
+      .map((d) => d.metadata.name);
+  expect(holders('staging')).toEqual(['zinc-maindb']);
+  expect(holders('prod')).toEqual([]); // prod has a standby and switches over instead
+});

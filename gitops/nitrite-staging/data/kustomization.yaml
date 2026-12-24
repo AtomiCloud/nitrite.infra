@@ -5,7 +5,8 @@
 #   - NO backups: staging data is disposable (no ObjectStore, ScheduledBackup or
 #     WAL archiving, and no backup IAM role in terraform).
 #   - ONE Postgres instance (prod has a standby, !A155) and no PDB: staging
-#     downtime is fine, and it never holds up a node drain.
+#     downtime is fine, and no PDB holds up a node drain. Only zinc-maindb asks
+#     Karpenter to leave it alone (last patch).
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 namespace: nitrite-staging
@@ -96,3 +97,11 @@ patches:
               connectionLimit: 10
               inRoles: [pg_read_all_data]
               passwordSecret: { name: quote-maindb-role }
+      # Karpenter must not move this pod to save a server: every move cuts the only
+      # instance, also in the middle of a payment test. CNPG puts the annotation on
+      # the running pod without a restart. It holds the pod's whole server.
+      # Not covered: AWS taking the spot server back, a crash. A node update waits
+      # up to 24 h for this pod; to let it go now: delete the pod by hand.
+      - op: add
+        path: /spec/inheritedMetadata/annotations
+        value: { karpenter.sh/do-not-disrupt: "true" }
