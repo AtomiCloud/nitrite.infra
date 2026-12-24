@@ -26,6 +26,7 @@ describe('spot pool', () => {
     expect(values(pool, 'topology.kubernetes.io/zone')).toEqual(values(onDemand, 'topology.kubernetes.io/zone'));
     expect(values(pool, 'kubernetes.io/arch')).toEqual(['amd64']);
     expect(pool.spec.limits).toEqual({ cpu: '12', memory: '48Gi' });
+    expect(pool.spec.disruption.consolidateAfter).toBe('30s'); // must stay under the pollers' one minute
   });
 
   test('the main pool stays on-demand only and untainted; both pools share one NodeClass', () => {
