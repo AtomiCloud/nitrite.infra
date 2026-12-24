@@ -204,6 +204,9 @@ scripts/set-image-tags --env prod zinc=<tag> tin=<tag> helium=<tag> argon=<tag>
 git commit -am "prod: pin image tags" && git push
 ```
 
+In prod, `zinc=<X.Y.Z>` moves the image **and** zinc's chart with its settings (git tag `vX.Y.Z` of nitrite.zinc).
+Staging reads the chart from nitrite.zinc's `main`, so a zinc settings change shows up there first.
+
 ### After a zinc deploy: look once at the termination fee
 
 Our Terms promise a termination fee of 50% of the ticket, at most S$5.00. zinc (from nitrite.zinc
