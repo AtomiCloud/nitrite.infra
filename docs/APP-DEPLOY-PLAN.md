@@ -52,7 +52,7 @@ below are the only fence.** They live in reviewed git, and tin never auto-syncs.
 | KTMB login (robot account) | tin `loginer`, `enricher` | **ON** | needed for holds; SnatcherSeal account only |
 | KTMB seat holds | tin `reserver` | **ON** | ruling: holds allowed. Unbought holds expire on KTMB's side |
 | **KTMB final buy** | tin `buyer.enabled` (no pod) **and** `appSettings.buyer.payEnabled` + env `ATOMI_BUYER__PAYENABLED` (Pay refused in code) | **OFF** (both) | **Owner flips this, nobody else** |
-| KTMB refunds | tin `terminator` | OFF | refund side of a buy |
+| KTMB refunds | tin `terminator` | OFF | refund side of a buy. **Launch condition: a tin release that contains the `reserved` status word (tin#53) must be deployed BEFORE terminator or buyer are switched on, else every cancel of a bought ticket is refused as unknown.** |
 | Force-complete / Duplicate refund | tin `recoverer` (+ `recoverer.repairEnable: false`) | OFF | buy side |
 | Payout approvals | tin `withdrawer` (+ `withdrawer.approveEnable: false`) | OFF | money path |
 | Cost backfill, spawner | tin | OFF | not needed |
