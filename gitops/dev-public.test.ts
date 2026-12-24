@@ -30,7 +30,7 @@ describe.if(there)('the Ingress of dev (M2)', () => {
     const r = process.env.RENDER_DIR && join(process.env.RENDER_DIR, 'staging');
     if (!r || !existsSync(r)) return;
     const staging = (f: string, name: string) => docsOf(read(join(r, f))).find((d) => d.kind === 'Ingress' && d.metadata.name === name)!;
-    const keep = (a: Record<string, string>) => Object.fromEntries(Object.entries(a).filter(([k]) => /^(alb\.ingress|external-dns)\./.test(k) && k !== 'alb.ingress.kubernetes.io/group.order'));
+    const keep = (a: Record<string, string>) => Object.fromEntries(Object.entries(a).filter(([k]) => /^(alb\.ingress|external-dns)\./.test(k) && !/group\.order|healthcheck-(interval|timeout)|unhealthy-threshold|target-group-attributes/.test(k))); // dev has group.order; staging's two-pods settings are not dev's
     const mine = Object.fromEntries(ingresses().map((d) => [d.metadata.name, d]));
     // the ONE difference: dev is last in the shared group (staging and prod have no group.order)
     for (const d of Object.values(mine)) expect(d.metadata.annotations['alb.ingress.kubernetes.io/group.order']).toBe('1000');

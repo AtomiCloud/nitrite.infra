@@ -491,7 +491,7 @@ describe('rollout safety (both envs)', () => {
     expect(api.readinessProbe).toEqual({ successThreshold: 1 }); // everything else inherited from the base
     expect(api.livenessProbe).toEqual({ initialDelaySeconds: 5 }); // chart default; the startupProbe covers the boot
     expect(api.startupProbe).toBeUndefined(); // chart default (/health/live, 5 s x 36, 10 s timeout)
-    expect(api.rollingUpdate).toBeUndefined();
+    expect(api.rollingUpdate).toEqual({ maxSurge: 2, maxUnavailable: 0 }); // two pods: two new ones at once
   });
   test('argon chart: minReadySeconds, maxUnavailable 0, startupProbe, 5 s probe timeouts', () => {
     const v = Bun.YAML.parse(read('gitops/charts/argon/values.yaml')) as any;
@@ -506,8 +506,60 @@ describe('rollout safety (both envs)', () => {
     for (const env of ['gitops/nitrite', 'gitops/nitrite-staging']) {
       const o = Bun.YAML.parse(read(env + '/values/argon.yaml')) as any;
       expect(o.minReadySeconds).toBeUndefined(); // both envs take the chart default
-      expect(o.rollingUpdate).toBeUndefined();
+      if (env === 'gitops/nitrite') expect(o.rollingUpdate).toBeUndefined();
     }
+  });
+});
+
+describe('two pods or more (staging first, owner 2026-12-24)', () => {
+  const sv = (svc: string) => Bun.YAML.parse(read(`gitops/nitrite-staging/values/${svc}.yaml`)) as any;
+  const parts = { argon: sv('argon'), zinc: sv('zinc').api };
+  test('prod values do not change: one pod, no autoscaling, no spread (prod follows by its own PR)', () => {
+    for (const f of ['argon', 'zinc', 'lithium']) {
+      const t = read(`gitops/nitrite/values/${f}.yaml`);
+      expect(t).not.toMatch(/topologySpreadConstraints|podDisruptionBudget|enabled: true, minReplicas/);
+    }
+  });
+  test.each(['argon', 'zinc'] as const)('%s: HPA on CPU only, 2 to 4, hard spread by server, two new pods at once', (n) => {
+    const p = parts[n];
+    expect(p.autoscaling.enabled).toBe(true);
+    expect(p.autoscaling.minReplicas).toBeGreaterThanOrEqual(2);
+    expect(p.autoscaling.targetCPUUtilizationPercentage).toBe(80);
+    expect(p.autoscaling.targetMemoryUtilizationPercentage).toBeUndefined(); // memory is always ~80-110% used
+    const c = p.topologySpreadConstraints[0];
+    expect([c.maxSkew, c.topologyKey, c.whenUnsatisfiable, c.matchLabelKeys]).toEqual([1, 'kubernetes.io/hostname', 'DoNotSchedule', ['pod-template-hash']]);
+    // tainted servers our pods may not use count as empty ones: minDomains 2 + nodeTaintsPolicy Honor, else both pods could share one server
+    expect([c.minDomains, c.nodeTaintsPolicy]).toEqual([2, 'Honor']);
+    expect(p.rollingUpdate).toEqual({ maxSurge: 2, maxUnavailable: 0 });
+  });
+  test('argon: PDB, drain (grace > pre-stop sleep + 15 s), 65 s keep-alive, sticky ALB, fast health check', () => {
+    const a = parts.argon;
+    expect(a.podDisruptionBudget).toEqual({ enabled: true, maxUnavailable: 1 });
+    expect(a.terminationGracePeriodSeconds).toBeGreaterThanOrEqual(a.preStopSleepSeconds + 15);
+    expect(a.env.KEEP_ALIVE_TIMEOUT).toBe('65000');
+    const an = a.ingress.annotations;
+    expect(an['alb.ingress.kubernetes.io/target-group-attributes']).toContain('stickiness.enabled=true');
+    expect(an['alb.ingress.kubernetes.io/healthcheck-interval-seconds']).toBe('10');
+  });
+  test('zinc: PDB manifest in the staging data app, base drain stays (grace > pre-stop + 15 s)', () => {
+    const pdb = docs('gitops/nitrite-staging/data/zinc-api-pdb.yaml')[0];
+    expect([pdb.kind, pdb.spec.maxUnavailable, pdb.spec.selector.matchLabels['app.kubernetes.io/name']]).toEqual(['PodDisruptionBudget', 1, 'zinc-api']);
+    expect(read('gitops/nitrite-staging/data/kustomization.yaml')).toContain('zinc-api-pdb.yaml');
+    const base = Bun.YAML.parse(read('gitops/nitrite/values/zinc.yaml')).api;
+    expect(base.terminationGracePeriodSeconds).toBeGreaterThanOrEqual(base.preStopSleepSeconds + 15);
+  });
+  test('the three staging Ingress drop a dead server after ~20 s', () => {
+    for (const v of [parts.argon.ingress.annotations, parts.zinc.ingress.annotations, sv('lithium').ingress.annotations]) {
+      expect(v['alb.ingress.kubernetes.io/healthcheck-interval-seconds']).toBe('10');
+      expect(v['alb.ingress.kubernetes.io/healthcheck-timeout-seconds']).toBe('5');
+      expect(v['alb.ingress.kubernetes.io/unhealthy-threshold-count']).toBe('2');
+    }
+  });
+  test('tin and helium stay at one pod', () => {
+    for (const f of ['tin', 'helium']) expect(read(`gitops/nitrite-staging/values/${f}.yaml`)).not.toMatch(/topologySpreadConstraints|minReplicas|autoscaling:\s*\{?\s*enabled: true/);
+  });
+  test('staging databases: max_connections 200 for zinc-maindb and lithium-maindb', () => {
+    expect(read('gitops/nitrite-staging/data/kustomization.yaml')).toContain('max_connections: "200"');
   });
 });
 
@@ -538,7 +590,7 @@ describe.skipIf(!R || !existsSync(join(R ?? '', 'staging')))('rendered envs', ()
         .filter((d: any) => d?.kind === 'Deployment' && ['zinc-api', 'nitrite-argon'].includes(d.metadata.name));
       expect(deps.map((d: any) => d.metadata.name).sort()).toEqual(['nitrite-argon', 'zinc-api']);
       for (const d of deps as any[]) {
-        expect({ env, n: d.metadata.name, s: d.spec.strategy.rollingUpdate }).toEqual({ env, n: d.metadata.name, s: { maxSurge: 1, maxUnavailable: 0 } });
+        expect({ env, n: d.metadata.name, s: d.spec.strategy.rollingUpdate }).toEqual({ env, n: d.metadata.name, s: { maxSurge: env === 'staging' ? 2 : 1, maxUnavailable: 0 } }); // staging runs 2+ pods: two new at once
         const c = d.spec.template.spec.containers[0];
         expect(c.readinessProbe.timeoutSeconds).toBeGreaterThanOrEqual(5);
         if (d.metadata.name === 'zinc-api') {
@@ -1092,7 +1144,11 @@ describe.skipIf(!R || !existsSync(join(R ?? '', 'staging')))('rendered envs', ()
       'ExternalSecret/quote',
       'ExternalSecret/quote-deploy-key',
       'ExternalSecret/quote-maindb-role',
+      'HorizontalPodAutoscaler/nitrite-argon', // two pods or more: staging first
+      'HorizontalPodAutoscaler/zinc-api',
       'Job/quote-db-grant',
+      'PodDisruptionBudget/nitrite-argon',
+      'PodDisruptionBudget/zinc-api',
       'Service/quote',
     ]);
     expect([...p].filter((x) => !s.has(x)).sort()).toEqual([
