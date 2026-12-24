@@ -658,16 +658,34 @@ The patch: add under the existing `patch: |-` in `gitops/nitrite-staging/secrets
         value: "false"
 ```
 
-Merge (prod title: `(reaches prod: yes)`). Argo CD syncs, the Secret changes, Reloader starts a new zinc-api pod: a few
-minutes. **Then check both** (staging: `-n nitrite-staging`):
+Merge (prod title: `(reaches prod: yes)`). Argo CD syncs, the Secret changes, Reloader starts a new zinc-api pod.
+**Sales are fully stopped about 5 minutes after the merge** (drill in staging, 24 Dec 2026: first refused order after 3:23,
+the old pod could still sell until it left, after 4:20-4:43). **Then check both** (staging: `-n nitrite-staging`):
 
 ```bash
 # 1. the switch arrived: prints false (never print the whole Secret)
 scripts/ss kubectl -n nitrite get secret zinc -o go-template='{{index .data "ATOMI_Payment__Card__BookingsEnabled" | base64decode}}{{"\n"}}'
 scripts/ss kubectl -n nitrite get secret zinc -o go-template='{{index .data "ATOMI_Payment__PayNow__BookingsEnabled" | base64decode}}{{"\n"}}'
-# 2. a NEW pod runs with it: AGE a few minutes, READY 1/1
+# 2. only NEW pods are left: AGE a few minutes, READY 1/1. While an old pod is in the list, it can still sell.
 scripts/ss kubectl -n nitrite get pods -l app.kubernetes.io/name=zinc-api
 ```
+
+**Urgent? Two steps by hand** bring it from about 5 minutes to 1-2 (staging: new pod ready 34 s after the merge; prod is an
+estimate, its new pod must first pass 30 s of checks):
+
+```bash
+# a. right after the merge: do not wait for Argo CD's next look (up to 3 minutes)
+scripts/ss kubectl -n argocd annotate app nitrite-zinc argocd.argoproj.io/refresh=normal --overwrite    # staging: nitrite-staging-zinc
+# b. list the pods until the NEWEST one is READY 1/1, THEN delete each older one by its name
+scripts/ss kubectl -n nitrite get pods -l app.kubernetes.io/name=zinc-api --sort-by=.metadata.creationTimestamp
+scripts/ss kubectl -n nitrite delete pod <old pod>
+```
+
+Never delete an old pod before the newest one is READY: the site is then down for some seconds (it happened in the drill).
+There can be more than one old pod, when another change was rolling out at the same time.
+
+What a customer sees: a fresh checkout page says "Booking is switched off right now" and the pay button is off. Refunds,
+"pay again", Trips and saving a card go on.
 
 **Never use `Payment:Airwallex:Enabled` for this**, nor `Card:Enabled` or `PayNow:Enabled`: they stop money that is
 already moving (payment messages from Airwallex, paying again, PayNow orders and refunds). Selling again: `git revert`.
