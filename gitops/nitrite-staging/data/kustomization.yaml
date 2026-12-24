@@ -5,7 +5,8 @@
 #   - NO backups: staging data is disposable (no ObjectStore, ScheduledBackup or
 #     WAL archiving, and no backup IAM role in terraform).
 #   - ONE Postgres instance (prod has a standby, !A155) and no PDB: staging
-#     downtime is fine, and it never holds up a node drain.
+#     downtime is fine, and no PDB holds up a node drain. Both clusters only ask
+#     Karpenter to leave them alone (last patch).
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 namespace: nitrite-staging
@@ -62,6 +63,14 @@ patches:
       - op: replace
         path: /spec/initContainers/0/image
         value: docker.dragonflydb.io/dragonflydb/dragonfly:v2.2.1
+  # Ask only for what a cache uses: 5-17 MB each, measured 2026-12-23 during a race
+  # (the base asks 320Mi). The limit (448Mi) and --maxmemory (300mb) stay, so a cache
+  # may still grow; only the room kept free for it shrinks.
+  - target: { group: dragonflydb.io, kind: Dragonfly }
+    patch: |-
+      - op: replace
+        path: /spec/resources/requests/memory
+        value: 64Mi
   # The poller -> reserver messages go through tin-livecache. When its node is busy,
   # 250m keeps the slowest 5% near 0.5 ms for a receiver on another node (50m: ~1.5 ms). No CPU limit on purpose: a limit
   # pauses the cache in the middle of a burst.
@@ -96,3 +105,13 @@ patches:
               connectionLimit: 10
               inRoles: [pg_read_all_data]
               passwordSecret: { name: quote-maindb-role }
+  # Karpenter must not move zinc's or sign-in's database to save a server: every move
+  # cuts the only instance, also in the middle of a payment test. CNPG puts the
+  # annotation on the running pod without a restart. It holds the pod's whole server.
+  # Not covered: AWS taking the spot server back, a crash. A node update waits
+  # up to 24 h for these pods; to let one go now: delete the pod by hand.
+  - target: { group: postgresql.cnpg.io, kind: Cluster }
+    patch: |-
+      - op: add
+        path: /spec/inheritedMetadata/annotations
+        value: { karpenter.sh/do-not-disrupt: "true" }
