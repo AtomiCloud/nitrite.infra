@@ -206,6 +206,8 @@ git commit -am "prod: pin image tags" && git push
 
 In prod, `zinc=<X.Y.Z>` moves the image **and** zinc's chart with its settings (git tag `vX.Y.Z` of nitrite.zinc).
 Staging reads the chart from nitrite.zinc's `main`, so a zinc settings change shows up there first.
+**Undo a prod zinc update with `git revert`** of the pin commit, not by setting an old version: that would also take
+the old chart (before v1.115.0: no `startupProbe`, no `minReadySeconds`).
 
 ### After a zinc deploy: look once at the termination fee
 
@@ -479,6 +481,11 @@ reaches both on merge. To stage a config change: put it in the staging override 
 it into the base (and drop the override) in a second PR. Image tags: `scripts/set-image-tags`
 (staging by default, then `--env prod`). `gitops/environments.test.ts` (CI) renders both envs
 and fails if staging points at anything of prod's or the other way round.
+
+**Title rule (lead, 24 Dec 2026): a PR that reaches prod on merge says so in its title: `(reaches prod: yes)`.**
+That is every change to `gitops/nitrite/**` (also `data`, `lithium`, `secrets`), `gitops/charts/argon`,
+`gitops/platform/**` and `gitops/clusters/raichu-emerald/{nitrite,platform}.yaml`, even when it is meant for staging.
+Two exceptions reach prod later: `values/tin.yaml` and `secrets/tin` wait for a Sync by hand (section 7).
 
 **Verify staging** (read-only):
 
