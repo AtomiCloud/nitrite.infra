@@ -751,11 +751,12 @@ describe.skipIf(!R || !existsSync(join(R ?? '', 'staging')))('rendered envs', ()
   });
 
   // Unclear KTMB payment check: tin recoverer.walletCheckEnable + zinc Booking:KtmbNotPaidEnabled travel together,
-  // both envs since the owner prod batch (2026-12-21); the recoverer itself stays OFF (inert until launch).
-  test('unclear-payment check: ON in both envs (tin + zinc together); the recoverer and repair stay off', () => {
+  // OFF in staging since 2026-12-24 (KTMB's wallet number can stay the same after a purchase, so "not paid" proves nothing);
+  // still on in prod, where the recoverer itself stays OFF (inert until launch).
+  test('unclear-payment check: OFF in staging, on in prod (tin + zinc together); the recoverer and repair stay off', () => {
     const stg = Bun.YAML.parse(read('gitops/nitrite-staging/values/tin.yaml')) as any;
     const base = Bun.YAML.parse(read('gitops/nitrite/values/tin.yaml')) as any;
-    expect(stg.appSettings.recoverer.walletCheckEnable).toBe(true);
+    expect(stg.appSettings.recoverer.walletCheckEnable).toBe(false);
     expect(base.appSettings.recoverer.walletCheckEnable).toBe(true);
     expect(base.recoverer.enabled).toBe(false);
     expect(base.appSettings.recoverer.repairEnable).toBe(false);
@@ -776,7 +777,7 @@ describe.skipIf(!R || !existsSync(join(R ?? '', 'staging')))('rendered envs', ()
       return found;
     };
     expect(zincFlag('staging').length).toBeGreaterThan(0);
-    expect(zincFlag('staging').map(truthy)).toEqual(zincFlag('staging').map(() => true));
+    expect(zincFlag('staging').map(truthy)).toEqual(zincFlag('staging').map(() => false));
     expect(zincFlag('prod').length).toBeGreaterThan(0);
     expect(zincFlag('prod').map(truthy)).toEqual(zincFlag('prod').map(() => true));
   });

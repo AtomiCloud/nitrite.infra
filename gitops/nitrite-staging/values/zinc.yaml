@@ -55,10 +55,10 @@ appSettings: &settings
     MaxOpenMultiSlotBookings: 3
     # PayNow orders may hold several times / together lines (zinc >= #124; paid up front, same rules as cards). Staging only.
     MultiSlotPayNowEnabled: true
-    # Unclear KTMB payment on a multi-slot / party booking: accept tin's proven "KTMB kept no money" resolution
-    # (machine/ktmb-not-paid: wallet unchanged + clean ticket scans) and reopen the row. Staging only; prod renders
-    # nothing (zinc default: off). Pairs with tin recoverer.walletCheckEnable below.
-    KtmbNotPaidEnabled: true
+    # Unclear KTMB payment on a multi-slot / party booking: tin's "KTMB kept no money" resolution
+    # (machine/ktmb-not-paid) is refused. OFF since 2026-12-24, together with tin recoverer.walletCheckEnable:
+    # KTMB's wallet number can stay the same after a purchase (see values/tin.yaml).
+    KtmbNotPaidEnabled: false
   # Customer email (receipts, refunds, card notices) ON in staging only, over AWS
   # SES (Pod Identity role zinc_api_staging may only ses:SendEmail From
   # noreply@snatcherseal.com = Brand:SenderEmail from the base). SES is in its
