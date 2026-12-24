@@ -34,6 +34,10 @@ Run everything from the repo root. Rules:
 - Turn on the leak-guard hooks once per clone: `git config core.hooksPath .githooks`.
   pre-commit checks the staged files and pre-push checks every pushed commit.
   CI runs the same checks.
+- **`main` changes only through a PR** (a GitHub rule, also for admins): the checks `check`, `gitops` and
+  `terraform` must be green, no approval needed. `git push` to `main` is refused, also in an emergency. Wherever this
+  file says "by PR": `git switch -c <branch>`, commit, `git push -u origin HEAD`, `gh pr create --fill`, merge when green
+  (about a minute). A merge is live at once. The rule itself: "The rule on `main`" in step 9.
 
 Time budget, first build: ~60–90 min. EKS takes ~15 min; the rest is waiting on syncs.
 
@@ -85,7 +89,7 @@ scripts/ss aws sts get-caller-identity     # right account?
    ```bash
    bun scripts/secrets/import.ts               # lists (by NAME) any fy secret not set yet
    bun scripts/secrets/check.ts --preflight    # + cloudflare.dns_token and ktmb.* are sealed
-   git add secrets/ && git commit -m "secrets: seal" && git push
+   git add secrets/ && git commit -m "secrets: seal"    # on a branch, then by PR
    ```
 
    The first apply and boot need only **AWS + Cloudflare + KTMB**:
@@ -125,7 +129,7 @@ Then commit `secrets/derived.sops.yaml` **right away**. It holds the zinc data k
 lose it and the state, and the encrypted data is gone.
 
 ```bash
-git add secrets/derived.sops.yaml && git commit -m "secrets: derived keys" && git push
+git add secrets/derived.sops.yaml && git commit -m "secrets: derived keys" && git push -u origin HEAD   # on a branch, then by PR
 ```
 
 Notes:
@@ -199,9 +203,9 @@ Images must already be on GHCR (gap G2). Pins are **per environment**, staging f
 
 ```bash
 scripts/set-image-tags zinc=<tag> tin=<tag> helium=<tag> argon=<tag>              # staging (default)
-git commit -am "staging: pin image tags" && git push    # verify staging, then:
+git commit -am "staging: pin image tags"    # by PR; verify staging, then on a new branch:
 scripts/set-image-tags --env prod zinc=<tag> tin=<tag> helium=<tag> argon=<tag>
-git commit -am "prod: pin image tags" && git push
+git commit -am "prod: pin image tags"       # by PR
 ```
 
 In prod, `zinc=<X.Y.Z>` moves the image **and** zinc's chart with its settings (git tag `vX.Y.Z` of nitrite.zinc).
@@ -575,7 +579,7 @@ scripts/tf cluster plan -var allow_new_generated_secrets=true
 #   expect: 30 to add, 1 to change (aws_iam_role_policy.pod["eso"]), 0 to destroy
 scripts/tf cluster apply -var allow_new_generated_secrets=true   # waits for the staging cert: ISSUED
 bun scripts/secrets/writeback.ts          # staging_* keys -> secrets/derived.sops.yaml
-git add secrets/derived.sops.yaml && git commit -m "secrets: staging derived keys" && git push
+git add secrets/derived.sops.yaml && git commit -m "secrets: staging derived keys" && git push -u origin HEAD   # on a branch, then by PR
 # 2. merge the staging PR: the root app (auto-sync) creates namespace nitrite-staging,
 #    store aws-ssm-staging, the VAP/Reloader updates, and the parent app nitrite-staging,
 #    which brings up data -> lithium (+ provisioner) -> zinc -> helium, argon.
@@ -590,7 +594,7 @@ only lets keys that are NOT yet in SSM be minted; every prod key still must come
 
 | Task | Command |
 |---|---|
-| Upgrade an app | `scripts/set-image-tags zinc=<tag>` (staging) → commit → push → verify staging → `scripts/set-image-tags --env prod zinc=<tag>` → commit → push |
+| Upgrade an app | `scripts/set-image-tags zinc=<tag>` (staging) → by PR → verify staging → `scripts/set-image-tags --env prod zinc=<tag>` → by PR |
 | Change / add a secret | owner `fy secret set <NAME>` → `bun scripts/secrets/import.ts` → `scripts/tf cluster apply` → `scripts/refresh-secrets [svc…]` → commit `secrets/` |
 | Rotate the Cloudflare token | owner creates the new token (same scope), `fy secret set SNATCHERSEAL_CLOUDFLARE_DNS_TOKEN` → `bun scripts/secrets/import.ts cloudflare` → `scripts/tf cluster apply` → `scripts/refresh-secrets external-dns` (Reloader restarts external-dns; the script waits for it) → only THEN revoke the old token in Cloudflare → commit `secrets/` |
 | Edit secrets by hand | `sops --config secrets/.sops.yaml secrets/secrets.sops.yaml` (in your own terminal), or decrypt to the gitignored `secrets/secrets.dec.yaml`, edit, `bun scripts/secrets/seal.ts --dec`, delete the .dec file |
@@ -598,15 +602,29 @@ only lets keys that are NOT yet in SSM be minted; every prod key still must come
 | Rotate a generated key | `docs/SECRETS.md` §3 |
 | Rotate Logto's SES send key | 1. `scripts/tf cluster apply -replace='aws_iam_access_key.logto_ses["staging"]'` (or `["prod"]`) and let it FINISH (both SSM values written; email codes fail from here until step 4). 2. Only then `T=$(date +%s); scripts/ss kubectl -n <ns> annotate externalsecret lithium-email force-sync=$T --overwrite` (a refresh started DURING the apply may hold a new id with the old secret; this one reads both new values). 3. Wait until `scripts/ss kubectl -n <ns> get externalsecret lithium-email -o jsonpath='{.status.refreshTime}'` is later than `$T` and Ready is True. 4. Sync `<app>-lithium`; its log must say `SES test send ok` and `updated email connector` (the test send uses the pair from the Secret, so a mixed pair fails here instead of reaching Logto). No repo change |
 | Rotate a Logto app secret / the bootstrap master key, rerun the Logto provisioner | step 6 "Rotations" (in-cluster only; sync `nitrite-lithium`) |
-| Flip another fence (OWNER ONLY) | edit the flag in `gitops/nitrite/values/<svc>.yaml` (BOTH envs: staging inherits it unless `gitops/nitrite-staging/values/<svc>.yaml` overrides it), reviewed commit, push, manual Sync for tin |
+| Flip another fence (OWNER ONLY) | edit the flag in `gitops/nitrite/values/<svc>.yaml` (BOTH envs: staging inherits it unless `gitops/nitrite-staging/values/<svc>.yaml` overrides it), reviewed, by PR, manual Sync for tin |
 | On-demand DB backup | `scripts/ss kubectl cnpg backup zinc-maindb -n nitrite --method plugin --plugin-name barman-cloud.cloudnative-pg.io` |
 | Logical dump (for moves) | `scripts/ss kubectl -n nitrite exec zinc-maindb-1 -c postgres -- pg_dump -Fc -d nitrite-zinc > zinc.dump` (keep it private, never commit) |
-| Node cap, AWS vCPU quota | Cap: `limits` in `gitops/platform/nodes/nodepool.yaml` (GitOps). The cluster plan warns while the live AWS quota is below the cap (`terraform/cluster/quota.tf`). Live quota: `scripts/ss aws service-quotas get-service-quota --region ap-southeast-1 --service-code ec2 --quota-code L-1216C47A --query Quota.Value`. Request state: `scripts/ss aws service-quotas list-requested-service-quota-change-history-by-quota --region ap-southeast-1 --service-code ec2 --quota-code L-1216C47A --query 'RequestedQuotas[].[DesiredValue,Status]'`. Ask for more (OWNER OK first, never while one is open): `scripts/ss aws service-quotas request-service-quota-increase --region ap-southeast-1 --service-code ec2 --quota-code L-1216C47A --desired-value 40`. Only the LIVE quota counts: AWS can refuse, or approve less than asked. Then nothing running breaks: on-demand capacity stops at the live quota (16 vCPU = at most 8 nodes of 2 vCPU) and extra pods wait |
+| Node cap, AWS vCPU quota | Cap: `limits` in `gitops/platform/nodes/nodepool.yaml` (GitOps). The cluster plan warns while the live AWS quota is below the cap (`terraform/cluster/quota.tf`). Live quota: `scripts/ss aws service-quotas get-service-quota --region ap-southeast-1 --service-code ec2 --quota-code L-1216C47A --query Quota.Value`. Request state: `scripts/ss aws service-quotas list-requested-service-quota-change-history-by-quota --region ap-southeast-1 --service-code ec2 --quota-code L-1216C47A --query 'RequestedQuotas[].[DesiredValue,Status]'`. Ask for more (OWNER OK first, never while one is open): `scripts/ss aws service-quotas request-service-quota-increase --region ap-southeast-1 --service-code ec2 --quota-code L-1216C47A --desired-value 40`. Only the LIVE quota counts: AWS can refuse, or approve less than asked. Then nothing running breaks: on-demand capacity stops at the live quota (40 vCPU since 24 Dec 2026, 16 before) and extra pods wait |
 | Spot pool | `gitops/platform/nodes/spot.yaml`. Pods get it only when CREATED, so after the first rollout recreate staging's pods: `scripts/ss kubectl -n nitrite-staging delete pod --all` (staging is down for some minutes; `rollout restart` does not work for the caches and databases, their operators undo it). Who is where: `scripts/ss kubectl get pods -A -o wide` + `get nodes -L karpenter.sh/capacity-type`. Off switch (also if AWS has no spot capacity and staging pods stay Pending): one commit that deletes the binding `staging-on-spot` in `spot.yaml` and its test in `gitops/spot.test.ts`; once Argo CD has synced `platform-nodes`, recreate staging's pods the same way |
 | Pinned CPUs (staging) | `gitops/platform/nodes/pinned.yaml`; its header says what a pod needs. Proof for a pod: `scripts/ss kubectl -n nitrite-staging exec <pod> -- cat /sys/fs/cgroup/cpuset.cpus.effective` shows ONE CPU, and `nr_throttled` in `/sys/fs/cgroup/cpu.stat` stays 0. Way back: remove the pod's `durian.cloud/pinned` nodeSelector AND toleration (with the toleration left, the pod can land there again); the server goes by itself |
 | EKS upgrade | bump `kubernetes_version` one minor at a time, `scripts/tf cluster apply` |
 | Argo CD upgrade | bump `argocd_chart_version` in `terraform/platform/variables.tf`, `scripts/tf platform apply` |
-| Flip the buy (OWNER ONLY) | in ONE reviewed commit, set BOTH `buyer.enabled: true` and `appSettings.buyer.payEnabled: true` in `values/tin.yaml`, AND remove `ATOMI_BUYER__PAYENABLED` from the `tin` ExternalSecret; push; manual Sync |
+| Flip the buy (OWNER ONLY) | in ONE reviewed commit, set BOTH `buyer.enabled: true` and `appSettings.buyer.payEnabled: true` in `values/tin.yaml`, AND remove `ATOMI_BUYER__PAYENABLED` from the `tin` ExternalSecret; by PR; manual Sync |
+
+### The rule on `main`
+
+The rule is `.github/main-rule.json`. It lives in GitHub's settings, so a change to that file does nothing by itself.
+
+```bash
+# is it on? Expect: deletion, non_fast_forward, pull_request, required_status_checks
+gh api repos/AtomiCloud/nitrite.infra/rules/branches/main --jq '[.[].type]'
+# OFF (only if GitHub's checks are broken and prod cannot wait), then ON again right after:
+gh api -X DELETE "repos/AtomiCloud/nitrite.infra/rulesets/$(gh api repos/AtomiCloud/nitrite.infra/rulesets --jq '.[] | select(.name == "main: PR + green checks").id')"
+gh api -X POST repos/AtomiCloud/nitrite.infra/rulesets --input .github/main-rule.json
+```
+
+A renamed CI job (`check`, `gitops`, `terraform`) blocks every merge until the rule has the new name too.
 
 ### Emergency: stop selling
 
