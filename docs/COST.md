@@ -90,8 +90,9 @@ What guards it:
 
 ## Spot nodes
 
-`gitops/platform/nodes/spot.yaml`: a second, tainted NodePool on spot capacity. Only staging
-runs there, always (prod's KTMB watchers follow in part 2, with a fallback to on-demand).
+`gitops/platform/nodes/spot.yaml`: a second, tainted NodePool on spot capacity. Staging runs
+there, always. Prod's KTMB watchers prefer it and fall back to on-demand nodes, inside that
+pool's cap.
 
 A spot t3/t3a.medium with a 30 GiB disk costs ≈ **$24–25/month** (30-day average spot price,
 2026-12-23; the Auto Mode fee and the disk get no spot discount), against $41.47 for an
@@ -106,13 +107,15 @@ staging fits) costs ≈ $40–42.
 | Peak load, with spot (lighter watchers) | 4 | 2–3 | ≈ 374–401 |
 | **Both caps full all month** (needs AWS's quota raise) | 16 | 6 | ≈ 969–976 |
 
-The saving starts with part 2: until then a temporary hold keeps the on-demand nodes from
-being merged, so staging's spot nodes come on top (≈ $40–51/month). At today's size spot saves
-almost nothing; it pays off as watchers grow. CPU credits and dearer node types come on top (see above): watchers are CPU-heavy, expect ≈ $10–40/month at peak load.
+Seen 2026-12-24: 3 on-demand nodes and 3 small spot nodes. The on-demand nodes are not merged by themselves
+(the hold in `nodepool.yaml`): a merge would restart ~22 prod pods at any hour to save ≈ $8/month, so fewer prod nodes
+is a planned step of its own. At today's size spot saves almost nothing; it pays off as watchers grow. CPU credits and dearer
+node types come on top (see above): watchers are CPU-heavy, expect ≈ $10–40/month at peak load.
 
 What AWS taking a node back looks like: 2 minutes' notice, then its pods start on another
-node. Staging: the pods on that node are down until a new node is up and their volumes are
-re-attached in the same zone (not measured yet); its databases have one instance, and a cache
+node. Watchers: they are not retried, the next minute's set covers their dates. Staging: the pods on that node are down until a new node is up and their volumes are
+re-attached in the same zone (drill 2026-12-23, server removed through Kubernetes: all ready after
+2 min 15 s, sign-in away for 2 min, no data lost); its databases have one instance, and a cache
 can lose what it wrote since its last snapshot. AWS's band for the last month in this region:
 5–15% of t3/t3a.medium spot nodes taken back.
 

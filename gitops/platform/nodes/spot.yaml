@@ -4,6 +4,12 @@
 # Forced, not preferred: with free room on an on-demand node the scheduler would
 # simply use that, and no spot node would ever start. No spot capacity = staging
 # waits. Staging can never take prod's room.
+# Prod's KTMB watchers (helium-pollee Jobs, about 2 minutes each, a new set every
+# minute) PREFER it: free room anywhere first, then new spot nodes, and on-demand
+# nodes if there is no spot. When nodes are full, normal prod pods win.
+# Never on spot: prod databases, caches, zinc, argon, Logto and every tin worker.
+# tin-poller in particular: its pod OWNS the watcher Jobs, so losing it deletes
+# them all.
 apiVersion: karpenter.sh/v1
 kind: NodePool
 metadata:
@@ -47,7 +53,7 @@ spec:
         - key: kubernetes.io/arch
           operator: In
           values: ["amd64"]
-  # 6 nodes of 2 vCPU. Staging needs 1 or 2.
+  # 6 nodes of 2 vCPU: 4 at peak load, 2 more for a ticket release.
   limits:
     cpu: "12"
     memory: 48Gi
@@ -90,6 +96,7 @@ spec:
           ]
 ---
 # The guard: a prod pod that could land on spot is refused, whoever made it.
+# Only a real watcher may: both labels AND made by a Job.
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
 metadata:
@@ -102,6 +109,14 @@ spec:
         apiVersions: ["v1"]
         operations: ["CREATE", "UPDATE"]
         resources: ["pods"]
+  matchConditions:
+    - name: not-a-watcher
+      expression: >-
+        !(has(object.metadata.labels)
+          && object.metadata.labels[?'atomi.cloud/service'].orValue('') == 'helium'
+          && object.metadata.labels[?'atomi.cloud/module'].orValue('') == 'pollee'
+          && has(object.metadata.ownerReferences)
+          && object.metadata.ownerReferences.exists(o, o.kind == 'Job' && o.apiVersion == 'batch/v1'))
   validations:
     - expression: >-
         !has(object.spec.tolerations) || !object.spec.tolerations.exists(t,
@@ -141,3 +156,70 @@ spec:
   matchResources:
     namespaceSelector:
       matchLabels: { kubernetes.io/metadata.name: nitrite-dev }
+---
+apiVersion: scheduling.k8s.io/v1
+kind: PriorityClass
+metadata:
+  name: interruptible
+value: -100
+preemptionPolicy: Never
+globalDefault: false
+description: "KTMB watchers: normal pods may take their place, they never push anyone out."
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: MutatingAdmissionPolicy
+metadata:
+  name: prefer-spot
+spec:
+  # If the policy breaks, pods start as before, on on-demand nodes.
+  failurePolicy: Ignore
+  reinvocationPolicy: Never
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE"]
+        resources: ["pods"]
+  matchConditions:
+    # system pods and anything that already chose a priority keep it
+    - name: no-priority-class
+      expression: "!has(object.spec.priorityClassName) || object.spec.priorityClassName == ''"
+  variables:
+    - name: toleration
+      expression: >-
+        {"key": "durian.cloud/spot", "operator": "Equal", "value": "true", "effect": "NoSchedule"}
+    - name: term
+      expression: >-
+        {"weight": dyn(100), "preference": dyn({"matchExpressions": [{"key": dyn("karpenter.sh/capacity-type"), "operator": dyn("In"), "values": dyn(["spot"])}]})}
+  mutations:
+    # add to what the pod already has, never replace it
+    - patchType: JSONPatch
+      jsonPatch:
+        expression: >-
+          [
+            has(object.spec.tolerations)
+              ? JSONPatch{op: "add", path: "/spec/tolerations/-", value: variables.toleration}
+              : JSONPatch{op: "add", path: "/spec/tolerations", value: [variables.toleration]},
+            !has(object.spec.affinity)
+              ? JSONPatch{op: "add", path: "/spec/affinity", value: {"nodeAffinity": {"preferredDuringSchedulingIgnoredDuringExecution": [variables.term]}}}
+              : !has(object.spec.affinity.nodeAffinity)
+              ? JSONPatch{op: "add", path: "/spec/affinity/nodeAffinity", value: {"preferredDuringSchedulingIgnoredDuringExecution": [variables.term]}}
+              : !has(object.spec.affinity.nodeAffinity.preferredDuringSchedulingIgnoredDuringExecution)
+              ? JSONPatch{op: "add", path: "/spec/affinity/nodeAffinity/preferredDuringSchedulingIgnoredDuringExecution", value: [variables.term]}
+              : JSONPatch{op: "add", path: "/spec/affinity/nodeAffinity/preferredDuringSchedulingIgnoredDuringExecution/-", value: variables.term},
+            JSONPatch{op: "add", path: "/spec/priorityClassName", value: "interruptible"},
+            JSONPatch{op: "add", path: "/spec/priority", value: -100},
+            JSONPatch{op: "add", path: "/spec/preemptionPolicy", value: "Never"}
+          ]
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: MutatingAdmissionPolicyBinding
+metadata:
+  name: prefer-spot-prod-watchers
+spec:
+  policyName: prefer-spot
+  matchResources:
+    namespaceSelector:
+      matchLabels: { kubernetes.io/metadata.name: nitrite }
+    objectSelector: # the labels tin's poller puts on its Jobs (nitrite.tin lib/poller/job.go)
+      matchLabels: { atomi.cloud/service: helium, atomi.cloud/module: pollee }
