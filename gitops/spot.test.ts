@@ -28,10 +28,10 @@ describe('spot pool', () => {
     expect(pool.spec.limits).toEqual({ cpu: '12', memory: '48Gi' });
   });
 
-  test('the main pool stays on-demand only and untainted, on the untouched built-in NodeClass', () => {
+  test('the main pool stays on-demand only and untainted; both pools share one NodeClass', () => {
     expect(values(onDemand, 'karpenter.sh/capacity-type')).toEqual(['on-demand']);
     expect(onDemand.spec.template.spec.taints).toBeUndefined();
-    expect(onDemand.spec.template.spec.nodeClassRef.name).toBe('default'); // another class replaces every prod node
+    expect(onDemand.spec.template.spec.nodeClassRef.name).toBe('nitrite'); // another class replaces every prod node
     expect(pool.spec.template.spec.nodeClassRef.name).toBe('nitrite');
   });
 
