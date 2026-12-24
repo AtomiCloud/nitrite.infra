@@ -41,6 +41,3 @@ keys.txt
 # Partial backend config generated from bootstrap outputs (holds the account id)
 terraform/*/backend.hcl
 .render/
-
-# scripts/move-pv-az state (volume/snapshot ids, saved manifests)
-.move-pv-az/
