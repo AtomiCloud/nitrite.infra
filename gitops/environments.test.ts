@@ -605,13 +605,25 @@ describe.skipIf(!R || !existsSync(join(R ?? '', 'staging')))('rendered envs', ()
     return out;
   };
 
-  test('zinc card bookings: ON everywhere in both envs, and never on with Airwallex live', () => {
-    const st = cardBookings('staging');
-    const pr = cardBookings('prod');
-    expect(st.length).toBeGreaterThan(0);
-    expect(pr.length).toBeGreaterThan(0);
-    expect(st.map(truthy)).toEqual(st.map(() => true));
-    expect(pr.map(truthy)).toEqual(pr.map(() => true));
+  // Selling is ON, or stopped on purpose (RUNBOOK "Emergency: stop selling"). The ExternalSecret decides (env beats the
+  // settings file), so it must say exactly "true" or "false"; "true" needs every other source to agree, and a "false"
+  // that is only in the settings file would stop nothing.
+  const sales = (env: 'prod' | 'staging', method: 'Card' | 'PayNow') => {
+    const es = rendered(env)
+      .filter((r) => r.app.endsWith('-zinc.yaml'))
+      .flatMap((r) => docsOf(r.text))
+      .find((d: any) => d?.kind === 'ExternalSecret' && d.metadata.name === 'zinc');
+    const v = es.spec.target.template.data[`ATOMI_Payment__${method}__BookingsEnabled`];
+    expect(['true', 'false']).toContain(v);
+    return v === 'true';
+  };
+  const expectCardSales = (env: 'prod' | 'staging') => {
+    expect(cardBookings(env).length).toBeGreaterThan(0);
+    if (sales(env, 'Card')) expect({ env, card: cardBookings(env).map(truthy) }).toEqual({ env, card: cardBookings(env).map(() => true) });
+  };
+
+  test('zinc card bookings: ON everywhere (or stopped in the ExternalSecret), and never on with Airwallex live', () => {
+    for (const env of ['prod', 'staging'] as const) expectCardSales(env);
     for (const env of ['prod', 'staging'] as const) expect({ env, live: zincFlags(env).allowLive.some(truthy) }).toEqual({ env, live: false });
   });
 
@@ -644,7 +656,7 @@ describe.skipIf(!R || !existsSync(join(R ?? '', 'staging')))('rendered envs', ()
     expect(pr.length).toBeGreaterThan(0);
     expect(pr.map(truthy)).toEqual(pr.map(() => true));
     // the cart needs card bookings: on everywhere the cart is
-    for (const env of ['prod', 'staging'] as const) expect(cardBookings(env).map(truthy)).toEqual(cardBookings(env).map(() => true));
+    for (const env of ['prod', 'staging'] as const) expectCardSales(env);
     expect(zincFlags('staging').allowLive.some(truthy)).toBe(false);
   });
 
@@ -705,7 +717,7 @@ describe.skipIf(!R || !existsSync(join(R ?? '', 'staging')))('rendered envs', ()
         expect({ env, k, v: live[k].map(truthy) }).toEqual({ env, k, v: live[k].map(() => want) });
       }
       expect(multiTrip(env).map(truthy)).toEqual(multiTrip(env).map(() => true));
-      expect(cardBookings(env).map(truthy)).toEqual(cardBookings(env).map(() => true));
+      expectCardSales(env);
     }
   });
 
@@ -771,7 +783,7 @@ describe.skipIf(!R || !existsSync(join(R ?? '', 'staging')))('rendered envs', ()
     return out;
   };
 
-  test('zinc PayNow: ON everywhere in both envs, and never on with Airwallex live', () => {
+  test('zinc PayNow: ON everywhere in both envs (new orders may be stopped in the ExternalSecret), and never on with Airwallex live', () => {
     // exact values only: .NET reads "True" / "TRUE" as true too, so anything but an explicit false is not "off"
     const isOn = (v: unknown) => v === true || v === 'true';
     const esOf = (env: 'prod' | 'staging') =>
@@ -782,13 +794,13 @@ describe.skipIf(!R || !existsSync(join(R ?? '', 'staging')))('rendered envs', ()
     const st = payNowFlags('staging');
     const pr = payNowFlags('prod');
     for (const k of ['Enabled', 'BookingsEnabled', 'AutoRefundEnabled'] as const) {
-      // the ES env wins at runtime: it must pin every flag in both envs
-      expect(isOn(esOf('prod')[`ATOMI_Payment__PayNow__${k}`])).toBe(true);
-      expect(isOn(esOf('staging')[`ATOMI_Payment__PayNow__${k}`])).toBe(true);
-      expect(st[k].length).toBeGreaterThan(0);
-      expect(pr[k].length).toBeGreaterThan(0);
-      expect(st[k].every(isOn)).toBe(true);
-      expect(pr[k].every(isOn)).toBe(true);
+      for (const [env, flags] of [['prod', pr], ['staging', st]] as const) {
+        expect(flags[k].length).toBeGreaterThan(0);
+        if (k === 'BookingsEnabled' && !sales(env, 'PayNow')) continue;
+        // the ES env wins at runtime: it must pin every flag in both envs
+        expect({ env, k, on: isOn(esOf(env)[`ATOMI_Payment__PayNow__${k}`]) }).toEqual({ env, k, on: true });
+        expect({ env, k, on: flags[k].every(isOn) }).toEqual({ env, k, on: true });
+      }
     }
     for (const env of ['prod', 'staging'] as const) expect({ env, live: zincFlags(env).allowLive.some(truthy) }).toEqual({ env, live: false });
   });

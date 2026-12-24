@@ -598,6 +598,52 @@ only lets keys that are NOT yet in SSM be minted; every prod key still must come
 | Argo CD upgrade | bump `argocd_chart_version` in `terraform/platform/variables.tf`, `scripts/tf platform apply` |
 | Flip the buy (OWNER ONLY) | in ONE reviewed commit, set BOTH `buyer.enabled: true` and `appSettings.buyer.payEnabled: true` in `values/tin.yaml`, AND remove `ATOMI_BUYER__PAYENABLED` from the `tin` ExternalSecret; push; manual Sync |
 
+### Emergency: stop selling
+
+Two switches in zinc stop NEW orders: `Payment:Card:BookingsEnabled` (card) and `Payment:PayNow:BookingsEnabled`
+(PayNow). Everything already ordered goes on: tickets, card charges, refunds, "pay again". A PayNow QR that a customer
+already has can still be paid. Admins can still buy for a customer from the wallet.
+
+**Where:** the ExternalSecret, NOT `values/zinc.yaml`. Both switches are pinned to `"true"` there as environment
+variables, and those beat the settings file: a change in `values/zinc.yaml` alone does NOTHING.
+`gitops/nitrite/secrets/zinc/externalsecret.yaml` is the base of BOTH environments:
+
+```yaml
+ATOMI_Payment__Card__BookingsEnabled: "false"   # stops card sales
+ATOMI_Payment__PayNow__BookingsEnabled: "false" # stops PayNow sales
+```
+
+| Stop sales in | Change (one commit) |
+|---|---|
+| staging + prod | these two lines in the base file |
+| prod only | the two lines in the base file, AND the patch below with `value: "true"` (else staging stops too) |
+| staging only | only the patch below, with `value: "false"` |
+
+The patch: add under the existing `patch: |-` in `gitops/nitrite-staging/secrets/zinc/kustomization.yaml`:
+
+```yaml
+      - op: replace
+        path: /spec/target/template/data/ATOMI_Payment__Card__BookingsEnabled
+        value: "false"
+      - op: replace
+        path: /spec/target/template/data/ATOMI_Payment__PayNow__BookingsEnabled
+        value: "false"
+```
+
+Merge (prod title: `(reaches prod: yes)`). Argo CD syncs, the Secret changes, Reloader starts a new zinc-api pod: a few
+minutes. **Then check both** (staging: `-n nitrite-staging`):
+
+```bash
+# 1. the switch arrived: prints false (never print the whole Secret)
+scripts/ss kubectl -n nitrite get secret zinc -o go-template='{{index .data "ATOMI_Payment__Card__BookingsEnabled" | base64decode}}{{"\n"}}'
+scripts/ss kubectl -n nitrite get secret zinc -o go-template='{{index .data "ATOMI_Payment__PayNow__BookingsEnabled" | base64decode}}{{"\n"}}'
+# 2. a NEW pod runs with it: AGE a few minutes, READY 1/1
+scripts/ss kubectl -n nitrite get pods -l app.kubernetes.io/name=zinc-api
+```
+
+**Never use `Payment:Airwallex:Enabled` for this**, nor `Card:Enabled` or `PayNow:Enabled`: they stop money that is
+already moving (payment messages from Airwallex, paying again, PayNow orders and refunds). Selling again: `git revert`.
+
 ### Emergency: switch several-times booking off
 
 Stops NEW bookings with several times or several people "together". Bookings already made keep their rules and finish.
