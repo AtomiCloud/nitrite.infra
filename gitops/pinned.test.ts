@@ -26,8 +26,8 @@ test('nothing lands there by accident: the spot taint keeps prod out, the pinned
   expect(pool.spec.template.metadata.labels['durian.cloud/pinned']).toBe('true');
 });
 
-test('one server of 4 CPUs, same zone as the volumes, no burstable or flex types, gone when empty', () => {
-  expect(pool.spec.limits).toEqual({ cpu: '4' });
+test('servers of 4 CPUs (two until 26 December, for the poller speed test), same zone as the volumes, no burstable or flex types, gone when empty', () => {
+  expect(pool.spec.limits).toEqual({ cpu: '8' });
   expect(pool.spec.template.spec.expireAfter).toBe('480h');
   expect(pool.spec.template.spec.requirements).toEqual([
     { key: 'karpenter.sh/capacity-type', operator: 'In', values: ['spot'] }, // what force-spot selects
