@@ -4,7 +4,7 @@
 # module that copied it. gitops/environments.test.ts renders BOTH envs and fails
 # if a prod host, prod namespace or prod bucket leaks into staging.
 image: &image
-  tag: v1.22.4 # image-tag:helium (scripts/set-image-tags --env staging)
+  tag: v1.22.6 # image-tag:helium (scripts/set-image-tags --env staging)
 
 # Top level = ConfigMap helium-pollee-config (tin poller configRef).
 appSettings: &appSettings
@@ -12,6 +12,10 @@ appSettings: &appSettings
     logto:
       tokenEndpoint: https://auth.staging.snatcherseal.com/oidc/token
       resource: https://api.staging.snatcherseal.com
+  # the two overlapping poller sets of a date take turns
+  app:
+    poller:
+      takeTurns: true
 
 scheduler:
   image: *image

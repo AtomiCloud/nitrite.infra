@@ -119,7 +119,9 @@ describe('image pins are per env', () => {
         expect(tags.length).toBeGreaterThan(0);
         expect(new Set(tags).size).toBe(1); // e.g. helium image == tin's pollee version
         const chart = read(apps).match(new RegExp(`targetRevision: (\\S+) # chart-version:${svc}\\b`))?.[1];
-        if (chart) expect(chart).toBe(tags[0]!.replace(/^v/, ''));
+        // staging's race (temporary) runs the image of a test branch, which has no chart of its own
+        if (env === 'staging' && tags[0]!.endsWith('-test-race-loop')) expect(chart).toMatch(/^\d+\.\d+\.\d+$/);
+        else if (chart) expect(chart).toBe(tags[0]!.replace(/^v/, ''));
       }
     });
   }
@@ -385,8 +387,13 @@ describe('KTMB: one session per account (owner 2026-12-16: prod is the test bed 
     expect(read('gitops/nitrite-staging/values/tin.yaml')).toMatch(/^ktmbLoginReplicas: &ktmbLogin [01]$/m);
   });
 
-  test('never both envs on the current account: staging stays OFF until ktmb_prod.* is sealed', () => {
-    if (!prodSealed) expect(stg.ktmbLoginReplicas).toBe(0);
+  test('never both envs on the current account: staging is OFF until ktmb_prod.* is sealed, or has its own race account', () => {
+    const patch = read('gitops/nitrite-staging/secrets/tin/kustomization.yaml');
+    const race = patch.includes('value: tin/RACE_EMAIL }') && patch.includes('value: tin/RACE_PASSWORD }');
+    if (!prodSealed && !race) expect(stg.ktmbLoginReplicas).toBe(0);
+    // the race account must never act on the demand of staging's test bookings
+    if (race) expect(stg.cdc.replicaCount).toBe(0);
+    else expect(stg.cdc.replicaCount).toBeUndefined();
   });
 
   test('the tin Secret turns "__UNSET__" into NO login (exactly [] and an empty enricher)', () => {
@@ -1072,7 +1079,7 @@ describe.skipIf(!R || !existsSync(join(R ?? '', 'staging')))('rendered envs', ()
     ]);
   });
 
-  test('tin replicas follow each env\'s switch; cdc always runs', () => {
+  test('tin replicas follow each env\'s switch; cdc runs (not during the race in staging)', () => {
     const reps = (env: 'prod' | 'staging') =>
       Object.fromEntries(
         rendered(env)
@@ -1080,8 +1087,9 @@ describe.skipIf(!R || !existsSync(join(R ?? '', 'staging')))('rendered envs', ()
           .flatMap(({ text }) => docsOf(text).filter((d) => ['Deployment', 'StatefulSet'].includes(d.kind)).map((d) => [d.metadata.name, d.spec.replicas])),
       );
     for (const [env, rel] of [['prod', 'gitops/nitrite/values/tin.yaml'], ['staging', 'gitops/nitrite-staging/values/tin.yaml']] as const) {
-      const sw = (Bun.YAML.parse(read(rel)) as any).ktmbLoginReplicas;
-      expect({ env, reps: reps(env) }).toEqual({ env, reps: { 'tin-cdc': 1, 'tin-enricher': sw, 'tin-loginer': sw, 'tin-poller': sw, 'tin-reserver': sw } });
+      const values = Bun.YAML.parse(read(rel)) as any;
+      const sw = values.ktmbLoginReplicas;
+      expect({ env, reps: reps(env) }).toEqual({ env, reps: { 'tin-cdc': values.cdc.replicaCount ?? 1, 'tin-enricher': sw, 'tin-loginer': sw, 'tin-poller': sw, 'tin-reserver': sw } });
     }
   });
 

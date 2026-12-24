@@ -12,10 +12,15 @@
 # AFTER prod has moved to ktmb_prod.* and logged the current account out
 # (RUNBOOK "Launch swap"; CI refuses 1 while ktmb_prod.* is not sealed).
 # Separate DBs and caches: a booking and its seat hold belong to one env.
-ktmbLoginReplicas: &ktmbLogin 0
+#
+# RACE (temporary, owner 2026-12-23; the way back is to revert this PR): 1, with the race account
+# tin/RACE_EMAIL + tin/RACE_PASSWORD and never with ktmb.* (secrets/tin/kustomization.yaml, CI checks it).
+# tin-cdc is 0 as long as that lasts: it writes the demand of staging's TEST bookings, and the reserver would
+# hold real seats on real rush trains for them. Only the race command writes the demand.
+ktmbLoginReplicas: &ktmbLogin 1
 
 image: &image
-  tag: 1.66.1 # image-tag:tin (scripts/set-image-tags --env staging)
+  tag: edea6e-test-race-loop # image-tag:tin (scripts/set-image-tags --env staging)
 
 appSettings: &appSettings
   auth:
@@ -31,14 +36,18 @@ appSettings: &appSettings
   # Staging only; prod: base default false. Pairs with zinc Booking:KtmbNotPaidEnabled.
   recoverer:
     walletCheckEnable: true
+  # quicker TLS handshake with KTMB (P-256 and X25519 only)
+  ktmb:
+    fastTls: true
   poller:
     pollee:
       namespace: nitrite-staging
-      version: v1.22.4 # image-tag:helium (must equal values/helium.yaml image.tag)
+      version: v1.22.6 # image-tag:helium (must equal values/helium.yaml image.tag)
 
 cdc:
   image: *image
   appSettings: *appSettings
+  replicaCount: 0 # RACE, see above; else 1
 
 poller:
   image: *image
