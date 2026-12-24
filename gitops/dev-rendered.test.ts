@@ -121,6 +121,7 @@ describe.if(there)('rendered dev', () => {
       if (d.kind === 'Service') {
         expect({ n: d.metadata.name, t: d.spec.type ?? 'ClusterIP' }).toEqual({ n: d.metadata.name, t: 'ClusterIP' });
         expect(d.spec.externalIPs).toBeUndefined();
+        expect(Object.keys(d.metadata.annotations ?? {}).filter((k) => k.startsWith('alb.ingress.kubernetes.io/'))).toEqual([]); // dev-service-guard would refuse it
       }
     }
     for (const p of podSpecs()) for (const c of p.spec.containers) for (const port of c.ports ?? []) expect(port.hostPort).toBeUndefined();
@@ -196,6 +197,29 @@ describe.if(there)('rendered dev', () => {
     expect(zinc).toMatch(/Notification:[\s\S]{0,40}Enabled: false/);
     const zes = docsOf(readFileSync(join(root, DEV_DIR, 'secrets/zinc/externalsecret.yaml'), 'utf8'))[0].spec.target.template.data;
     expect([zes.ATOMI_Notification__Enabled, zes.ATOMI_Notification__AllowAnyRecipient]).toEqual(['false', 'false']);
+    // Caylie: the ETS switches. argon: ETS_ENABLED, ARGON_TEST_SITE, ARGON_NOINDEX all "true".
+    const aenv = Object.fromEntries(all().find((x) => x.d.kind === 'Deployment' && x.d.metadata.name === 'nitrite-argon')!.d.spec.template.spec.containers[0].env.map((e: any) => [e.name, e.value]));
+    expect([aenv.ETS_ENABLED, aenv.ARGON_TEST_SITE, aenv.ARGON_NOINDEX]).toEqual(['true', 'true', 'true']);
+    // zinc by env needs the ATOMI_ prefix (without it the setting is silently off) ...
+    const zenv = docsOf(readFileSync(join(root, DEV_DIR, 'secrets/zinc/externalsecret.yaml'), 'utf8'))[0].spec.target.template.data;
+    expect([zenv.ATOMI_Ets__Enabled, zenv.ATOMI_Ets__Source]).toEqual(['true', 'pretend']);
+    expect(Object.keys(zenv).filter((k) => /Ets__/i.test(k) && !k.startsWith('ATOMI_'))).toEqual([]);
+    // ... and the YAML settings put Ets at the ROOT of the settings (beside ErrorPortal), in the api's ConfigMap
+    const cm = all().find((x) => x.d.kind === 'ConfigMap' && x.d.metadata.name === 'zinc-api-config')!.d;
+    const settings = Object.values(cm.data as Record<string, string>).map((v) => Bun.YAML.parse(v) as any).find((s) => s && typeof s === 'object' && s.ErrorPortal)!;
+    expect(settings.Ets).toEqual({ Enabled: true, Source: 'pretend' });
+    // CONSUMERS = exactly the ExternalSecrets the provisioner's Role (on main) may patch: any other name is a 403 and fails every run
+    const role = docsOf(readFileSync(join(root, 'gitops/platform/config/dev.yaml'), 'utf8')).find((d) => d.kind === 'Role' && d.metadata.name === 'lithium-provisioner')!;
+    const allowed = role.rules.find((r: any) => r.resources.includes('externalsecrets')).resourceNames;
+    expect(String(env.CONSUMERS).split(',').sort()).toEqual([...allowed].sort());
+    // banner on, noindex stays
+    const argonEnv = all().find((x) => x.d.kind === 'Deployment' && x.d.metadata.name === 'nitrite-argon')!.d.spec.template.spec.containers[0].env;
+    expect([argonEnv.find((e: any) => e.name === 'ARGON_TEST_SITE')?.value, argonEnv.find((e: any) => e.name === 'ARGON_NOINDEX')?.value]).toEqual(['true', 'true']);
+    // images: a release pin (1.2.3 / v1.2.3) or the branch build <sha>-ets (6 to 40 hex characters)
+    for (const f of ['argon', 'zinc']) {
+      const v = readFileSync(join(root, DEV_DIR, `values/${f}.yaml`), 'utf8');
+      for (const m of v.matchAll(/^\s*tag: (\S+)/gm)) expect(m[1]).toMatch(/^(v?\d+\.\d+\.\d+|[0-9a-f]{6,40}-ets)$/);
+    }
     // the restart Job no longer waits for a test-user Job
     const rs = all().find((x) => x.d.kind === 'Job' && x.d.metadata.name === 'lithium-restart-consumers')!.d;
     expect(rs.metadata.annotations['argocd.argoproj.io/sync-wave']).toBe('1');

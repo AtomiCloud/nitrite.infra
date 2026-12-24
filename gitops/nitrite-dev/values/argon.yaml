@@ -23,7 +23,8 @@ env:
   ETS_ENABLED: "true" # argon's own ETS switch (branch ets); unset in every other env
   # NOINDEX: argon adds X-Robots-Tag itself behind this switch (code on branch ets). Dev is public, so this keeps it out of search. Unset in every other env.
   ARGON_NOINDEX: "true"
-  # DEV BANNER (the one place): the variable name comes from caylie. Add it HERE, e.g.  <NAME>: "Dev: pretend trains, nothing is real".
+  # DEV BANNER (the one place): argon on branch ets shows the test-site banner when this is "true".
+  ARGON_TEST_SITE: "true"
 ingress: { enabled: false } # the chart's own Ingress stays OFF: dev's Ingress is on main (gitops/nitrite-dev-ingress)
 resources:
   requests: { cpu: 50m, memory: 128Mi }

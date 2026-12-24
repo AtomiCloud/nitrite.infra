@@ -71,6 +71,7 @@ patches:
                   - { name: API_RESOURCE, value: https://api.dev.snatcherseal.com }
                   - { name: SITE_URL, value: https://dev.snatcherseal.com }
                   - { name: SIGN_IN_MODE, value: SignInAndRegister }
+                  - { name: CONSUMERS, value: "zinc,argon" }
                   - { name: ZINC_APP, value: "on" }
                   - { name: SIGN_IN_ASSETS, value: light }
                   - { name: LOGTO_I18N, value: "on" }
