@@ -116,6 +116,19 @@ re-attached in the same zone (not measured yet); its databases have one instance
 can lose what it wrote since its last snapshot. AWS's band for the last month in this region:
 5–15% of t3/t3a.medium spot nodes taken back.
 
+## Pinned CPUs (staging only)
+
+`gitops/platform/nodes/pinned.yaml`: one 4-CPU spot server, only while a pinned pod runs. It gives 3 pods a CPU
+of their own. ≈ **$88/month** if it runs all month, $0 when no pinned pod runs. Prices per pinned CPU
+and month (Singapore 1b, 2026-12-23, spot = 30-day average, with the Auto Mode fee, a 30 GiB disk and T3 credits at a full CPU):
+
+| Server | Pinned CPUs | On-demand | Spot |
+|---|---|---|---|
+| t3a.medium | 1 | 63 | not worked out |
+| t3a.xlarge | 3 | 69 | 44 |
+| c6a.xlarge | 3 | 49 | 29 |
+| c5a.2xlarge | 7 (calculated) | 42 | 25 |
+
 ## Ways to cut (owner's call)
 
 | Change | Saves / month | Trade-off |

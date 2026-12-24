@@ -1,0 +1,101 @@
+# PINNED CPUs, staging only (owner decision 2026-12-23): the reserver and the
+# pollers each get one CPU that no other pod may use (kubelet "static" policy).
+#
+# A pod gets its own CPU only if ALL of this is true:
+# - it asks for this pool: nodeSelector durian.cloud/pinned: "true" and a
+#   toleration for the taint durian.cloud/pinned
+# - every container, init containers and sidecars too, has cpu request = limit,
+#   a whole number (1), and memory request = limit (QoS class "Guaranteed")
+# Any other pod here shares the CPUs that are left over.
+#
+# One server of 4 CPUs = 3 pinned CPUs; 1 stays for the system. A pinned "CPU"
+# is one hardware thread (on c7a: a whole core), so a busy neighbour on the
+# core's other thread can still slow it.
+#
+# Its own NodeClass on purpose: changing the shared one replaces every prod node.
+apiVersion: eks.amazonaws.com/v1
+kind: NodeClass
+metadata:
+  name: nitrite-pinned
+  labels:
+    durian.cloud/landscape: raichu
+    durian.cloud/cluster: raichu-emerald
+spec:
+  # same as nodeclass.yaml (gitops/pinned.test.ts keeps them equal), plus static CPUs
+  role: raichu-emerald-eks-node
+  subnetSelectorTerms:
+    - tags:
+        kubernetes.io/cluster/raichu-emerald: shared
+        kubernetes.io/role/internal-elb: "1"
+  securityGroupSelectorTerms:
+    - tags:
+        kubernetes.io/cluster/raichu-emerald: owned
+  ephemeralStorage:
+    size: 30Gi
+    iops: 3000
+    throughput: 125
+  networkPolicy: DefaultAllow
+  networkPolicyEventLogs: Disabled
+  snatPolicy: Random
+  advancedCompute:
+    kubelet:
+      cpuManager:
+        policy: static
+---
+apiVersion: karpenter.sh/v1
+kind: NodePool
+metadata:
+  name: nitrite-pinned-staging
+  labels:
+    durian.cloud/landscape: raichu
+    durian.cloud/cluster: raichu-emerald
+spec:
+  template:
+    metadata:
+      labels:
+        durian.cloud/landscape: raichu
+        durian.cloud/pinned: "true"
+    spec:
+      nodeClassRef:
+        group: eks.amazonaws.com
+        kind: NodeClass
+        name: nitrite-pinned
+      expireAfter: 480h
+      taints:
+        # Staging pods tolerate this one by themselves (policy force-spot), and
+        # prod pods that do are refused (policy no-spot-in-prod): both in spot.yaml.
+        - key: durian.cloud/spot
+          value: "true"
+          effect: NoSchedule
+        # Keeps the rest of staging out.
+        - key: durian.cloud/pinned
+          value: "true"
+          effect: NoSchedule
+      requirements:
+        - key: karpenter.sh/capacity-type
+          operator: In
+          values: ["spot"]
+        - key: topology.kubernetes.io/zone
+          operator: In
+          values: ["ap-southeast-1b"]
+        # No t3 (a busy CPU burns credits) and no "flex" types (a busy CPU may be slowed).
+        - key: eks.amazonaws.com/instance-family
+          operator: In
+          values: ["c5", "c5a", "c6a", "c6i", "c7i", "c7a", "c8i"]
+        - key: eks.amazonaws.com/instance-cpu
+          operator: In
+          values: ["4"]
+        - key: kubernetes.io/arch
+          operator: In
+          values: ["amd64"]
+  # One server. Briefly two while one is being replaced: Karpenter starts the new
+  # one before the old one is empty.
+  limits:
+    cpu: "4"
+  # No pinned pod left = the server goes, and the pool costs nothing. It never
+  # moves running pods to save money.
+  disruption:
+    consolidationPolicy: WhenEmpty
+    consolidateAfter: 30s
+    budgets:
+      - nodes: "1"
