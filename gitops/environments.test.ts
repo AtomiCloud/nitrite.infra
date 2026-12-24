@@ -906,8 +906,9 @@ describe.skipIf(!R || !existsSync(join(R ?? '', 'staging')))('rendered envs', ()
   });
 
   // Owner decisions: sign-up OPEN on prod (2026-12-17) and on staging (2026-12-19); argon
-  // auto-onboarding on in both (Terms are Logto's ManualRegistrationOnly checkbox).
-  test('sign-up: open in prod and staging; argon AUTO_ONBOARDING on in both', () => {
+  // auto-onboarding on in prod (Terms are Logto's ManualRegistrationOnly checkbox); OFF in staging since 2026-12-24: the owner
+  // asked that new customers see and tick the Terms and Privacy boxes at the first sign-in (argon's /register page), staging first.
+  test('sign-up: open in prod and staging; argon AUTO_ONBOARDING on in prod, off in staging (the boxes)', () => {
     const jobEnv = (env: 'prod' | 'staging', name: string) => {
       const job = rendered(env).filter((r) => r.app.endsWith('-lithium.yaml')).flatMap((r) => docsOf(r.text))
         .find((d: any) => d?.kind === 'Job' && d.metadata.name === 'lithium-provisioner');
@@ -918,7 +919,7 @@ describe.skipIf(!R || !existsSync(join(R ?? '', 'staging')))('rendered envs', ()
       const dep = rendered(env).filter((r) => r.app.endsWith('-argon.yaml')).flatMap((r) => docsOf(r.text))
         .find((d: any) => d?.kind === 'Deployment');
       const v = dep.spec.template.spec.containers[0].env?.find((e: any) => e.name === 'AUTO_ONBOARDING')?.value;
-      expect({ env, AUTO_ONBOARDING: v }).toEqual({ env, AUTO_ONBOARDING: 'true' });
+      expect({ env, AUTO_ONBOARDING: v }).toEqual({ env, AUTO_ONBOARDING: env === 'prod' ? 'true' : 'false' });
     }
   });
 
