@@ -372,11 +372,11 @@ describe.skipIf(!process.env.RENDER_DIR)('refund job: on in staging, off in prod
   const cronJobs = (env: 'prod' | 'staging') =>
     rendered(env).flatMap(({ text }) => docsOf(text).filter((d) => d.kind === 'CronJob' && /^helium-/.test(d.metadata?.name)));
 
-  test('staging: every hour, never two at once, with a time limit', () => {
+  test('staging: right after every departure, never two at once, with a time limit', () => {
     const job = cronJobs('staging').find((d) => d.metadata.name === 'helium-refunder');
-    expect(job.spec).toMatchObject({ schedule: '30 5-23 * * *', timeZone: 'Asia/Singapore', concurrencyPolicy: 'Forbid' });
+    expect(job.spec).toMatchObject({ schedule: '*/5 * * * *', concurrencyPolicy: 'Forbid' });
     expect(job.spec.suspend ?? false).toBe(false);
-    expect(job.spec.jobTemplate.spec.activeDeadlineSeconds).toBe(900);
+    expect(job.spec.jobTemplate.spec.activeDeadlineSeconds).toBeLessThan(300);
   });
 
   test('prod has no refund job, and nobody has the reverter (it could sell a paid seat twice)', () => {
