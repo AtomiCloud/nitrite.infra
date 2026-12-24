@@ -60,7 +60,7 @@ operators.
 So the cluster goes from ≈ $317 to ≈ $319–399 / month. Staging runs on
 the spot pool with its own cap ("Spot nodes" below). To keep staging cheap, lower replicas in `gitops/nitrite-staging/values/*.yaml`
 (in git: Argo self-heals a hand scale-down) between test windows; Karpenter then removes an
-emptied node within ~10 min.
+emptied spot node after 30 seconds without a pod starting or stopping.
 
 ## Peak size and the node cap
 

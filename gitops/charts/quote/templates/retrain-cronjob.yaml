@@ -24,6 +24,8 @@ spec:
       ttlSecondsAfterFinished: 86400
       template:
         metadata:
+          annotations:
+            karpenter.sh/do-not-disrupt: "true" # never retried: do not merge its server away mid-run
           labels: {{- include "quote.partLabels" (list $ "retrain") | nindent 12 }}
         spec:
           restartPolicy: Never
