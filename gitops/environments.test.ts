@@ -660,12 +660,18 @@ describe.skipIf(!R || !existsSync(join(R ?? '', 'staging')))('rendered envs', ()
       expect({ env, n: es(env).spec.data.filter((x: any) => x.secretKey === 'ATOMI_Booking__PassportKeySecret').length }).toEqual({ env, n: 1 });
   });
 
-  // zinc multi-slot booking (several acceptable times on one trip). Staging ON, prod renders none of it (zinc
-  // default off). zinc refuses to start with the flags on unless SlotAwareBuyerConfirmed, so they must travel together;
+  // zinc multi-slot booking (several acceptable times on one trip). ON in both envs. zinc refuses to start with the flags
+  // on unless SlotAwareBuyerConfirmed, so they must travel together;
   // it also needs the cart gate (multi-trip submit + card bookings).
   const multiSlot = (env: 'prod' | 'staging') => {
     const all = rendered(env).filter((r) => r.app.endsWith('-zinc.yaml')).flatMap((r) => docsOf(r.text));
-    const out: Record<string, unknown[]> = { MultiSlotEnabled: [], PartyTogetherEnabled: [], SlotAwareBuyerConfirmed: [] };
+    const out: Record<string, unknown[]> = {
+      MultiSlotEnabled: [],
+      PartyTogetherEnabled: [],
+      SlotAwareBuyerConfirmed: [],
+      MultiSlotPriorityEnabled: [],
+      MultiSlotPayNowEnabled: [],
+    };
     for (const d of all) {
       if (d?.kind === 'ConfigMap' && /^zinc-.*-config$/.test(d.metadata.name)) {
         for (const v of Object.values(d.data ?? {})) {
@@ -681,34 +687,26 @@ describe.skipIf(!R || !existsSync(join(R ?? '', 'staging')))('rendered envs', ()
     return out;
   };
 
-  test('zinc multi-slot: ON in both envs with the slot-aware buyer confirmed and the cart gate', () => {
-    const st = multiSlot('staging');
-    const pr = multiSlot('prod');
-    for (const k of Object.keys(st)) {
-      expect({ k, found: st[k].length > 0 }).toEqual({ k, found: true });
-      expect({ k, v: st[k].map(truthy) }).toEqual({ k, v: st[k].map(() => true) });
-      expect({ k, found: pr[k].length > 0 }).toEqual({ k, found: true });
-      expect({ k, v: pr[k].map(truthy) }).toEqual({ k, v: pr[k].map(() => true) });
-    }
+  // The env's OWN values file decides: MultiSlotEnabled true = on; false = the emergency switch-off (RUNBOOK "Emergency:
+  // switch several-times booking off"), which must then hold for all four switches: zinc refuses to start with the
+  // priority or PayNow switch on alone, and the old pod would keep the feature running.
+  const slotValues = (env: 'prod' | 'staging') =>
+    (Bun.YAML.parse(read(`gitops/${env === 'prod' ? 'nitrite' : 'nitrite-staging'}/values/zinc.yaml`)) as any).api.appSettings.Booking;
+
+  test('zinc multi-slot: ON, or all four switches OFF together; the slot-aware buyer stays confirmed; the cart gate is on', () => {
     for (const env of ['prod', 'staging'] as const) {
+      const on = slotValues(env).MultiSlotEnabled;
+      expect(typeof on).toBe('boolean'); // never just missing
+      const live = multiSlot(env);
+      const switches = ['MultiSlotEnabled', 'PartyTogetherEnabled', 'MultiSlotPriorityEnabled', ...(on ? [] : ['MultiSlotPayNowEnabled'])];
+      for (const k of [...switches, 'SlotAwareBuyerConfirmed']) {
+        const want = k === 'SlotAwareBuyerConfirmed' ? true : on;
+        expect({ env, k, found: live[k].length > 0 }).toEqual({ env, k, found: true });
+        expect({ env, k, v: live[k].map(truthy) }).toEqual({ env, k, v: live[k].map(() => want) });
+      }
       expect(multiTrip(env).map(truthy)).toEqual(multiTrip(env).map(() => true));
       expect(cardBookings(env).map(truthy)).toEqual(cardBookings(env).map(() => true));
     }
-  });
-
-  test('zinc multi-time priority boost: ON in both envs (with multi-slot)', () => {
-    const pick = (env: 'prod' | 'staging') =>
-      rendered(env)
-        .filter((r) => r.app.endsWith('-zinc.yaml'))
-        .flatMap((r) => docsOf(r.text))
-        .filter((d: any) => d?.kind === 'ConfigMap' && /^zinc-.*-config$/.test(d.metadata.name))
-        .flatMap((d: any) => Object.values(d.data ?? {}).map((v) => (Bun.YAML.parse(String(v)) as any)?.Booking?.MultiSlotPriorityEnabled))
-        .filter((v) => v !== undefined);
-    expect(pick('staging').length).toBeGreaterThan(0);
-    expect(pick('staging').map(truthy)).toEqual(pick('staging').map(() => true));
-    expect(pick('prod').length).toBeGreaterThan(0);
-    expect(pick('prod').map(truthy)).toEqual(pick('prod').map(() => true));
-    for (const env of ['prod', 'staging'] as const) expect(multiSlot(env).MultiSlotEnabled.map(truthy)).toContain(true);
   });
 
   test('tin buyer.slotAware: true in both envs; the buyer itself stays OFF and payEnabled stays false', () => {
