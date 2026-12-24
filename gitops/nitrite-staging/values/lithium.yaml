@@ -21,3 +21,8 @@ ingress:
       paths:
         - path: /
           pathType: Prefix
+
+# Asks only for what it uses (11-16 MB, measured 2026-12-23); the base asks 256Mi. Its 512Mi limit stays.
+maincache:
+  resources:
+    requests: { memory: 64Mi }

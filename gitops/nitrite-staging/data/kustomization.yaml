@@ -63,6 +63,14 @@ patches:
       - op: replace
         path: /spec/initContainers/0/image
         value: docker.dragonflydb.io/dragonflydb/dragonfly:v2.2.1
+  # Ask only for what a cache uses: 5-17 MB each, measured 2026-12-23 during a race
+  # (the base asks 320Mi). The limit (448Mi) and --maxmemory (300mb) stay, so a cache
+  # may still grow; only the room kept free for it shrinks.
+  - target: { group: dragonflydb.io, kind: Dragonfly }
+    patch: |-
+      - op: replace
+        path: /spec/resources/requests/memory
+        value: 64Mi
   # The poller -> reserver messages go through tin-livecache. When its node is busy,
   # 250m keeps the slowest 5% near 0.5 ms for a receiver on another node (50m: ~1.5 ms). No CPU limit on purpose: a limit
   # pauses the cache in the middle of a burst.
