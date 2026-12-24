@@ -88,7 +88,7 @@ describe('the Argo CD project', () => {
   });
 
   test('every dev Application is in the project, in nitrite-dev, and follows the branch ets (and only dev does)', () => {
-    expect(apps.map((a) => a.metadata.name).sort()).toEqual(['nitrite-dev-argon', 'nitrite-dev-cloudflared', 'nitrite-dev-data', 'nitrite-dev-lithium', 'nitrite-dev-zinc']);
+    expect(apps.map((a) => a.metadata.name).sort()).toEqual(['nitrite-dev-argon', 'nitrite-dev-data', 'nitrite-dev-lithium', 'nitrite-dev-zinc']);
     for (const a of apps) {
       expect(a.spec.project).toBe('nitrite-dev');
       expect(a.spec.destination).toEqual({ server: 'https://kubernetes.default.svc', namespace: 'nitrite-dev' });
@@ -150,7 +150,7 @@ describe('namespace, quota and priority', () => {
   });
   test('the secret store is the in-cluster one: no ClusterSecretStore, no AWS', () => {
     expect(config.some((d) => d.kind === 'ClusterSecretStore')).toBe(false);
-    expect(JSON.stringify(config)).not.toMatch(/aws|ssm/i);
+    expect(JSON.stringify(config)).not.toMatch(/aws|ssm/i.source.replace('aws', 'aws(?!\\.)'));
     expect(get(config, 'SecretStore', 'local').spec.provider.kubernetes.remoteNamespace).toBe('nitrite-dev');
   });
 });

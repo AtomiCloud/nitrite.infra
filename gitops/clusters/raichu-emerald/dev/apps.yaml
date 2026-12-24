@@ -29,30 +29,6 @@ spec:
 apiVersion: argoproj.io/v1alpha1
 kind: Application
 metadata:
-  name: nitrite-dev-cloudflared
-  namespace: argocd
-  annotations:
-    argocd.argoproj.io/sync-wave: "3"
-  labels:
-    durian.cloud/landscape: raichu
-    durian.cloud/platform: nitrite
-    durian.cloud/environment: dev
-    durian.cloud/service: cloudflared
-spec:
-  project: nitrite-dev
-  source:
-    repoURL: https://github.com/AtomiCloud/nitrite.infra.git
-    targetRevision: ets
-    path: gitops/nitrite-dev/cloudflared
-  destination:
-    server: https://kubernetes.default.svc
-    namespace: nitrite-dev
-  syncPolicy:
-    automated: { prune: true, selfHeal: true }
----
-apiVersion: argoproj.io/v1alpha1
-kind: Application
-metadata:
   name: nitrite-dev-lithium
   namespace: argocd
   annotations:

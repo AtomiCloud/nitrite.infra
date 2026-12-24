@@ -2,7 +2,7 @@
 //   bun scripts/render-envs.ts .render && RENDER_DIR=.render bun test gitops/dev-rendered.test.ts
 // Skipped where gitops/nitrite-dev does not exist (main), exactly like the render itself.
 // What it proves: nothing of prod or staging, nothing of KTMB, Airwallex, mail, S3 or AWS is in dev; no way
-// in except the tunnel; every pod has memory requests + limits and is not privileged; the on/off lines agree.
+// in except the Ingress on main; every pod has memory requests + limits and is not privileged; the on/off lines agree.
 import { describe, expect, test } from 'bun:test';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -46,8 +46,8 @@ describe.if(there)('rendered dev', () => {
     }
   });
 
-  test('the five apps render, in namespace nitrite-dev only', () => {
-    expect(files().map((f) => f.app).sort()).toEqual(['nitrite-dev-argon', 'nitrite-dev-cloudflared', 'nitrite-dev-data', 'nitrite-dev-lithium', 'nitrite-dev-zinc']);
+  test('the four apps render, in namespace nitrite-dev only', () => {
+    expect(files().map((f) => f.app).sort()).toEqual(['nitrite-dev-argon', 'nitrite-dev-data', 'nitrite-dev-lithium', 'nitrite-dev-zinc']);
     for (const { app, d } of all()) {
       // namespaced objects either name the namespace or (Helm) leave it to the Application's destination
       if (d.metadata?.namespace !== undefined) expect({ app, kind: d.kind, ns: d.metadata.namespace }).toEqual({ app, kind: d.kind, ns: 'nitrite-dev' });
@@ -58,7 +58,7 @@ describe.if(there)('rendered dev', () => {
 
   test('the pods are exactly the planned ones (and the quota has room for them)', () => {
     const deployments = all().filter((x) => x.d.kind === 'Deployment').map((x) => x.d.metadata.name).sort();
-    expect(deployments).toEqual(['cloudflared', 'lithium', 'lithium-maincache', 'nitrite-argon', 'zinc-api']);
+    expect(deployments).toEqual(['lithium', 'lithium-maincache', 'nitrite-argon', 'zinc-api']);
     expect(all().filter((x) => x.d.kind === 'Cluster').map((x) => x.d.metadata.name)).toEqual(['dev-maindb']);
     expect(all().filter((x) => x.d.kind === 'Dragonfly').map((x) => x.d.metadata.name)).toEqual(['dev-cache']);
     // none of: tin, helium, quote, oracle, pinned pools, telemetry
@@ -74,18 +74,18 @@ describe.if(there)('rendered dev', () => {
   });
 
   test('no prod, no staging: no host, namespace, store, bucket or in-cluster URL of the other two', () => {
-    const t = settingsText();
+    const t = settingsText().replace(/[\w.+-]+@snatcherseal\.com/g, "").replace(/(value|domain): "?snatcherseal\.com"?/g, ""); // the test account domain is the one of staging
     expect(t).not.toMatch(/nitrite-staging/);
     expect(t).not.toMatch(/\.nitrite\.svc|namespace: nitrite\s*$/m);
     for (const host of ['snatcherseal.com', 'staging.snatcherseal.com', 'auth.snatcherseal.com', 'api.snatcherseal.com', 'auth.staging.snatcherseal.com', 'api.staging.snatcherseal.com'])
-      expect(t).not.toMatch(new RegExp(`(?<![\\w.-])(https?://)?${host.replace(/\./g, '\\.')}(?![\\w-])`));
+      expect(t).not.toMatch(new RegExp(`(?<![\\w.@-])(https?://)?${host.replace(/\./g, '\\.')}(?![\\w-])`));
     expect(t).not.toMatch(/snatcherseal-nitrite|nitrite-raichu-(store|staging|backup)|zinc-maindb|lithium-maindb-rw|zinc-maincache|zinc-streamcache|tin-|helium-/);
-    // the only snatcherseal.com names are dev's two
+    // the only snatcherseal.com names are dev's (the sender noreply@snatcherseal.com and the test account are shared with staging)
     const names = new Set([...t.matchAll(/[\w.-]*snatcherseal\.com/g)].map((m) => m[0]));
-    expect([...names].filter((n) => !['dev.snatcherseal.com', 'dev-auth.snatcherseal.com', 'dev-api.snatcherseal.com'].includes(n))).toEqual([]);
+    expect([...names].filter((n) => !['dev.snatcherseal.com', 'auth.dev.snatcherseal.com', 'api.dev.snatcherseal.com'].includes(n))).toEqual([]);
   });
 
-  test('no KTMB (address, account, login), no Airwallex key, no mail host, no S3 bucket, no AWS', () => {
+  test('no KTMB (address, account, login), no Airwallex key, no zinc mail, no S3 bucket, no AWS key in git', () => {
     const t = settingsText();
     expect(t).not.toMatch(/ktmb\.com\.my/i);
     expect(t).not.toMatch(/ktmb[_-]?(account|login|user|pass|session|prod|token)|ATOMI_Ktmb|NITRITE_Ktmb|KTMB__/i);
@@ -94,7 +94,9 @@ describe.if(there)('rendered dev', () => {
     const zincEs = docsOf(readFileSync(join(root, DEV_DIR, 'secrets/zinc/externalsecret.yaml'), 'utf8'))[0].spec.target.template.data;
     expect([zincEs.ATOMI_BlockStorage__MAIN__AccessKey, zincEs.ATOMI_BlockStorage__MAIN__SecretKey]).toEqual(['dev-no-storage', 'dev-no-storage-not-a-key']); // stand-ins: zinc will not start with neither keys nor AWS credentials
     expect(Object.keys(zincEs).filter((k) => /Airwallex__(ApiKey|ClientId|WebhookKey)/.test(k))).toEqual([]);
-    expect(t).not.toMatch(/amazonaws\.com|email-smtp|\bTransport:\s*Ses|SES_|smtp\.|aws-ssm|ssm:|eks\.amazonaws\.com\/role-arn|pod-identity|arn:aws/i);
+    expect(t).not.toMatch(/amazonaws\.com|email-smtp|\bTransport:\s*Ses|smtp\.|aws-ssm|ssm:|eks\.amazonaws\.com\/role-arn|pod-identity|arn:aws/i);
+    // the only SES_ names are Logto's two, read from the Secret lithium-email (never a value in git)
+    expect([...new Set([...t.matchAll(/\bSES_[A-Z_]+/g)].map((m) => m[0]))].sort()).toEqual(['SES_ACCESS_KEY_ID', 'SES_REGION', 'SES_SECRET_ACCESS_KEY']);
     for (const { d } of all()) {
       if (d.kind === 'ServiceAccount') expect(Object.keys(d.metadata.annotations ?? {}).filter((k) => /eks\.amazonaws|role-arn|irsa/i.test(k))).toEqual([]);
       if (d.kind === 'ExternalSecret') {
@@ -113,16 +115,20 @@ describe.if(there)('rendered dev', () => {
     expect(zinc).not.toMatch(/Notification:\s*\n\s*AllowAnyRecipient: true/);
   });
 
-  test('no way in except the tunnel: no Ingress, no LoadBalancer or NodePort Service, no hostPort', () => {
+  test('no way in from the branch: no Ingress (it is on main), no LoadBalancer or NodePort Service, no externalIPs, no hostPort', () => {
     for (const { app, d } of all()) {
       expect({ app, kind: d.kind }).not.toEqual({ app, kind: 'Ingress' });
-      if (d.kind === 'Service') expect({ n: d.metadata.name, t: d.spec.type ?? 'ClusterIP' }).toEqual({ n: d.metadata.name, t: 'ClusterIP' });
+      if (d.kind === 'Service') {
+        expect({ n: d.metadata.name, t: d.spec.type ?? 'ClusterIP' }).toEqual({ n: d.metadata.name, t: 'ClusterIP' });
+        expect(d.spec.externalIPs).toBeUndefined();
+      }
     }
     for (const p of podSpecs()) for (const c of p.spec.containers) for (const port of c.ports ?? []) expect(port.hostPort).toBeUndefined();
-    // the services the tunnel reaches exist under the names terraform/dev uses
-    const svc = all().filter((x) => x.d.kind === 'Service').map((x) => x.d.metadata.name);
-    expect(svc).toContain('nitrite-argon');
-    expect(svc).toContain('lithium');
+    // the Ingress on main (gitops/nitrite-dev-ingress) points at Services of exactly these names and ports
+    const svc = (n: string) => all().find((x) => x.d.kind === 'Service' && x.d.metadata.name === n)?.d;
+    expect(svc('nitrite-argon')!.spec.ports.some((p: any) => p.name === 'http')).toBe(true);
+    expect(svc('lithium')!.spec.ports.some((p: any) => p.port === 80)).toBe(true);
+    expect(svc('zinc-api')).toBeDefined(); // reached inside the cluster only: no Ingress names it
   });
 
   test('every pod: memory requests AND limits on every container, nothing privileged, no host access', () => {
@@ -141,20 +147,16 @@ describe.if(there)('rendered dev', () => {
   });
 
   test('every pod gets PriorityClass dev-low: set on the pods we can, and the rest by the policy that also refuses a pod without it', () => {
-    // CNPG and our own cloudflared name it in their spec; the charts have no such value, so the policy dev-low-priority
+    // CNPG names it in its spec; the charts have no such value, so the policy dev-low-priority
     // adds it on the way in and dev-pods-guard (failurePolicy Fail) refuses any pod without it (gitops/dev.test.ts)
     const cl = all().find((x) => x.d.kind === 'Cluster')!.d;
     expect(cl.spec.priorityClassName).toBe('dev-low');
-    expect(podSpecs().find((p) => p.name === 'cloudflared')!.spec.priorityClassName).toBe('dev-low');
     for (const p of podSpecs()) expect(p.spec.priorityClassName === undefined || p.spec.priorityClassName === 'dev-low').toBe(true);
   });
 
-  test('cloudflared waits for the by-hand Secret `cloudflared` (not optional), and nothing else makes it', () => {
-    const dep = all().find((x) => x.d.kind === 'Deployment' && x.d.metadata.name === 'cloudflared')!.d;
-    const env = dep.spec.template.spec.containers[0].env.find((e: any) => e.name === 'TUNNEL_TOKEN');
-    expect(env.valueFrom.secretKeyRef).toEqual({ name: 'cloudflared', key: 'TUNNEL_TOKEN', optional: false });
-    expect(dep.spec.replicas).toBe(on ? 1 : 0);
-    for (const { d } of all()) if (d.kind === 'ExternalSecret') expect(d.spec.target.name).not.toBe('cloudflared');
+  test('no tunnel and no Secret made by hand except lithium-email (Logto\'s SES key): nothing in dev is named cloudflared', () => {
+    expect(all().filter((x) => /cloudflared/i.test(JSON.stringify(x.d)))).toEqual([]);
+    for (const { d } of all()) if (d.kind === 'ExternalSecret') expect(d.spec.target.name).not.toBe('lithium-email');
   });
 
   test('one Postgres: 1 instance, 5Gi, no backup, no PDB, hibernation switch; two databases', () => {
@@ -175,15 +177,28 @@ describe.if(there)('rendered dev', () => {
     }
   });
 
-  test('Logto: self sign-up off, no mail, no Google, no fixed-code test account; the dev test user is on', () => {
+  test('Logto: wired like staging (sign-in codes by SES, sign-up open, test account, zinc app), no Google; zinc sends no mail; the SES key is never in git', () => {
     const job = all().find((x) => x.d.kind === 'Job' && x.d.metadata.name === 'lithium-provisioner')!.d;
-    const env = Object.fromEntries(job.spec.template.spec.containers[0].env.map((e: any) => [e.name, e.value ?? '(secret)']));
-    expect([env.SIGN_IN_MODE, env.EMAIL, env.GOOGLE, env.SIGN_IN_POLICY, env.ZINC_APP, env.LOGTO_I18N]).toEqual(['SignIn', 'off', 'off', 'password', 'off', 'off']);
-    expect(Object.keys(env).filter((k) => /^(SES_|GOOGLE_|SMTP_|EMAIL_|TEST_ACCOUNT_)/.test(k))).toEqual([]);
-    expect(env.TEST_USER_NAME).toBeUndefined(); // the user is made by its own Job (lithium-test-user), whose name and password come from the generated Secret
-    const tu = all().find((x) => x.d.kind === 'Job' && x.d.metadata.name === 'lithium-test-user')!.d.spec.template.spec.containers[0].env;
-    expect(tu.filter((e: any) => /^TEST_USER_/.test(e.name)).map((e: any) => e.valueFrom.secretKeyRef.name)).toEqual(['nitrite-dev-test-user', 'nitrite-dev-test-user']);
-    expect(settingsText()).not.toMatch(/testAccount:\s*\n\s*email: \S/);
+    const envList = job.spec.template.spec.containers[0].env;
+    const env = Object.fromEntries(envList.map((e: any) => [e.name, e.value ?? '(secret)']));
+    expect([env.SIGN_IN_MODE, env.EMAIL, env.GOOGLE, env.SIGN_IN_POLICY, env.ZINC_APP, env.LOGTO_I18N, env.SIGN_IN_ASSETS]).toEqual(['SignInAndRegister', 'ses', 'off', 'code', 'on', 'on', 'light']);
+    expect([env.EMAIL_FROM, env.EMAIL_FROM_NAME, env.SES_REGION, env.TEST_ACCOUNT_EMAIL, env.TEST_ACCOUNT_DOMAIN]).toEqual(['noreply@snatcherseal.com', 'SnatcherSeal Dev', 'ap-southeast-1', 'audit@snatcherseal.com', 'snatcherseal.com']);
+    expect(Object.keys(env).filter((k) => /^GOOGLE_/.test(k))).toEqual([]);
+    for (const k of ['SES_ACCESS_KEY_ID', 'SES_SECRET_ACCESS_KEY']) expect(envList.find((e: any) => e.name === k).valueFrom.secretKeyRef.name).toBe('lithium-email');
+    expect(all().filter((x) => x.d.kind === 'ExternalSecret' && /^lithium-(email|google)$/.test(x.d.metadata.name))).toEqual([]); // the key is made by `dev-env mail-secret`, not read from SSM
+    // the password test user is gone; the test account is the fork's fixed code
+    expect(all().filter((x) => x.d.kind === 'Job' && /test-user/.test(x.d.metadata.name))).toEqual([]);
+    const l = Bun.YAML.parse(readFileSync(join(root, DEV_DIR, 'values/lithium.yaml'), 'utf8')) as any;
+    expect(l.app.testAccount).toEqual({ email: 'audit@snatcherseal.com', domain: 'snatcherseal.com' });
+    expect(l.app.endpoint).toBe('https://auth.dev.snatcherseal.com');
+    // zinc's own mail (booking notices) stays OFF: only Logto's sign-in codes are sent
+    const zinc = files().find((f) => f.app === 'nitrite-dev-zinc')!.text;
+    expect(zinc).toMatch(/Notification:[\s\S]{0,40}Enabled: false/);
+    const zes = docsOf(readFileSync(join(root, DEV_DIR, 'secrets/zinc/externalsecret.yaml'), 'utf8'))[0].spec.target.template.data;
+    expect([zes.ATOMI_Notification__Enabled, zes.ATOMI_Notification__AllowAnyRecipient]).toEqual(['false', 'false']);
+    // the restart Job no longer waits for a test-user Job
+    const rs = all().find((x) => x.d.kind === 'Job' && x.d.metadata.name === 'lithium-restart-consumers')!.d;
+    expect(rs.metadata.annotations['argocd.argoproj.io/sync-wave']).toBe('1');
   });
 });
 
@@ -194,14 +209,14 @@ describe.if(there)('on / off: dev starts OFF, and off means nothing runs and not
   });
   test('the state of the render follows the switch: replicas, hibernation, database Jobs, hooks', () => {
     const find = (k: string, n: string) => all().find((x) => x.d.kind === k && x.d.metadata.name === n)?.d;
-    for (const n of ['zinc-api', 'lithium', 'lithium-maincache', 'nitrite-argon', 'cloudflared']) expect({ n, r: find('Deployment', n).spec.replicas }).toEqual({ n, r: on ? 1 : 0 });
+    for (const n of ['zinc-api', 'lithium', 'lithium-maincache', 'nitrite-argon']) expect({ n, r: find('Deployment', n).spec.replicas }).toEqual({ n, r: on ? 1 : 0 });
     expect(find('Dragonfly', 'dev-cache').spec.replicas).toBe(on ? 1 : 0);
     expect(find('Cluster', 'dev-maindb').metadata.annotations['cnpg.io/hibernation']).toBe(on ? 'off' : 'on');
     const dbJobs = ['lithium-bootstrap-m2m', 'zinc-migration'].map((n) => all().some((x) => x.d.kind === 'Job' && x.d.metadata.name.startsWith(n)));
     const chartJobs = all().filter((x) => x.d.kind === 'Job' && /^lithium-(setup|migrate)-/.test(x.d.metadata.name));
     expect(dbJobs.every(Boolean)).toBe(on);
     expect(chartJobs.length).toBe(on ? 2 : 0);
-    const hooks = ['lithium-connect-grant', 'lithium-logto-apps-seed', 'lithium-provisioner', 'lithium-test-user'].map((n) => find('Job', n).metadata.annotations['argocd.argoproj.io/hook']);
+    const hooks = ['lithium-connect-grant', 'lithium-logto-apps-seed', 'lithium-provisioner', 'lithium-restart-consumers'].map((n) => find('Job', n).metadata.annotations['argocd.argoproj.io/hook']);
     expect(hooks).toEqual(on ? ['Sync', 'Sync', 'PostSync', 'PostSync'] : ['Skip', 'Skip', 'Skip', 'Skip']);
   });
   test('waking up: the database Jobs keep trying (6 tries, ~10 min) instead of failing at once, and every dev Job has a 15 min deadline: OFF wins', () => {
@@ -228,11 +243,11 @@ describe.if(there)('the on/off lines (switch/) all say the same', () => {
   };
   test('every replica line is the same 0 or 1, and hibernation is the opposite', () => {
     const { replicas, hibernation } = lines();
-    expect(replicas.length).toBe(5); // 3 helm keys + Dragonfly + cloudflared
+    expect(replicas.length).toBe(4); // 3 helm keys + Dragonfly
     expect(new Set(replicas).size).toBe(1);
     expect(['0', '1']).toContain(replicas[0]);
     const flags = [...[v0(), v1()].join('\n').matchAll(/ # switch-v on=(\S+) off=(\S+)$/gm)].length;
-    expect(flags).toBe(9);
+    expect(flags).toBe(8);
     expect(hibernation).toEqual([replicas[0] === '1' ? 'off' : 'on']);
   });
 });

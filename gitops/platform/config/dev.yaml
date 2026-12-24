@@ -16,7 +16,9 @@ metadata:
     # Pods of dev may not be privileged, use hostPath or host networking (a push to `ets` can write any pod).
     # This label belongs to main: the project nitrite-dev may not touch a Namespace.
     pod-security.kubernetes.io/enforce: baseline
-    # No pod-readiness-gate label: dev has no Ingress and no load balancer.
+    # The load balancer controller waits for a pod to be registered in its target group before a rolling update goes on
+    # (as staging's namespace).
+    eks.amazonaws.com/pod-readiness-gate-inject: enabled
 ---
 # The fence. Sum of what dev asks for (see docs/DEV.md "The quota"):
 #   steady, 7 pods:  cpu 360m, memory 1376Mi
@@ -83,7 +85,6 @@ rules:
       - lithium-maindb-app
       - nitrite-cache-passwords
       - nitrite-logto-apps
-      - nitrite-dev-test-user
     verbs: [get, list, watch]
   - apiGroups: [authorization.k8s.io]
     resources: [selfsubjectrulesreviews]

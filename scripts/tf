@@ -2,7 +2,7 @@
 # terraform for one stack, with AWS creds (scripts/ss), the SOPS secrets as
 # TF_VAR_* (scripts/secrets/tfenv.ts) and a generated backend config.
 #
-#   scripts/tf bootstrap|cluster|platform|dev <terraform args...>   (dev: Cloudflare only, own state key, docs/DEV.md)
+#   scripts/tf bootstrap|cluster|platform|dev <terraform args...>   (dev: ACM certificate + SES key, own state key, docs/DEV.md)
 #   scripts/tf bootstrap migrate      # local bootstrap state -> its own bucket (verified)
 #   scripts/tf bootstrap unmigrate    # remote -> local again (final teardown only)
 #

@@ -38,6 +38,8 @@ Run everything from the repo root. Rules:
   `terraform` must be green, no approval needed. `git push` to `main` is refused, also in an emergency. Wherever this
   file says "by PR": `git switch -c <branch>`, commit, `git push -u origin HEAD`, `gh pr create --fill`, merge when green
   (about a minute). A merge is live at once. The rule itself: "The rule on `main`" in step 9.
+  This holds for dev too: everything under `gitops/clusters/raichu-emerald/dev*`, `gitops/nitrite-dev-ingress/` and the `dev.yaml` platform files is on main, by PR only;
+  the branch `ets` carries only `gitops/nitrite-dev/` and `terraform/dev/`, and a push to `ets` never merges into main (docs/DEV.md).
 
 Time budget, first build: ~60–90 min. EKS takes ~15 min; the rest is waiting on syncs.
 
