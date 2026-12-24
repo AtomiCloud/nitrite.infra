@@ -123,6 +123,25 @@ describe('image pins are per env', () => {
       }
     });
   }
+
+  // A chart from another repo's branch would bring every merge there into prod by itself (zinc did, until Dec 2026:
+  // settings of an unreleased main went live with the old image, and each such merge restarted zinc-api).
+  test('prod and platform take nothing from a branch of another repo', () => {
+    for (const f of ['nitrite.yaml', 'platform.yaml']) {
+      const apps = (Bun.YAML.parse(read(`gitops/clusters/raichu-emerald/${f}`)) as any[]).filter((d) => d?.kind === 'Application');
+      expect(apps.length).toBeGreaterThan(0);
+      for (const a of apps)
+        for (const s of a.spec.sources ?? [a.spec.source])
+          if (s.repoURL !== 'https://github.com/AtomiCloud/nitrite.infra.git') expect(`${a.metadata.name} ${s.targetRevision}`).toMatch(/ v?\d+\.\d+\.\d+$/);
+    }
+  });
+
+  test('prod: zinc\'s chart is a release tag, never older than its image', () => {
+    const ref = read('gitops/clusters/raichu-emerald/nitrite.yaml').match(/targetRevision: v(\S+) # chart-ref:zinc\b/)?.[1];
+    const image = tagIn('gitops/nitrite/values/zinc.yaml', 'zinc')[0]!.replace(/^v/, '');
+    expect(ref).toBeDefined();
+    expect(Bun.semver.order(ref!, image)).toBeGreaterThanOrEqual(0);
+  });
 });
 
 describe('secret plumbing: one tree per env', () => {

@@ -91,8 +91,12 @@ metadata:
 spec:
   project: default
   sources:
+    # zinc's chart AND its settings file come from this release tag, never from main: a settings change merged in
+    # nitrite.zinc would go live in prod by itself (and restart zinc-api) with the old image. set-image-tags --env prod
+    # moves it together with the image. Never older than the image, and not older than v1.115.0 without a look at the
+    # diff: earlier charts have no startupProbe and no minReadySeconds.
     - repoURL: https://github.com/AtomiCloud/nitrite.zinc.git
-      targetRevision: main
+      targetRevision: v1.115.0 # chart-ref:zinc (a release tag of nitrite.zinc, with "v")
       path: infra/root_chart
       helm:
         releaseName: zinc
