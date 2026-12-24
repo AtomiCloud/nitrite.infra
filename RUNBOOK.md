@@ -517,7 +517,9 @@ customers with the Bun Jobs as they are.
 
 Prerequisite for telemetry of helium, in any env: a helium release with
 https://github.com/AtomiCloud/nitrite.helium/pull/30. Until then its traces and metrics stay
-`use: none`.
+`use: none`. If the Bun pollee Jobs are still in use then, tin must first give them
+`OTEL_RESOURCE_ATTRIBUTES` with the pod name (nitrite.tin `lib/poller/job.go`, not built because
+the Rust poller replaces them); without it all Jobs send the same metric series.
 
 1. Owner seals the launch secrets:
    - `fy secret set SNATCHERSEAL_KTMB_PROD_EMAIL` and `SNATCHERSEAL_KTMB_PROD_PASSWORD` (a NEW,
