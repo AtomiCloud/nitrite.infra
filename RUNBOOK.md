@@ -606,6 +606,7 @@ only lets keys that are NOT yet in SSM be minted; every prod key still must come
 | Pinned CPUs (staging) | `gitops/platform/nodes/pinned.yaml`; its header says what a pod needs. Proof for a pod: `scripts/ss kubectl -n nitrite-staging exec <pod> -- cat /sys/fs/cgroup/cpuset.cpus.effective` shows ONE CPU, and `nr_throttled` in `/sys/fs/cgroup/cpu.stat` stays 0. Way back: remove the pod's `durian.cloud/pinned` nodeSelector AND toleration (with the toleration left, the pod can land there again); the server goes by itself |
 | EKS upgrade | bump `kubernetes_version` one minor at a time, `scripts/tf cluster apply` |
 | Argo CD upgrade | bump `argocd_chart_version` in `terraform/platform/variables.tf`, `scripts/tf platform apply` |
+| Card payment auto-expiry (`Booking:PaymentRecovery:AutoExpiryEnabled`) | ON in staging only, prod OFF. Undo: set it to `false` in `gitops/nitrite-staging/values/zinc.yaml`. While the tin terminator is off nothing cancels the ticket: an expired recovery goes to "cancel unresolved" after 30 min and alerts staff. Prod: only after a real no-charge cancellation is proven with the terminator on |
 | Flip the buy (OWNER ONLY) | in ONE reviewed commit, set BOTH `buyer.enabled: true` and `appSettings.buyer.payEnabled: true` in `values/tin.yaml`, AND remove `ATOMI_BUYER__PAYENABLED` from the `tin` ExternalSecret; push; manual Sync |
 
 ### Emergency: stop selling

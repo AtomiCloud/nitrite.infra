@@ -59,6 +59,10 @@ appSettings: &settings
     # (machine/ktmb-not-paid: wallet unchanged + clean ticket scans) and reopen the row. Staging only; prod renders
     # nothing (zinc default: off). Pairs with tin recoverer.walletCheckEnable below.
     KtmbNotPaidEnabled: true
+    # Card payment recovery: at the deadline zinc asks tin to cancel the unpaid ticket. Staging only; prod keeps
+    # the zinc default (false). RUNBOOK step 9 "Card payment auto-expiry".
+    PaymentRecovery:
+      AutoExpiryEnabled: true
   # Customer email (receipts, refunds, card notices) ON in staging only, over AWS
   # SES (Pod Identity role zinc_api_staging may only ses:SendEmail From
   # noreply@snatcherseal.com = Brand:SenderEmail from the base). SES is in its
