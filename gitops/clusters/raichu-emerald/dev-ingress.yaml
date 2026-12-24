@@ -1,6 +1,8 @@
-# DEV's Ingress (dev.snatcherseal.com + auth.dev.snatcherseal.com), as its own app on main in wave 21 (after the parent app).
+# DEV's Ingress (dev.snatcherseal.com + auth.dev.snatcherseal.com), as its own app on main in wave 20: the SAME wave as the parent app, and the last one.
+# (A later wave would make root wait for dev to be healthy; while dev is Progressing, root's sync would stay open and later prod/staging changes would wait too.)
 # MERGE THIS FILE (and gitops/nitrite-dev-ingress/) ONLY AFTER the certificate of terraform/dev is ISSUED (docs/DEV.md "Order"):
-# an Ingress without a certificate can leave the shared load balancer (group nitrite, used by prod) without one on its listener.
+# without a certificate the load balancer controller cannot build the group (group nitrite, used by prod): the running rules stay, but no Ingress change
+# goes through until it is fixed, prod's neither.
 # Not in the project nitrite-dev on purpose: that project does not list Ingress, so the branch `ets` can never make one.
 apiVersion: argoproj.io/v1alpha1
 kind: Application
@@ -8,7 +10,7 @@ metadata:
   name: nitrite-dev-ingress
   namespace: argocd
   annotations:
-    argocd.argoproj.io/sync-wave: "21"
+    argocd.argoproj.io/sync-wave: "20"
   labels:
     durian.cloud/landscape: raichu
     durian.cloud/platform: nitrite

@@ -30,22 +30,29 @@ describe.if(there)('the Ingress of dev (M2)', () => {
     const r = process.env.RENDER_DIR && join(process.env.RENDER_DIR, 'staging');
     if (!r || !existsSync(r)) return;
     const staging = (f: string, name: string) => docsOf(read(join(r, f))).find((d) => d.kind === 'Ingress' && d.metadata.name === name)!;
-    const keep = (a: Record<string, string>) => Object.fromEntries(Object.entries(a).filter(([k]) => /^(alb\.ingress|external-dns)\./.test(k)));
+    const keep = (a: Record<string, string>) => Object.fromEntries(Object.entries(a).filter(([k]) => /^(alb\.ingress|external-dns)\./.test(k) && k !== 'alb.ingress.kubernetes.io/group.order'));
     const mine = Object.fromEntries(ingresses().map((d) => [d.metadata.name, d]));
+    // the ONE difference: dev is last in the shared group (staging and prod have no group.order)
+    for (const d of Object.values(mine)) expect(d.metadata.annotations['alb.ingress.kubernetes.io/group.order']).toBe('1000');
+    for (const [f, n] of [['nitrite-staging-argon.yaml', 'nitrite-argon'], ['nitrite-staging-lithium.yaml', 'lithium']]) expect(staging(f, n).metadata.annotations['alb.ingress.kubernetes.io/group.order']).toBeUndefined();
     expect(keep(mine['nitrite-argon'].metadata.annotations)).toEqual(keep(staging('nitrite-staging-argon.yaml', 'nitrite-argon').metadata.annotations));
     expect(keep(mine['lithium'].metadata.annotations)).toEqual(keep(staging('nitrite-staging-lithium.yaml', 'lithium').metadata.annotations));
     expect(staging('nitrite-staging-argon.yaml', 'nitrite-argon').spec.rules[0].http.paths[0].backend.service.port).toEqual(mine['nitrite-argon'].spec.rules[0].http.paths[0].backend.service.port);
     expect(staging('nitrite-staging-lithium.yaml', 'lithium').spec.rules[0].http.paths[0].backend.service.port).toEqual(mine['lithium'].spec.rules[0].http.paths[0].backend.service.port);
   });
 
-  test('its own app on main, in a wave AFTER the parent app, in project default (the project nitrite-dev does not list Ingress)', () => {
+  test('its own app on main, in the SAME wave as the parent app and the last wave (root must not wait for dev), in project default (the project nitrite-dev does not list Ingress)', () => {
     const app = docsOf(read(APP))[0];
     const parent = docsOf(read(join(root, 'gitops/clusters/raichu-emerald/dev.yaml'))).find((d) => d.kind === 'Application')!;
     expect(app.spec.source.targetRevision).toBe('main');
     expect(app.spec.source.path).toBe('gitops/nitrite-dev-ingress');
     expect(app.spec.project).toBe('default');
     expect(app.spec.destination.namespace).toBe('nitrite-dev');
-    expect(Number(app.metadata.annotations['argocd.argoproj.io/sync-wave'])).toBeGreaterThan(Number(parent.metadata.annotations['argocd.argoproj.io/sync-wave']));
+    const wave = Number(app.metadata.annotations['argocd.argoproj.io/sync-wave']);
+    expect(wave).toBe(Number(parent.metadata.annotations['argocd.argoproj.io/sync-wave']));
+    // the last wave of the whole root app
+    for (const f of readdirSync(join(root, 'gitops/clusters/raichu-emerald')).filter((x) => x.endsWith('.yaml')))
+      for (const d of docsOf(read(join(root, 'gitops/clusters/raichu-emerald', f)))) if (d.kind === 'Application') expect(Number(d.metadata.annotations?.['argocd.argoproj.io/sync-wave'] ?? 0)).toBeLessThanOrEqual(wave);
   });
 });
 

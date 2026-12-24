@@ -5,6 +5,7 @@ metadata:
   labels:
     durian.cloud/service: lithium
   annotations:
+    alb.ingress.kubernetes.io/group.order: "1000" # dev LAST in the shared group: it must not push staging's and prod's rules down
     alb.ingress.kubernetes.io/healthcheck-path: /api/status
     alb.ingress.kubernetes.io/listen-ports: '[{"HTTP":80},{"HTTPS":443}]'
     alb.ingress.kubernetes.io/ssl-redirect: "443"
