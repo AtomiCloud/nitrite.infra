@@ -53,7 +53,14 @@ scheduler:
   image: *image
   appSettings: *appSettings
 
+# Every hour at :30, 5 AM to 11 PM Singapore time: a booking whose last wanted train has left without a ticket is ended and paid back.
 refunder:
+  enabled: true
+  concurrencyPolicy: Forbid
+  activeDeadlineSeconds: 900
+  resources: # as the scheduler
+    requests: { cpu: 50m, memory: 64Mi }
+    limits: { cpu: 250m, memory: 512Mi }
   image: *image
   appSettings: *appSettings
 
