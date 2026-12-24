@@ -1,5 +1,8 @@
 # Single AZ: everything in ap-southeast-1b
 
+> Done since 2026-12-21. The three helper scripts named below (`move-pv-az`, `move-dragonfly-az`, `check-single-az`) were
+> removed on 2026-12-24; they are in the git history (last at PR #224). This page is the record of the move.
+
 Owner order (2026-12-18): "make sure it is single AZ. i dont want to pay for multi-az cost".
 
 **Result:** all worker nodes, all volumes and the NAT gateway in **ap-southeast-1b**
