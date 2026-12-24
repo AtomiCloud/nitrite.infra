@@ -376,15 +376,21 @@ describe('Rust poller: small and only on staging', () => {
     expect(base.poller?.enabled ?? false).toBe(false);
   });
 
+  // The owner's speed test, evening of 2026-12-24: exactly these two values, and only until it is over.
+  const speedTest = stg.poller?.settings?.callsPerSecond === 100;
+  test('the speed test is over by 2026-12-26: revert it', () => {
+    if (speedTest) expect(Date.now()).toBeLessThan(Date.parse('2026-12-26T00:00:00-08:00'));
+  });
+
   test('staging: one pod, 2 calls per second from our own address, the first refusal ends it, nobody listens', () => {
     if (!stg.poller?.enabled) return;
     const { callsPerSecond, stopAtRefusal, channelPrefix } = stg.poller.settings;
     expect(stg.poller.replicaCount).toBe(1);
     expect(callsPerSecond).toBeGreaterThan(0);
-    expect(callsPerSecond).toBeLessThanOrEqual(2); // KTMB refused 5 per second (2026-12-23)
+    if (!speedTest) expect(callsPerSecond).toBeLessThanOrEqual(2); // KTMB refused 5 per second (2026-12-23)
     expect(stopAtRefusal).toBe(true);
     expect(channelPrefix).toMatch(/^[a-z-]+:$/); // empty = the channels the reserver listens to
-    expect(stg.appSettings.app.searcher.spoofIp).toBe(false); // the default is true
+    expect(stg.appSettings.app.searcher.spoofIp).toBe(speedTest); // the default is true
   });
 
   test('only the poller gets these settings, not the CronJobs', () => {

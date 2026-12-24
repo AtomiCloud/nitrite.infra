@@ -10,7 +10,7 @@ image: &image
 appSettings:
   app:
     searcher:
-      spoofIp: false # the Rust poller asks KTMB from our own address; the default is true
+      spoofIp: true # as the default; for the speed test of one day only, see poller below
     # tin's pollers (the Rust poller has its own settings below): two poller sets of a date overlap, so they take turns
     # (8% fewer calls to KTMB) and publish a list of seats only when it changes, or every 400 ms (12 times fewer messages,
     # 56% less reserver CPU). Checked on 10 real releases of a seat: it is seen at the same moment as before. Staging
@@ -19,7 +19,7 @@ appSettings:
       takeTurns: true
       repeatUnchangedMs: 400
   otel:
-    logging: { level: debug } # one line per call to KTMB with its answer time (2 per second)
+    logging: { level: debug } # one line per call to KTMB with its answer time
   auth: &auth
     logto:
       tokenEndpoint: https://auth.staging.snatcherseal.com/oidc/token
@@ -29,7 +29,9 @@ appSettings:
 cronSettings: &appSettings
   auth: *auth
 
-# The Rust poller, small on purpose: one pod, 2 calls to KTMB per second at most, and the first refusal ends it.
+# SPEED TEST, 2026-12-24 (owner): 100 calls per second for the Rust poller, reverted right after the two steps.
+# From 2026-12-26 on gitops/environments.test.ts fails while this is still here.
+# The Rust poller: one pod, and the first refusal ends it.
 # It asks nothing until somebody writes a list to `ktmb:poller:targets` in LIVE Redis (a list that is there already
 # counts at once): tin's poller is off here and its engine stays `jobs`. The prefix keeps its messages away from the reserver.
 # gitops/environments.test.ts refuses a higher speed or a second pod.
@@ -38,7 +40,7 @@ poller:
   serviceTree: { landscape: raichu }
   replicaCount: 1
   settings:
-    callsPerSecond: 2
+    callsPerSecond: 100 # one date alone is asked 20 times per second at most
     stopAtRefusal: true
     channelPrefix: 'rust-small:'
   nodeSelector: { durian.cloud/pinned: 'true' }
