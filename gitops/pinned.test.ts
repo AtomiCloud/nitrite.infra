@@ -8,7 +8,6 @@ const file = (f: string) => docsOf(readFileSync(join(import.meta.dir, 'platform/
 const pinned = file('pinned.yaml');
 const nodeClass = pinned.find((d) => d.kind === 'NodeClass')!;
 const pool = pinned.find((d) => d.kind === 'NodePool')!;
-const values = (key: string) => pool.spec.template.spec.requirements.find((r: any) => r.key === key)?.values;
 
 test('own NodeClass: the shared one plus static CPUs, nothing else', () => {
   expect(pinned.map((d) => d.kind)).toEqual(['NodeClass', 'NodePool']);
@@ -25,16 +24,17 @@ test('nothing lands there by accident: the spot taint keeps prod out, the pinned
     { key: 'durian.cloud/pinned', value: 'true', effect: 'NoSchedule' },
   ]);
   expect(pool.spec.template.metadata.labels['durian.cloud/pinned']).toBe('true');
-  expect(values('karpenter.sh/capacity-type')).toEqual(['spot']); // what force-spot selects
 });
 
 test('one server of 4 CPUs, same zone as the volumes, no burstable or flex types, gone when empty', () => {
   expect(pool.spec.limits).toEqual({ cpu: '4' });
-  expect(values('eks.amazonaws.com/instance-cpu')).toEqual(['4']);
-  const main = file('nodepool.yaml')[0].spec.template.spec.requirements;
-  expect(values('topology.kubernetes.io/zone')).toEqual(main.find((r: any) => r.key === 'topology.kubernetes.io/zone').values);
-  const families = values('eks.amazonaws.com/instance-family');
-  expect(families.length).toBeGreaterThan(4); // few types = spot runs out sooner
-  for (const f of families) expect(f).toMatch(/^c\d[a-z]?$/);
+  expect(pool.spec.template.spec.expireAfter).toBe('480h');
+  expect(pool.spec.template.spec.requirements).toEqual([
+    { key: 'karpenter.sh/capacity-type', operator: 'In', values: ['spot'] }, // what force-spot selects
+    { key: 'topology.kubernetes.io/zone', operator: 'In', values: ['ap-southeast-1b'] },
+    { key: 'eks.amazonaws.com/instance-family', operator: 'In', values: ['c5', 'c5a', 'c6a', 'c6i', 'c7i', 'c7a', 'c8i'] },
+    { key: 'eks.amazonaws.com/instance-cpu', operator: 'In', values: ['4'] },
+    { key: 'kubernetes.io/arch', operator: 'In', values: ['amd64'] },
+  ]);
   expect(pool.spec.disruption).toEqual({ consolidationPolicy: 'WhenEmpty', consolidateAfter: '30s', budgets: [{ nodes: '1' }] });
 });

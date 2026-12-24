@@ -88,7 +88,8 @@ spec:
         - key: kubernetes.io/arch
           operator: In
           values: ["amd64"]
-  # Exactly one server. If AWS takes it back, the new one starts when the old one is gone.
+  # One server. Briefly two while one is being replaced: Karpenter starts the new
+  # one before the old one is empty.
   limits:
     cpu: "4"
   # No pinned pod left = the server goes, and the pool costs nothing. It never
