@@ -138,7 +138,7 @@ spec:
     # Published chart (public OCI, anonymous pull). Bump with the image tag.
     - repoURL: ghcr.io/atomicloud/nitrite.helium
       chart: root-chart
-      targetRevision: 1.22.4 # chart-version:helium (staging pin) (= image tag without a leading "v")
+      targetRevision: 1.25.1 # chart-version:helium (staging pin) (= image tag without a leading "v")
       helm:
         releaseName: helium
         valueFiles: [$values/gitops/nitrite/values/helium.yaml, $values/gitops/nitrite-staging/values/helium.yaml]
@@ -176,7 +176,7 @@ spec:
     # start, which is fine while tin is synced by hand after RUNBOOK 6.
     - repoURL: ghcr.io/atomicloud/nitrite.tin
       chart: root-chart
-      targetRevision: 1.66.1 # chart-version:tin (staging pin) (= image tag without a leading "v")
+      targetRevision: 1.73.0 # chart-version:tin (staging pin) (= image tag without a leading "v")
       helm:
         releaseName: tin
         valueFiles: [$values/gitops/nitrite/values/tin.yaml, $values/gitops/nitrite-staging/values/tin.yaml]
