@@ -21,7 +21,7 @@ appSettings:
       # The Rust poller's speed test. In this file until the chart of its next release has them as `poller.settings`.
       service:
         callsPerDate: 26 # so that 25 really arrive
-        callsAtOnce: 2 # calls for one date that may wait for an answer together, like two pollers that overlap
+        callsAtOnce: 1 # per pod: calls for one date that may wait for an answer together
         logRates: true # one line per second with the lists per date, answer times and CPU time
   auth: &auth
     logto:
@@ -32,14 +32,20 @@ appSettings:
 cronSettings: &appSettings
   auth: *auth
 
-# The Rust poller, for the owner's speed tests: one pod, up to 240 dates at 25 calls per second each, and the first refusal ends it.
+# The Rust poller, for the owner's speed tests: two pods that share the dates and one budget, up to 240 dates at 25 calls per second each, and the first refusal ends it for both.
 # It asks nothing until somebody writes a list to `ktmb:poller:targets` in LIVE Redis (a list that is there already
 # counts at once): tin's poller is off here and its engine stays `jobs`. The prefix keeps its messages away from the reserver.
-# gitops/environments.test.ts refuses a higher speed or a second pod.
+# gitops/environments.test.ts refuses a higher speed or a third pod.
 poller:
   enabled: true
   serviceTree: { landscape: raichu }
-  replicaCount: 1
+  replicaCount: 2
+  affinity: # each on its own server
+    podAntiAffinity:
+      requiredDuringSchedulingIgnoredDuringExecution:
+        - topologyKey: kubernetes.io/hostname
+          labelSelector:
+            matchLabels: { app.kubernetes.io/name: poller, app.kubernetes.io/instance: helium }
   image: { tag: 30318e-feat-poller-calls-at-once } # the build of nitrite.helium pull request 34, only for this test
   settings:
     callsPerSecond: 6200

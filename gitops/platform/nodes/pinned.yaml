@@ -88,10 +88,9 @@ spec:
         - key: kubernetes.io/arch
           operator: In
           values: ["amd64"]
-  # One server. Briefly two while one is being replaced: Karpenter starts the new
-  # one before the old one is empty.
+  # Two servers, only for the poller's speed test with two pods (until 26 December), then one again (4).
   limits:
-    cpu: "4"
+    cpu: "8"
   # No pinned pod left = the server goes, and the pool costs nothing. It never
   # moves running pods to save money.
   disruption:
