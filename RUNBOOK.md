@@ -296,8 +296,9 @@ What the provisioner makes (same names and shapes as zinc `infra/local/logto/see
 (staging, `SignInAndRegister` since 2026-12-19). Reviewed commit, push; the next `nitrite-lithium` / `nitrite-staging-lithium`
 sync applies it (one write). Sign-up is username + password, plus a verified email where
 `EMAIL=ses` (staging, then prod, each by its own PR: "Email (SES)" below). Google sign-in: `GOOGLE=on` (staging now; prod by its own PR). A new user's first sign-in creates their zinc profile (argon
-`AUTO_ONBOARDING: "true"`, both envs); Terms acceptance is Logto's checkbox (`ManualRegistrationOnly`).
-CI (`gitops/environments.test.ts`) checks prod and staging open, onboarding on.
+`AUTO_ONBOARDING: "true"` in prod; Terms acceptance is Logto's checkbox, `ManualRegistrationOnly`). **Staging since 2026-12-24:
+`AUTO_ONBOARDING: "false"`**: a new customer lands on argon's /register page and must tick "I accept the terms" and "I accept the
+privacy policy" (owner: "show them please"); prod follows by its own PR. CI (`gitops/environments.test.ts`) checks prod and staging open.
 
 **Logto user deletion on account erasure (STAGING ONLY for now):** zinc `LogtoUserDeletion`
 (env `ATOMI_LogtoUserDeletion__*`) uses the `nitrite-zinc` M2M app (`ZINC_CLIENT_ID/SECRET` in
