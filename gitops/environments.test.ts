@@ -376,21 +376,20 @@ describe('Rust poller: small and only on staging', () => {
     expect(base.poller?.enabled ?? false).toBe(false);
   });
 
-  test('staging: one pod, at most 25 calls per second, the first refusal ends it', () => {
+  test('staging: one pod, 2 calls per second from our own address, the first refusal ends it, nobody listens', () => {
     if (!stg.poller?.enabled) return;
-    const { callsPerSecond, stopAtRefusal } = stg.poller.settings;
+    const { callsPerSecond, stopAtRefusal, channelPrefix } = stg.poller.settings;
     expect(stg.poller.replicaCount).toBe(1);
     expect(callsPerSecond).toBeGreaterThan(0);
-    expect(callsPerSecond).toBeLessThanOrEqual(25);
+    expect(callsPerSecond).toBeLessThanOrEqual(2); // KTMB refused 5 per second (2026-12-23)
     expect(stopAtRefusal).toBe(true);
-    // from our own address KTMB refused 5 per second (2026-12-23)
-    if (stg.appSettings.app.searcher.spoofIp === false) expect(callsPerSecond).toBeLessThanOrEqual(2);
+    expect(channelPrefix).toMatch(/^[a-z-]+:$/); // empty = the channels the reserver listens to
+    expect(stg.appSettings.app.searcher.spoofIp).toBe(false); // the default is true
   });
 
-  test('the address is written down, not left to the default, and only for the poller', () => {
+  test('only the poller gets these settings, not the CronJobs', () => {
     if (!stg.poller?.enabled) return;
-    expect(typeof stg.appSettings.app.searcher.spoofIp).toBe('boolean');
-    expect(stg.scheduler.appSettings.app?.searcher).toBeUndefined();
+    for (const job of ['scheduler', 'refunder', 'reverter']) expect(Object.keys(stg[job].appSettings)).toEqual(['auth']);
   });
 });
 
