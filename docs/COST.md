@@ -148,5 +148,6 @@ Both are replaced by Neon in DurianCloud, so the cheaper one wins.
 
 ## Dev environment (docs/DEV.md)
 - On: $0-25 a month. Dev fits the free room of staging's spot servers; at most one more small spot server (~$24) when it does not.
-- Off: under $1 (the 5 GB disk, ~$0.60). No pod, no server, no load balancer, no certificate.
-- Cloudflare Tunnel and Access: $0 (free up to 50 users).
+- Off: under $1 (the 5 GB disk, ~$0.60). No pod, no server (the certificate and the shared load balancer rule cost nothing).
+- Load balancer and certificate: nothing extra. Dev shares the load balancer of prod and staging (one more rule on it), and an ACM certificate is free.
+- Sign-in mail (SES): a few cents a month at most (only sign-in codes are sent).
