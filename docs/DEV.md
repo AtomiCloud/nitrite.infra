@@ -37,7 +37,7 @@ change is a push to `ets`: main and the other two environments are never touched
 6. After the first push of the E part (`ets`): clean up by hand `kubectl -n nitrite-dev delete externalsecret nitrite-dev-test-user` (the old password test user; `nitrite-dev-data` has prune off, so it would stay OutOfSync).
 7. Set the two `<commit>-ets` image tags in `values/{zinc,argon}.yaml` (noindex, banner and ETS code are only in those builds), then `scripts/dev-env on`, commit, push `ets`.
 
-**The way back:** revert the Ingress PR (M2), wait until both names are gone from the load balancer (`aws elbv2 describe-rules`), and only then remove the certificate (`scripts/tf dev destroy`). Removing the certificate first would break the listener.
+**The way back:** revert the Ingress PR (M2), wait until both names are gone from the load balancer (`aws elbv2 describe-rules`), and only then remove the certificate (`scripts/tf dev destroy`). In the other order AWS refuses: a certificate that is in use can not be deleted.
 
 While dev is OFF the Services exist but have no pods, so the load balancer has no targets and answers **503 for dev's two names only**; the controller and every other
 site are unaffected (this is how the AWS Load Balancer Controller treats a target group with no registered targets; not tried on this cluster).
