@@ -26,6 +26,7 @@ describe('spot pool', () => {
     expect(values(pool, 'topology.kubernetes.io/zone')).toEqual(values(onDemand, 'topology.kubernetes.io/zone'));
     expect(values(pool, 'kubernetes.io/arch')).toEqual(['amd64']);
     expect(pool.spec.limits).toEqual({ cpu: '12', memory: '48Gi' });
+    expect(pool.spec.disruption.consolidateAfter).toBe('30s'); // must stay under the pollers' one minute
   });
 
   test('the main pool stays on-demand only and untainted; both pools share one NodeClass', () => {
@@ -100,4 +101,11 @@ test('the policy logic is the one that was tried on a real API server', () => {
   expect(guard.validations.map((v: any) => flat(v.expression))).toEqual([
     "!has(object.spec.tolerations) || !object.spec.tolerations.exists(t, !has(t.key) || t.key == '' || t.key == 'durian.cloud/spot')",
   ]);
+});
+
+const staging = process.env.RENDER_DIR && join(process.env.RENDER_DIR, 'staging');
+test.if(Boolean(staging && existsSync(staging)))('a retrain run is not cut off when Karpenter merges servers', () => {
+  const crons = readdirSync(staging!).flatMap((f) => docsOf(readFileSync(join(staging!, f), 'utf8'))).filter((d) => d.kind === 'CronJob' && d.metadata.name.includes('-retrain-'));
+  expect(crons.length).toBe(2);
+  for (const c of crons) expect(c.spec.jobTemplate.spec.template.metadata.annotations).toEqual({ 'karpenter.sh/do-not-disrupt': 'true' });
 });
