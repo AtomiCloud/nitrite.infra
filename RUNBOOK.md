@@ -598,6 +598,35 @@ only lets keys that are NOT yet in SSM be minted; every prod key still must come
 | Argo CD upgrade | bump `argocd_chart_version` in `terraform/platform/variables.tf`, `scripts/tf platform apply` |
 | Flip the buy (OWNER ONLY) | in ONE reviewed commit, set BOTH `buyer.enabled: true` and `appSettings.buyer.payEnabled: true` in `values/tin.yaml`, AND remove `ATOMI_BUYER__PAYENABLED` from the `tin` ExternalSecret; push; manual Sync |
 
+### Emergency: switch several-times booking off
+
+Stops NEW bookings with several times or several people "together". Bookings already made keep their rules and finish.
+
+1. In ONE commit, set all FOUR to `false` under `Booking:` in `gitops/nitrite/values/zinc.yaml` (prod) and/or
+   `gitops/nitrite-staging/values/zinc.yaml` (staging has its own values):
+
+   ```yaml
+   MultiSlotEnabled: false
+   MultiSlotPriorityEnabled: false
+   MultiSlotPayNowEnabled: false # prod may not have this line yet: add it
+   PartyTogetherEnabled: false
+   ```
+
+   `SlotAwareBuyerConfirmed` **stays `true`**. Do not touch the database passport guard.
+2. Merge. Argo CD syncs zinc by itself (prod title: `(reaches prod: yes)`).
+3. **Check that a NEW zinc-api pod is Ready** (use `nitrite-staging` for staging):
+
+   ```bash
+   scripts/ss kubectl -n nitrite rollout status deploy/zinc-api --timeout=10m
+   scripts/ss kubectl -n nitrite get pods -l app.kubernetes.io/name=zinc-api   # AGE: minutes, READY 1/1
+   ```
+
+Why all four: zinc refuses to start when the priority or the PayNow switch is on without `MultiSlotEnabled`. The old pod
+then keeps running, so the feature silently **stays ON**. CI (`gitops/environments.test.ts`) is red if one is forgotten.
+A newer zinc (being written, Dec 2026) starts anyway and only logs a warning; all four together is right for every version.
+Back on: `git revert` that commit. Rolling zinc or tin back to an older version needs more steps: "Rollback" in
+`docs/contributor/booking/features/multi-slot-runbook.mdx` of nitrite.zinc.
+
 ### Add a generated key (e.g. zinc `Pii:ReferenceKey`, zinc PR 36)
 
 A new entry in `local.generated` (`terraform/cluster/ssm.tf`) is in neither
