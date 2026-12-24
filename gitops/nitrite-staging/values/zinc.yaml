@@ -53,6 +53,8 @@ appSettings: &settings
     # account. Staging only; prod renders nothing (zinc defaults: boost off, caps 3).
     MultiSlotPriorityEnabled: true
     MaxOpenMultiSlotBookings: 3
+    # PayNow orders may hold several times / together lines (zinc >= #124; paid up front, same rules as cards). Staging only.
+    MultiSlotPayNowEnabled: true
     # Unclear KTMB payment on a multi-slot / party booking: accept tin's proven "KTMB kept no money" resolution
     # (machine/ktmb-not-paid: wallet unchanged + clean ticket scans) and reopen the row. Staging only; prod renders
     # nothing (zinc default: off). Pairs with tin recoverer.walletCheckEnable below.
