@@ -588,6 +588,14 @@ describe('two pods or more (staging first, owner 2026-12-24)', () => {
     expect(rev('staging', 'gitops/clusters/raichu-emerald/staging/apps.yaml')).toBe('v1.9.0');
     expect(rev('prod', 'gitops/clusters/raichu-emerald/nitrite.yaml')).toBe('v1.6.0'); // prod follows by its own PR
   });
+  test('zinc (needs a zinc with MaxPoolSize): pool 30 per pod; zinc and Logto each stay under their OWN 200 connections', () => {
+    const pool = sv('zinc').appSettings.Database.MAIN.MaxPoolSize;
+    expect(pool).toBe(30);
+    const maxZinc = sv('zinc').api.autoscaling.maxReplicas + sv('zinc').api.rollingUpdate.maxSurge; // 4 + a rollout of 2
+    expect(maxZinc * pool + 10 /* quote service */).toBeLessThanOrEqual(200);
+    // Logto: up to 3 pools x pool size per pod, up to 5 pods (3 + a rollout of 2); a SEPARATE database, not added to zinc's
+    expect(3 * sv('lithium').app.databasePoolSize * (sv('lithium').autoscaling.maxReplicas + sv('lithium').rollingUpdate.maxSurge)).toBeLessThanOrEqual(200);
+  });
   test('staging databases: max_connections 200 for zinc-maindb and lithium-maindb', () => {
     expect(read('gitops/nitrite-staging/data/kustomization.yaml')).toContain('max_connections: "200"');
   });

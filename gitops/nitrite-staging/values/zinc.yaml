@@ -18,6 +18,12 @@ appSettings: &settings
   BlockStorage:
     MAIN:
       Bucket: snatcherseal-nitrite-raichu-staging-store # terraform s3.tf staging_store
+  # Database connections per pod (zinc 1.122.0 or newer; an older one refuses the key at its start). Without it: up to 100 per pod.
+  # 6 pods (4 + 2 in a rollout) x 30 = 180, + the quote service 10; the database allows 200. Logto has its own database.
+  # Not lower: a buy holds TWO connections at once (its transaction, and the "already booked?" check opens its own).
+  Database:
+    MAIN:
+      MaxPoolSize: 30
   Auth:
     Settings:
       Issuer: https://auth.staging.snatcherseal.com/oidc
