@@ -52,7 +52,7 @@ appSettings: &appSettings
     fullDelay: 50
     pollee:
       namespace: nitrite-staging
-      version: v1.25.0 # image-tag:helium (must equal values/helium.yaml image.tag)
+      version: v1.25.1 # image-tag:helium (must equal values/helium.yaml image.tag)
 
 cdc:
   image: *image
