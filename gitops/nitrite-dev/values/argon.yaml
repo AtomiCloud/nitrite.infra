@@ -21,6 +21,9 @@ env:
   AIRWALLEX_ENV: demo # never "prod"; dev has no Airwallex key anyway
   AUTO_ONBOARDING: "true"
   ETS_ENABLED: "true" # argon's own ETS switch (branch ets); unset in every other env
+  # Next.js closes an idle connection after 5 s by default, the load balancer keeps it for 60 s: a request in that gap gets a 502
+  # (seen on dev 2026-12-24). The site must keep it open longer than the balancer.
+  KEEP_ALIVE_TIMEOUT: "65000"
   # NOINDEX: argon adds X-Robots-Tag itself behind this switch (code on branch ets). Dev is public, so this keeps it out of search. Unset in every other env.
   ARGON_NOINDEX: "true"
   # DEV BANNER (the one place): argon on branch ets shows the test-site banner when this is "true".
