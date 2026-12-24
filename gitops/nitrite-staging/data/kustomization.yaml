@@ -13,6 +13,7 @@ namespace: nitrite-staging
 resources:
   - ../../nitrite/data
   - quote-role.yaml # STAGING ONLY: the quote service DB role password
+  - zinc-api-pdb.yaml # STAGING ONLY (two pods): the zinc chart has no PDB value
 labels:
   - pairs: { durian.cloud/environment: staging }
     includeSelectors: false
