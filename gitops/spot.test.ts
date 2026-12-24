@@ -72,3 +72,32 @@ describe.if(Boolean(rendered && existsSync(rendered)))('rendered prod', () => {
     expect(seen).toBeGreaterThan(50);
   });
 });
+
+// The policies' logic, word for word. It was tried on a real API server (PR #221); a change here must be tried
+// there again, not only edited.
+test('the policy logic is the one that was tried on a real API server', () => {
+  const flat = (s: string) => s.replace(/\s+/g, ' ').trim();
+  const pods = (operations: string[]) => ({ resourceRules: [{ apiGroups: [''], apiVersions: ['v1'], operations, resources: ['pods'] }] });
+  const force = get('MutatingAdmissionPolicy', 'force-spot').spec;
+  expect(Object.keys(force).sort()).toEqual(['failurePolicy', 'matchConstraints', 'mutations', 'reinvocationPolicy', 'variables']); // no matchConditions
+  expect(force.matchConstraints).toEqual(pods(['CREATE']));
+  expect(force.variables.map((v: any) => [v.name, flat(v.expression)])).toEqual([
+    ['toleration', '{"key": "durian.cloud/spot", "operator": "Equal", "value": "true", "effect": "NoSchedule"}'],
+  ]);
+  expect(force.mutations.map((m: any) => [m.patchType, flat(m.jsonPatch.expression)])).toEqual([
+    ['JSONPatch', flat(`[
+      has(object.spec.tolerations)
+        ? JSONPatch{op: "add", path: "/spec/tolerations/-", value: variables.toleration}
+        : JSONPatch{op: "add", path: "/spec/tolerations", value: [variables.toleration]},
+      has(object.spec.nodeSelector)
+        ? JSONPatch{op: "add", path: "/spec/nodeSelector/karpenter.sh~1capacity-type", value: "spot"}
+        : JSONPatch{op: "add", path: "/spec/nodeSelector", value: {"karpenter.sh/capacity-type": "spot"}}
+    ]`)],
+  ]);
+  const guard = get('ValidatingAdmissionPolicy', 'no-spot-in-prod').spec;
+  expect(Object.keys(guard).sort()).toEqual(['failurePolicy', 'matchConstraints', 'validations']); // no matchConditions
+  expect(guard.matchConstraints).toEqual(pods(['CREATE', 'UPDATE']));
+  expect(guard.validations.map((v: any) => flat(v.expression))).toEqual([
+    "!has(object.spec.tolerations) || !object.spec.tolerations.exists(t, !has(t.key) || t.key == '' || t.key == 'durian.cloud/spot')",
+  ]);
+});

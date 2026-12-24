@@ -57,8 +57,8 @@ operators.
 | ACM cert, SSM standard params, IAM, extra ALB rules / LCU | | ≈0 |
 | **Delta** | | **≈ +$2 (packs) to ≈ +$82 (one more node)** |
 
-So the cluster goes from ≈ $317 to ≈ $319–399 / month. Staging runs under
-the same NodePool cap. To keep staging cheap, lower replicas in `gitops/nitrite-staging/values/*.yaml`
+So the cluster goes from ≈ $317 to ≈ $319–399 / month. Staging runs on
+the spot pool with its own cap ("Spot nodes" below). To keep staging cheap, lower replicas in `gitops/nitrite-staging/values/*.yaml`
 (in git: Argo self-heals a hand scale-down) between test windows; Karpenter then removes an
 emptied node within ~10 min.
 
