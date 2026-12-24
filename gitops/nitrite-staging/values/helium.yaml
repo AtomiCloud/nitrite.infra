@@ -6,9 +6,14 @@
 image: &image
   tag: v1.25.1 # image-tag:helium (scripts/set-image-tags --env staging)
 
-# Top level = ConfigMap helium-pollee-config (tin poller configRef).
-appSettings: &appSettings
-  auth:
+# Top level = ConfigMap helium-pollee-config (tin poller configRef, and the Rust poller below).
+appSettings:
+  app:
+    searcher:
+      spoofIp: false # the Rust poller asks KTMB from our own address; the default is true
+  otel:
+    logging: { level: debug } # one line per call to KTMB with its answer time (2 per second)
+  auth: &auth
     logto:
       tokenEndpoint: https://auth.staging.snatcherseal.com/oidc/token
       resource: https://api.staging.snatcherseal.com
@@ -19,6 +24,26 @@ appSettings: &appSettings
     poller:
       takeTurns: true
       repeatUnchangedMs: 400
+
+# The CronJobs: as before, without the line about the address.
+cronSettings: &appSettings
+  auth: *auth
+
+# The Rust poller, small on purpose: one pod, 2 calls to KTMB per second at most, and the first refusal ends it.
+# It asks nothing until somebody writes a list to `ktmb:poller:targets` in LIVE Redis: tin's poller is off here and
+# its engine stays `jobs`. The prefix keeps its messages away from the reserver.
+# gitops/environments.test.ts refuses a higher speed or a second pod.
+poller:
+  enabled: true
+  serviceTree: { landscape: raichu }
+  replicaCount: 1
+  settings:
+    callsPerSecond: 2
+    stopAtRefusal: true
+    channelPrefix: 'rust-small:'
+  nodeSelector: { durian.cloud/pinned: 'true' }
+  tolerations:
+    - { key: durian.cloud/pinned, operator: Exists, effect: NoSchedule }
 
 scheduler:
   image: *image

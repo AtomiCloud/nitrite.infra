@@ -368,6 +368,32 @@ describe('staging tin', () => {
   });
 });
 
+describe('Rust poller: small and only on staging', () => {
+  const base = Bun.YAML.parse(read('gitops/nitrite/values/helium.yaml')) as any;
+  const stg = Bun.YAML.parse(read('gitops/nitrite-staging/values/helium.yaml')) as any;
+
+  test('off in prod', () => {
+    expect(base.poller?.enabled ?? false).toBe(false);
+  });
+
+  test('staging: one pod, at most 25 calls per second, the first refusal ends it', () => {
+    if (!stg.poller?.enabled) return;
+    const { callsPerSecond, stopAtRefusal } = stg.poller.settings;
+    expect(stg.poller.replicaCount).toBe(1);
+    expect(callsPerSecond).toBeGreaterThan(0);
+    expect(callsPerSecond).toBeLessThanOrEqual(25);
+    expect(stopAtRefusal).toBe(true);
+    // from our own address KTMB refused 5 per second (2026-12-23)
+    if (stg.appSettings.app.searcher.spoofIp === false) expect(callsPerSecond).toBeLessThanOrEqual(2);
+  });
+
+  test('the address is written down, not left to the default, and only for the poller', () => {
+    if (!stg.poller?.enabled) return;
+    expect(typeof stg.appSettings.app.searcher.spoofIp).toBe('boolean');
+    expect(stg.scheduler.appSettings.app?.searcher).toBeUndefined();
+  });
+});
+
 describe('KTMB: one session per account (owner 2026-12-16: prod is the test bed until launch)', () => {
   const base = Bun.YAML.parse(read('gitops/nitrite/values/tin.yaml')) as any;
   const stg = Bun.YAML.parse(read('gitops/nitrite-staging/values/tin.yaml')) as any;
@@ -1049,6 +1075,7 @@ describe.skipIf(!R || !existsSync(join(R ?? '', 'staging')))('rendered envs', ()
       );
     const p = ids('prod');
     const s = ids('staging');
+    // helium-poller: the small Rust poller, staging only
     // quote: the internal quote service (its app, its read-only DB role password, its private model store and the
     // retrain CronJobs), staging only
     expect([...s].filter((x) => !p.has(x)).sort()).toEqual([
@@ -1056,11 +1083,13 @@ describe.skipIf(!R || !existsSync(join(R ?? '', 'staging')))('rendered envs', ()
       'ConfigMap/quote-known-hosts',
       'CronJob/quote-retrain-nightly',
       'CronJob/quote-retrain-requests',
+      'Deployment/helium-poller',
       'Deployment/quote',
       'ExternalSecret/quote',
       'ExternalSecret/quote-deploy-key',
       'ExternalSecret/quote-maindb-role',
       'Job/quote-db-grant',
+      'PodDisruptionBudget/helium-poller',
       'Service/quote',
     ]);
     expect([...p].filter((x) => !s.has(x)).sort()).toEqual([
