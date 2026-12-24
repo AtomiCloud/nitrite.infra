@@ -510,6 +510,15 @@ Prerequisite: tin is pinned at or above the release whose loginer LOGS OUT the a
 drops (tin PR 29; `TIN_DRAIN_RELEASE` in `gitops/environments.test.ts` makes CI refuse older
 pins). Older tin never logs out, and staging would then be locked out.
 
+Prerequisite for customers on prod (lead, 2026-12-24): the pollers get their KTMB sessions encrypted.
+EITHER the Rust poller does the polling (tin `poller.engine: service`, helium chart `poller.enabled`),
+OR the Bun pollee Jobs have been changed to encrypted sessions first (not built). Do not serve
+customers with the Bun Jobs as they are.
+
+Prerequisite for telemetry of helium, in any env: a helium release with
+https://github.com/AtomiCloud/nitrite.helium/pull/30. Until then its traces and metrics stay
+`use: none`.
+
 1. Owner seals the launch secrets:
    - `fy secret set SNATCHERSEAL_KTMB_PROD_EMAIL` and `SNATCHERSEAL_KTMB_PROD_PASSWORD` (a NEW,
      DIFFERENT KTMB account), then `bun scripts/secrets/import.ts ktmb_prod`;
