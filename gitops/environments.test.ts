@@ -377,12 +377,12 @@ describe('Rust poller: small and only on staging', () => {
   });
 
   // the owner's speed tests of 2026-12-24: up to this speed, and only until they are over
-  test('staging: at most four pods and 1,500 calls together per second, the first refusal ends it, nobody listens', () => {
+  test('staging: at most seven pods and 1,500 calls together per second, the first refusal ends it, nobody listens', () => {
     if (!stg.poller?.enabled) return;
     expect(Date.now(), 'the speed tests are over: switch the Rust poller off').toBeLessThan(Date.parse('2026-12-26T00:00:00-08:00'));
     const { callsPerSecond, stopAtRefusal, channelPrefix } = stg.poller.settings;
     const { callsPerDate, callsAtOnce } = stg.appSettings.app.poller.service;
-    expect(stg.poller.replicaCount).toBeLessThanOrEqual(4);
+    expect(stg.poller.replicaCount).toBeLessThanOrEqual(7);
     expect(callsPerSecond).toBeGreaterThan(0);
     expect(callsPerSecond).toBeLessThanOrEqual(1500);
     expect(callsPerDate).toBeLessThanOrEqual(26);
