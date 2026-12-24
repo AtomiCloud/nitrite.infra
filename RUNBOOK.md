@@ -394,6 +394,78 @@ scripts/ss kubectl -n $NS top pods | grep helium-pollee          # about 50m CPU
 - **totalFails above 0, polls fine:** read the "Failed to poll schedule" lines first. KTMB errors at night
   (23:00-00:15 Singapore time) are its daily maintenance.
 
+### A lost KTMB session = lockout
+
+KTMB allows ONE session per account. While one is open it refuses every new login ("Not allow multiple login"), and only
+the session's own token can log out. **If we lose the token, we are locked out**: no pollers, no seat holds. It happened on
+2026-12-22: the only copy was in `zinc-maincache`, which has no disk, and that pod restarted.
+
+- **Since tin#44** the sessions are in `tin-statecache` (disk, saved every minute and at a normal stop). Before it, every
+  restart of `zinc-maincache` locks us out.
+- **Check:** `scripts/ss kubectl -n nitrite logs deploy/tin-loginer | grep -c session_in_use` must be 0. A number above 0
+  is the lockout: the loginer tried, KTMB refused.
+- **Do NOT** restart the loginer again and again. It tries once per start, and each try is a real login call.
+- **Way out:** one loginer restart outside KTMB's closed hours (it is closed 7:00-8:15 AM Pacific). Still refused: the owner
+  uses "Forget Password" for the robot account, then the new password goes into the secret (step 3).
+- **Never** delete `tin-statecache`'s PVC or roll tin back below that release without logging out first: point the loginer
+  at an empty pool, exactly `[]`, and wait for `Logged out of KTMB session`.
+
+### Faster seat finding: turn it on step by step (prod)
+
+Production is the only place where pollers and the reserver run (staging has 0 replicas, KTMB allows one session). The
+buyer is OFF, so nothing is bought. **One change per step. Measure before and after. Not better or worse = undo.**
+`reserver.stopAfterWin` stays off everywhere until a buyer runs.
+
+| Step | Change | Way back |
+|---|---|---|
+| 0 | the disk swap is done | - |
+| 1 | tin with the session on disk (tin#44) + new helium, all new settings off | log out first, then the old pins |
+| 2 | ONE loginer restart. Refused = stop | - |
+| 3 | demand entry for the test (below), baseline | remove the entry |
+| 4 | helium `app.poller.takeTurns: true` | `false`, sync, about 2 minutes |
+| 5 | tin `ktmb.fastTls: true` | `false`, sync, restarts the reserver |
+| 6 | helium `app.poller.repeatUnchangedMs: 400`, only between 7:00 and 8:15 AM Pacific (KTMB closed) | `0`, same hours |
+
+**Measure** (read only, prints numbers, no train and no passenger):
+
+```bash
+R=tin-reserver-0; N=$(scripts/ss kubectl -n nitrite get pod $R -o jsonpath='{.spec.nodeName}')
+scripts/ss kubectl -n nitrite logs $R --timestamps --since=1h | bun scripts/race-report.ts        # times, holds, 429s
+scripts/ss kubectl get --raw /api/v1/nodes/$N/proxy/metrics/cadvisor | bun scripts/race-report.ts --cpu nitrite  # freezes
+P=$(scripts/ss kubectl -n nitrite get pods -o name | grep helium-pollee | tail -1)
+scripts/ss kubectl -n nitrite logs $P | grep 'total summary'                                      # polls, fails
+```
+
+- Same train, same hours of the day, at least 20 freed seats per step, or the numbers say nothing.
+- Stop at once and undo: any 429 or 403 from KTMB, `ALERT many Reserve bursts`, `totalFails` above 0 outside the closed hours.
+
+#### Demand for the test without a booking
+
+The pollers and the reserver do not read bookings. They read one key, the number of tickets needed per train. We write that
+key by hand, so there is **no booking, no customer, no price and no payment: nothing exists that could be charged**.
+
+1. **Prove first that nothing can be bought** (all four must hold):
+   ```bash
+   scripts/ss kubectl -n nitrite get deploy,statefulset,pods | grep -c -i buyer                    # 0
+   scripts/ss kubectl -n nitrite get cm tin-reserver-config -o yaml | grep -A2 'payEnabled'        # false
+   scripts/ss kubectl -n nitrite exec zinc-streamcache-0 -c dragonfly -- \
+     sh -c 'redis-cli -a "$DFLY_requirepass" --no-auth-warning LLEN reserver'                      # note it (0 on 2026-12-23)
+   git grep -n 'enabled: false # FINAL BUY' gitops/nitrite/values/tin.yaml                         # 1 line
+   ```
+2. **Choose the train with the lead:** a hold keeps a seat busy for some minutes. So only a train where that disturbs
+   nobody, and one whose seats change often, or there is nothing to measure. The lead knows start and end.
+3. **Write the entry** (example: 1 ticket; date dd-MM-yyyy, time HH:mm:ss), then wake the services:
+   ```bash
+   # both run INSIDE the pod: scripts/ss kubectl -n nitrite exec -it <pod> -c dragonfly -- sh
+   redis-cli -a "$DFLY_requirepass" --no-auth-warning SET nitrite.tin:count '{"JToW":{"<date>":{"<time>":1}}}'   # zinc-maincache-0
+   redis-cli -a "$DFLY_requirepass" --no-auth-warning XADD update MAXLEN 50 '*' message '"ping"' context '{}'    # zinc-streamcache-0
+   ```
+   A real booking or any booking change in zinc writes the key again and ends the test by itself.
+4. **Remove it:** the same two commands with `'{}'` as the value. Do NOT delete the key: the reserver ignores a missing key
+   and goes on with the old demand.
+5. **Clean up:** the seats it held stand in the list `reserver` (step 1). Nobody buys them, KTMB takes them back. Delete
+   the list before a buyer is ever turned on, or the buyer starts with dead seats.
+
 ## 8. TLS check + smoke test
 
 1. DNS is automatic. external-dns writes DNS-only CNAMEs (TTL 60) for `snatcherseal.com`
