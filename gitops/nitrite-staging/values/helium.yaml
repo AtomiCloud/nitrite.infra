@@ -32,7 +32,7 @@ appSettings:
 cronSettings: &appSettings
   auth: *auth
 
-# The Rust poller, for the owner's speed tests: four pods on two servers, of which the test uses one or two at a time, and the first refusal ends it for all.
+# The Rust poller, for the owner's speed tests: seven pods on three servers, of which the test uses one or two at a time, and the first refusal ends it for all.
 # Together they have one budget. The build is the test branch, which can switch pods, open calls and connections while running.
 # It asks nothing until somebody writes a list to `ktmb:poller:targets` in LIVE Redis (a list that is there already
 # counts at once): tin's poller is off here and its engine stays `jobs`. The prefix keeps its messages away from the reserver.
@@ -40,7 +40,7 @@ cronSettings: &appSettings
 poller:
   enabled: true
   serviceTree: { landscape: raichu }
-  replicaCount: 4 # a server has 3 free CPUs, so the fourth pod brings the second server
+  replicaCount: 7 # a server has 3 free CPUs: 3 + 3 fill the two pinned servers, the 7th brings the one with its own address
   image: { tag: 139ebd-test-poller-matrix } # only for this test, never merged in nitrite.helium
   settings:
     callsPerSecond: 1500 # the test holds 400 to 700
