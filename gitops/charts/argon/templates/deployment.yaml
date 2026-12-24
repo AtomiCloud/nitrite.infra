@@ -4,7 +4,10 @@ metadata:
   name: {{ include "argon.name" . }}
   labels: {{- include "argon.labels" . | nindent 4 }}
 spec:
+  {{- /* With autoscaling on, the HPA owns the count (a fixed number here would fight it at every sync). */}}
+  {{- if not .Values.autoscaling.enabled }}
   replicas: {{ .Values.replicaCount }}
+  {{- end }}
   # The old pod stays until the new one has been Ready for minReadySeconds, and a rollout never takes the
   # only ready pod away (maxUnavailable 0), so a rollout cannot leave zero ready endpoints.
   minReadySeconds: {{ .Values.minReadySeconds }}
@@ -20,7 +23,19 @@ spec:
       labels: {{- include "argon.labels" . | nindent 8 }}
     spec:
       securityContext: {{- toYaml .Values.podSecurityContext | nindent 8 }}
-      terminationGracePeriodSeconds: 30
+      {{- /* Must be longer than preStopSleepSeconds plus the time to finish requests. */}}
+      terminationGracePeriodSeconds: {{ .Values.terminationGracePeriodSeconds }}
+      {{- /* Optional spread. A rule with no labelSelector counts this Deployment's own pods. */}}
+      {{- with .Values.topologySpreadConstraints }}
+      topologySpreadConstraints:
+        {{- range . }}
+        {{- $c := deepCopy . }}
+        {{- if not $c.labelSelector }}
+        {{- $_ := set $c "labelSelector" (dict "matchLabels" (fromYaml (include "argon.selectorLabels" $))) }}
+        {{- end }}
+        - {{- toYaml $c | nindent 10 }}
+        {{- end }}
+      {{- end }}
       containers:
         - name: argon
           image: "{{ .Values.image.repository }}:{{ required "image.tag is required" .Values.image.tag }}"
@@ -29,6 +44,13 @@ spec:
           ports:
             - name: http
               containerPort: {{ .Values.service.containerPort }}
+          {{- /* Optional pause before SIGTERM (native sleep action): the pod keeps serving while the ALB and the Service drop it. */}}
+          {{- with .Values.preStopSleepSeconds }}
+          lifecycle:
+            preStop:
+              sleep:
+                seconds: {{ . }}
+          {{- end }}
           envFrom:
             - secretRef:
                 name: {{ .Values.envFromSecret }}
