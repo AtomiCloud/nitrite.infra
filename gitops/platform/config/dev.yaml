@@ -1,0 +1,229 @@
+# DEV environment plumbing (docs/DEV.md): namespace nitrite-dev, for the long-running
+# branch `ets` of argon + zinc. Applied by platform-config (project default) ON PURPOSE:
+# the Argo CD project nitrite-dev (gitops/clusters/raichu-emerald/dev.yaml) may NOT touch
+# Namespace, ResourceQuota or LimitRange, so a change on the branch can never lift its own fence.
+#
+# Nothing here reaches AWS: no ClusterSecretStore, no SSM, no Pod Identity. Every secret of
+# dev is generated inside the cluster (SecretStore "local" below, as in staging).
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: nitrite-dev
+  labels:
+    durian.cloud/landscape: raichu
+    durian.cloud/platform: nitrite
+    durian.cloud/environment: dev
+    # Pods of dev may not be privileged, use hostPath or host networking (a push to `ets` can write any pod).
+    # This label belongs to main: the project nitrite-dev may not touch a Namespace.
+    pod-security.kubernetes.io/enforce: baseline
+    # No pod-readiness-gate label: dev has no Ingress and no load balancer.
+---
+# The fence. Sum of what dev asks for (see docs/DEV.md "The quota"):
+#   steady, 7 pods:  cpu 360m, memory 1376Mi
+#   + one rolling update of the biggest (zinc or Logto) and 2 hook Jobs:  ~9 pods, ~700m, ~2.3Gi
+# Room is left for those on purpose: a quota that is too tight stops a rollout half way.
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: dev
+  namespace: nitrite-dev
+spec:
+  hard:
+    pods: "10"
+    requests.cpu: 1200m
+    requests.memory: 2560Mi # 2.5Gi
+    services.loadbalancers: "0" # no public address of any kind
+    services.nodeports: "0"
+    persistentvolumeclaims: "2"
+    requests.storage: 10Gi
+---
+# A pod that forgets its requests still gets small ones (the quota above needs requests on
+# every pod), and none can ask for more than a whole 2-CPU spot server or 1Gi of memory.
+apiVersion: v1
+kind: LimitRange
+metadata:
+  name: dev
+  namespace: nitrite-dev
+spec:
+  limits:
+    - type: Container
+      defaultRequest: { cpu: 10m, memory: 64Mi }
+      default: { memory: 512Mi } # the lithium chart's setup/migrate Jobs have no resources of their own
+      max: { cpu: "2", memory: 1Gi }
+---
+# Lowest priority in the cluster: when a server is short, dev pods go first. Never evicts
+# others (preemptionPolicy Never: it waits instead). Every dev pod gets it from the policy
+# dev-low-priority (gitops/platform/nodes/dev.yaml), which also refuses a dev pod without it.
+apiVersion: scheduling.k8s.io/v1
+kind: PriorityClass
+metadata:
+  name: dev-low
+value: -100
+preemptionPolicy: Never
+globalDefault: false
+description: Dev (nitrite-dev) pods. Below everything else, never evicts another pod.
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: eso-local-reader
+  namespace: nitrite-dev
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: eso-local-reader
+  namespace: nitrite-dev
+rules:
+  - apiGroups: [""]
+    resources: [secrets]
+    resourceNames:
+      - dev-maindb-app
+      - zinc-generated
+      - lithium-maindb-app
+      - nitrite-cache-passwords
+      - nitrite-logto-apps
+      - nitrite-dev-test-user
+    verbs: [get, list, watch]
+  - apiGroups: [authorization.k8s.io]
+    resources: [selfsubjectrulesreviews]
+    verbs: [create]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: eso-local-reader
+  namespace: nitrite-dev
+subjects:
+  - kind: ServiceAccount
+    name: eso-local-reader
+    namespace: nitrite-dev
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: eso-local-reader
+---
+apiVersion: external-secrets.io/v1
+kind: SecretStore
+metadata:
+  name: local
+  namespace: nitrite-dev
+spec:
+  provider:
+    kubernetes:
+      remoteNamespace: nitrite-dev
+      server:
+        caProvider:
+          type: ConfigMap
+          name: kube-root-ca.crt
+          key: ca.crt
+      auth:
+        serviceAccount:
+          name: eso-local-reader
+---
+# The Logto provisioner's rights live HERE (main), not in dev's own files: a push to `ets` can write Jobs but no Role or RoleBinding
+# (the Argo CD project does not list them), so it cannot give a Job more rights than these. Same rules as prod's
+# gitops/nitrite/lithium/provisioner/rbac.yaml; the two admission policies in platform/config/secrets.yaml name this account too.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: lithium-provisioner
+  namespace: nitrite-dev
+  labels:
+    durian.cloud/landscape: raichu
+    durian.cloud/platform: nitrite
+    durian.cloud/service: lithium
+    durian.cloud/module: provisioner
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: lithium-provisioner
+  namespace: nitrite-dev
+  labels:
+    durian.cloud/landscape: raichu
+    durian.cloud/platform: nitrite
+    durian.cloud/service: lithium
+    durian.cloud/module: provisioner
+rules:
+  - apiGroups: [""]
+    resources: [secrets]
+    resourceNames: [nitrite-logto-apps]
+    verbs: [get, patch]
+  - apiGroups: [""]
+    resources: [secrets]
+    verbs: [create] # name + type pinned by the admission policy lithium-provisioner-secret-create-only
+  - apiGroups: [external-secrets.io]
+    resources: [externalsecrets]
+    resourceNames: [zinc, argon]
+    verbs: [patch] # only the force-sync annotation (policy lithium-provisioner-force-sync-only)
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: lithium-provisioner
+  namespace: nitrite-dev
+  labels:
+    durian.cloud/landscape: raichu
+    durian.cloud/platform: nitrite
+    durian.cloud/service: lithium
+    durian.cloud/module: provisioner
+subjects:
+  - kind: ServiceAccount
+    name: lithium-provisioner
+    namespace: nitrite-dev
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: lithium-provisioner
+---
+# The restart Job (gitops/nitrite-dev/lithium/restart.ts): reads two Secrets, restarts two Deployments. Nothing else.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: dev-restart
+  namespace: nitrite-dev
+  labels:
+    durian.cloud/landscape: raichu
+    durian.cloud/platform: nitrite
+    durian.cloud/service: lithium
+    durian.cloud/module: restart
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: dev-restart
+  namespace: nitrite-dev
+  labels:
+    durian.cloud/landscape: raichu
+    durian.cloud/platform: nitrite
+    durian.cloud/service: lithium
+    durian.cloud/module: restart
+rules:
+  - apiGroups: [""]
+    resources: [secrets]
+    resourceNames: [nitrite-logto-apps, argon]
+    verbs: [get]
+  - apiGroups: [apps]
+    resources: [deployments]
+    resourceNames: [zinc-api, nitrite-argon]
+    verbs: [get, patch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: dev-restart
+  namespace: nitrite-dev
+  labels:
+    durian.cloud/landscape: raichu
+    durian.cloud/platform: nitrite
+    durian.cloud/service: lithium
+    durian.cloud/module: restart
+subjects:
+  - kind: ServiceAccount
+    name: dev-restart
+    namespace: nitrite-dev
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: dev-restart

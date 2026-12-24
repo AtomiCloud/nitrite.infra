@@ -1,0 +1,168 @@
+# DEV apps (namespace nitrite-dev, docs/DEV.md), children of the parent app nitrite-dev (../dev.yaml), in the same way as
+# staging/apps.yaml. They are ON MAIN, so the branch `ets` cannot change them: it can only change what they read (values, data).
+# Each reads the branch `ets` (a branch of nitrite.infra, and of nitrite.zinc for zinc's chart). Waves: data 0, Logto 1, zinc 2, rest 3.
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: nitrite-dev-data
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "0"
+  labels:
+    durian.cloud/landscape: raichu
+    durian.cloud/platform: nitrite
+    durian.cloud/environment: dev
+spec:
+  project: nitrite-dev
+  source:
+    repoURL: https://github.com/AtomiCloud/nitrite.infra.git
+    targetRevision: ets # a BRANCH of this repo (see the top of this file)
+    path: gitops/nitrite-dev/data
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: nitrite-dev
+  syncPolicy:
+    automated: { prune: false, selfHeal: true } # never auto-prune a database
+    syncOptions: [ServerSideApply=true]
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: nitrite-dev-cloudflared
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "3"
+  labels:
+    durian.cloud/landscape: raichu
+    durian.cloud/platform: nitrite
+    durian.cloud/environment: dev
+    durian.cloud/service: cloudflared
+spec:
+  project: nitrite-dev
+  source:
+    repoURL: https://github.com/AtomiCloud/nitrite.infra.git
+    targetRevision: ets
+    path: gitops/nitrite-dev/cloudflared
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: nitrite-dev
+  syncPolicy:
+    automated: { prune: true, selfHeal: true }
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: nitrite-dev-lithium
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
+  labels:
+    durian.cloud/landscape: raichu
+    durian.cloud/platform: nitrite
+    durian.cloud/environment: dev
+    durian.cloud/service: lithium
+spec:
+  project: nitrite-dev
+  sources:
+    - repoURL: ghcr.io/atomicloud/aldehyde.lithium
+      chart: aldehyde-lithium
+      targetRevision: v1.6.0 # as staging and prod
+      helm:
+        releaseName: lithium
+        valueFiles: [$values/gitops/nitrite-dev/values/lithium.yaml, $values/gitops/nitrite-dev/switch/values.yaml]
+    - repoURL: https://github.com/AtomiCloud/nitrite.infra.git
+      targetRevision: ets
+      ref: values
+    # connect grant, seed + provisioner hooks (the prod base, patched for dev)
+    - repoURL: https://github.com/AtomiCloud/nitrite.infra.git
+      targetRevision: ets
+      path: gitops/nitrite-dev/lithium
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: nitrite-dev
+  syncPolicy:
+    automated: { prune: true, selfHeal: true }
+    retry: { limit: 5, refresh: true, backoff: { duration: 1m, factor: 2, maxDuration: 5m } } # refresh: a retry takes the NEWEST commit of ets (OFF wins, not the old ON one)
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: nitrite-dev-zinc
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "2"
+  labels:
+    durian.cloud/landscape: raichu
+    durian.cloud/platform: nitrite
+    durian.cloud/environment: dev
+    durian.cloud/service: zinc
+spec:
+  project: nitrite-dev
+  sources:
+    - repoURL: https://github.com/AtomiCloud/nitrite.zinc.git
+      targetRevision: ets # the zinc branch with the ETS code (and a chart that knows the Ets settings)
+      path: infra/root_chart
+      helm:
+        releaseName: zinc
+        valueFiles: [$values/gitops/nitrite-dev/values/zinc.yaml, $values/gitops/nitrite-dev/switch/values.yaml]
+    - repoURL: https://github.com/AtomiCloud/nitrite.infra.git
+      targetRevision: ets
+      ref: values
+    - repoURL: https://github.com/AtomiCloud/nitrite.infra.git
+      targetRevision: ets
+      path: gitops/nitrite-dev/secrets/zinc
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: nitrite-dev
+  ignoreDifferences:
+    - group: apps
+      kind: Deployment
+      jqPathExpressions:
+        - .spec.template.metadata.annotations."reloader.stakater.com/last-reloaded-from"
+        - .spec.template.metadata.annotations."dev.atomi.cloud/restart-for" # set by the restart Job (lithium/restart.ts)
+  syncPolicy:
+    automated: { prune: true, selfHeal: true }
+    syncOptions: [RespectIgnoreDifferences=true]
+    retry: { limit: 5, refresh: true, backoff: { duration: 1m, factor: 2, maxDuration: 5m } } # refresh: a retry takes the NEWEST commit of ets (OFF wins, not the old ON one)
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: nitrite-dev-argon
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "3"
+  labels:
+    durian.cloud/landscape: raichu
+    durian.cloud/platform: nitrite
+    durian.cloud/environment: dev
+    durian.cloud/service: argon
+spec:
+  project: nitrite-dev
+  sources:
+    - repoURL: https://github.com/AtomiCloud/nitrite.infra.git
+      targetRevision: ets
+      path: gitops/charts/argon
+      helm:
+        releaseName: argon
+        valueFiles: [$values/gitops/nitrite-dev/values/argon.yaml, $values/gitops/nitrite-dev/switch/values.yaml]
+    - repoURL: https://github.com/AtomiCloud/nitrite.infra.git
+      targetRevision: ets
+      ref: values
+    - repoURL: https://github.com/AtomiCloud/nitrite.infra.git
+      targetRevision: ets
+      path: gitops/nitrite-dev/secrets/argon
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: nitrite-dev
+  ignoreDifferences:
+    - group: apps
+      kind: Deployment
+      jqPathExpressions:
+        - .spec.template.metadata.annotations."reloader.stakater.com/last-reloaded-from"
+        - .spec.template.metadata.annotations."dev.atomi.cloud/restart-for" # set by the restart Job (lithium/restart.ts)
+  syncPolicy:
+    automated: { prune: true, selfHeal: true }
+    syncOptions: [RespectIgnoreDifferences=true]
+    retry: { limit: 5, refresh: true, backoff: { duration: 1m, factor: 2, maxDuration: 5m } } # refresh: a retry takes the NEWEST commit of ets (OFF wins, not the old ON one)

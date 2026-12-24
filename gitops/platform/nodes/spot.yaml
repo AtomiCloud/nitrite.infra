@@ -128,3 +128,16 @@ spec:
   matchResources:
     namespaceSelector:
       matchLabels: { kubernetes.io/metadata.name: nitrite-staging }
+---
+# DEV (docs/DEV.md): the same policy sends every pod of nitrite-dev to spot too. A NEW binding;
+# force-spot and staging-on-spot above are unchanged. The refusal of a dev pod that did not get
+# spot is in dev.yaml (dev-pods-guard, failurePolicy Fail).
+apiVersion: admissionregistration.k8s.io/v1
+kind: MutatingAdmissionPolicyBinding
+metadata:
+  name: dev-on-spot
+spec:
+  policyName: force-spot
+  matchResources:
+    namespaceSelector:
+      matchLabels: { kubernetes.io/metadata.name: nitrite-dev }

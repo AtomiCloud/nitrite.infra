@@ -39,10 +39,11 @@ describe('spot pool', () => {
     expect(onDemand.spec.disruption.budgets).toEqual([{ nodes: '1' }, { nodes: '0', reasons: ['Underutilized'] }]);
   });
 
-  test('only staging is sent to spot, and a broken policy never blocks pods', () => {
+  test('only staging and dev are sent to spot, and a broken policy never blocks pods', () => {
     const bindings = spot.filter((d) => d.kind === 'MutatingAdmissionPolicyBinding');
     expect(bindings.map((b) => [b.metadata.name, b.spec.policyName, b.spec.matchResources])).toEqual([
       ['staging-on-spot', 'force-spot', { namespaceSelector: { matchLabels: { 'kubernetes.io/metadata.name': 'nitrite-staging' } } }],
+      ['dev-on-spot', 'force-spot', { namespaceSelector: { matchLabels: { 'kubernetes.io/metadata.name': 'nitrite-dev' } } }],
     ]);
     expect(get('MutatingAdmissionPolicy', 'force-spot').spec.failurePolicy).toBe('Ignore');
   });
