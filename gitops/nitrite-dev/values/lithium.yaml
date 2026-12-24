@@ -1,0 +1,49 @@
+# DEV Logto (aldehyde-lithium chart, namespace nitrite-dev, docs/DEV.md): dev's OWN sign-in, own users, own
+# database. Staging's and prod's sign-in are untouched. Own small values; nothing of prod's is layered.
+# Wired like staging: sign-in codes by SES, sign-up open, the fixed-code test account. No Google.
+# The public host (auth.dev.snatcherseal.com) is served by the Ingress on main (gitops/nitrite-dev-ingress).
+serviceTree:
+  platform: nitrite
+  service: lithium
+  landscape: pichu
+tags:
+  atomi.cloud/platform: nitrite
+  atomi.cloud/service: lithium
+bromine: { enable: false }
+fullnameOverride: lithium
+# the same commit-pinned fork build as staging and prod (lithium base file explains it)
+image:
+  tag: sha-bd9b30560a07688e655648ae7040abf8bfae535d
+  alterationTarget: 1.46.0
+secrets: { create: false, nameOverride: lithium } # Secret "lithium" (DB_URL): data/secrets.yaml
+maindb: { enable: false } # the one CNPG instance of dev instead
+app:
+  endpoint: https://auth.dev.snatcherseal.com
+  # Fixed-code test account (the same fork build as staging): this address signs in with code 123456, sign-in codes only.
+  testAccount:
+    email: audit@snatcherseal.com
+    domain: snatcherseal.com
+  adminEndpoint: http://localhost:3002 # the admin console is not published: kubectl port-forward svc/lithium 3002:3002
+  trustProxyHeader: 1
+replicaCount: 1 # the dev switch overrides it
+resources:
+  requests: { cpu: 100m, memory: 384Mi }
+  limits: { cpu: "1", memory: 768Mi }
+ingress: { enabled: false } # the chart's own Ingress stays OFF: dev's Ingress is on main (gitops/nitrite-dev-ingress), not on this branch
+adminIngress: { enabled: false }
+# The chart ALWAYS deploys its own Dragonfly for Logto (no switch to leave it out in v1.6.0). Kept as small as
+# it goes; it is the one pod beyond the plan's list. Open question in docs/DEV.md.
+maincache:
+  storage: { enabled: false }
+  replicaCount: 1 # the dev switch overrides it
+  resources:
+    requests: { cpu: 25m, memory: 64Mi }
+    limits: { memory: 512Mi }
+# the chart's setup and migrate Jobs retry while Postgres wakes up (default 3 tries is too few right after "on"; 6 = ~10 min, still bounded: OFF must win)
+preSetup: { backoffLimit: 6 }
+migrations: { backoffLimit: 6 }
+bootstrap:
+  enable: true
+  masterKeySecret: lithium-bootstrap-m2m
+  appName: nitrite-provisioner (bootstrap M2M)
+  image: ghcr.io/cloudnative-pg/postgresql:17.11-minimal-trixie

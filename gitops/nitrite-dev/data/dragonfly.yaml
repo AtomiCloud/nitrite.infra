@@ -1,0 +1,25 @@
+# ONE Dragonfly for dev. All of zinc's caches point here (Cache.MAIN and Cache.STREAM are
+# separate NAMES in zinc's settings, the same server); no snapshot, no disk: lost cache = fine.
+# It is also a trial of the "one shared cache" idea (docs/DEV.md). v2.2.1 as in staging.
+# Dragonfly needs >= 256MiB per proactor thread at start, hence the limit; it asks for far less.
+apiVersion: dragonflydb.io/v1alpha1
+kind: Dragonfly
+metadata:
+  name: dev-cache
+  labels:
+    durian.cloud/service: dev
+    durian.cloud/module: cache
+spec:
+  replicas: 1
+  image: docker.dragonflydb.io/dragonflydb/dragonfly:v2.2.1
+  labels:
+    durian.cloud/landscape: raichu
+    durian.cloud/platform: nitrite
+    durian.cloud/service: dev
+    durian.cloud/module: cache
+  authentication:
+    passwordFromSecret: { name: nitrite-cache-passwords, key: MAINCACHE }
+  args: ["--cache_mode=true", "--maxmemory=300mb", "--proactor_threads=1"]
+  resources:
+    requests: { cpu: 25m, memory: 64Mi }
+    limits: { memory: 448Mi }

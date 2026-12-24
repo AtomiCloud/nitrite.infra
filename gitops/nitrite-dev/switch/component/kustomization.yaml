@@ -1,0 +1,16 @@
+# DEV ON/OFF, part 2 of 2 (what is not a Helm chart: Dragonfly, Postgres).
+# A kustomize Component used by ../../data. See ../values.yaml.
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+patches:
+  - target: { group: dragonflydb.io, kind: Dragonfly }
+    patch: |-
+      - op: replace
+        path: /spec/replicas
+        value: 0 # switch
+  # CNPG hibernation: "on" removes the Postgres pod and keeps the volume; "off" starts it again.
+  - target: { group: postgresql.cnpg.io, kind: Cluster }
+    patch: |-
+      - op: add
+        path: /metadata/annotations
+        value: { cnpg.io/hibernation: "on" } # switch

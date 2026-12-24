@@ -1,0 +1,58 @@
+# DEV (docs/DEV.md): restarts argon + zinc once the provisioner has written the real Logto ids (restart.ts). A PostSync hook, wave 1:
+# after the provisioner (0). Reloader is not used (it sits in root wave -5 and does not watch nitrite-dev).
+# Its ServiceAccount + Role are in gitops/platform/config/dev.yaml (main), so a push to `ets` cannot widen them.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: lithium-restart-consumers
+  labels:
+    durian.cloud/landscape: raichu
+    durian.cloud/platform: nitrite
+    durian.cloud/service: lithium
+    durian.cloud/module: restart
+  annotations:
+    argocd.argoproj.io/hook: PostSync
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
+    argocd.argoproj.io/sync-wave: "1"
+spec:
+  backoffLimit: 1
+  activeDeadlineSeconds: 900
+  ttlSecondsAfterFinished: 3600
+  template:
+    metadata:
+      labels:
+        durian.cloud/landscape: raichu
+        durian.cloud/platform: nitrite
+        durian.cloud/service: lithium
+        durian.cloud/module: restart
+    spec:
+      restartPolicy: Never
+      serviceAccountName: dev-restart
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: restart
+          image: oven/bun:1.3.13-alpine@sha256:4de475389889577f346c636f956b42a5c31501b654664e9ae5726f94d7bb5349 # as the provisioner
+          imagePullPolicy: IfNotPresent
+          command: ["bun", "/script/restart.ts"]
+          env:
+            - { name: HOME, value: /tmp }
+            - { name: BUN_RUNTIME_TRANSPILER_CACHE_PATH, value: "0" }
+            - { name: DO_NOT_TRACK, value: "1" }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: [ALL] }
+          resources:
+            requests: { cpu: 10m, memory: 48Mi }
+            limits: { memory: 128Mi }
+          volumeMounts:
+            - { name: script, mountPath: /script, readOnly: true }
+            - { name: tmp, mountPath: /tmp }
+      volumes:
+        - name: script
+          configMap: { name: lithium-restart }
+        - { name: tmp, emptyDir: { sizeLimit: 16Mi } }

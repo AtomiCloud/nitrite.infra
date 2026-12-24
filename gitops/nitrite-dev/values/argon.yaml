@@ -1,0 +1,31 @@
+# DEV argon (namespace nitrite-dev, docs/DEV.md): its own small values on gitops/charts/argon's defaults.
+serviceTree:
+  landscape: pichu
+  platform: nitrite
+  service: argon
+  module: web
+image:
+  repository: ghcr.io/atomicloud/nitrite.argon/nitrite-argon
+  tag: v1.60.0 # dev pin (as staging today); the daily push of branch ets sets the <commit>-ets image
+envFromSecret: argon
+env:
+  GUARANTEE_FAQ_PREVIEW: "false"
+  APP_BASE_URL: https://dev.snatcherseal.com
+  # Server-side calls stay in the cluster.
+  ZINC_API_URL: http://zinc-api.nitrite-dev.svc.cluster.local
+  # dev's OWN Logto (its own users), public like staging's.
+  LOGTO_ENDPOINT: https://auth.dev.snatcherseal.com
+  LOGTO_API_RESOURCE: https://api.dev.snatcherseal.com
+  LOGTO_API_SCOPES: ""
+  ERROR_PORTAL_URL: https://errors.atomi.cloud
+  AIRWALLEX_ENV: demo # never "prod"; dev has no Airwallex key anyway
+  AUTO_ONBOARDING: "true"
+  ETS_ENABLED: "true" # argon's own ETS switch (branch ets); unset in every other env
+  # NOINDEX: argon adds X-Robots-Tag itself behind this switch (code on branch ets). Dev is public, so this keeps it out of search. Unset in every other env.
+  ARGON_NOINDEX: "true"
+  # DEV BANNER (the one place): the variable name comes from caylie. Add it HERE, e.g.  <NAME>: "Dev: pretend trains, nothing is real".
+ingress: { enabled: false } # the chart's own Ingress stays OFF: dev's Ingress is on main (gitops/nitrite-dev-ingress)
+resources:
+  requests: { cpu: 50m, memory: 128Mi }
+  limits: { cpu: "1", memory: 512Mi }
+replicaCount: 1 # the dev switch overrides it

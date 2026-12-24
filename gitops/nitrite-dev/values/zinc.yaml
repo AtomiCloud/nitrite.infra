@@ -1,0 +1,142 @@
+# DEV zinc (namespace nitrite-dev, docs/DEV.md): its OWN small values file, layered on the chart's
+# values.yaml only (not prod's, so no prod host, bucket or Ingress can come along).
+# LANDSCAPE pichu: zinc's own policy for a non-live landscape then refuses live Airwallex keys and
+# mail to strangers, on top of what is simply not configured here.
+# Nothing here is a secret. The pins that must be `false` (the chart's merge lets a `true` in the chart's
+# settings.pichu.yaml win over a `false` here, gap G12) are env vars in secrets/zinc/externalsecret.yaml.
+serviceTree:
+  landscape: &landscape pichu
+
+bromine: { enable: false } # secrets come from the ExternalSecret "zinc" (gitops/nitrite-dev/secrets/zinc)
+
+# Bundled stores OFF: Postgres + Dragonfly run beside the chart (gitops/nitrite-dev/data).
+maindb: { enable: false }
+maincache: { enable: false }
+streamcache: { enable: false }
+streamcachepv: { enable: false }
+mainstorage: { enable: false }
+
+podSecurityContext: &podSecurityContext
+  runAsUser: 1000
+  runAsGroup: 1000
+  fsGroup: 1000
+  runAsNonRoot: true
+securityContext: &securityContext
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  runAsNonRoot: true
+  runAsUser: 1000
+  runAsGroup: 1000
+  capabilities: { drop: [ALL] }
+
+appSettings: &appSettings
+  App:
+    Landscape: pichu
+    EnableSwagger: false # also pinned by env
+  Cors:
+    - Name: AllowAll
+      Origins: [https://dev.snatcherseal.com]
+      PreflightMaxAge: 600
+  ErrorPortal:
+    Url: https://errors.atomi.cloud
+  Brand:
+    Domain: dev.snatcherseal.com
+    SiteUrl: https://dev.snatcherseal.com
+  # ---- ETS (branch `ets`): pretend timetable only. The settings are unknown to zinc on main;
+  # .NET configuration ignores keys nothing reads (D of docs/DEV.md: tried with the staging image).
+  Ets:
+    Enabled: true
+    Source: pretend
+  # No collector: stdout only (the env pins in the ExternalSecret switch OTLP off for real).
+  Logs:
+    Exporter:
+      Console: { Enabled: false }
+      Otlp: { Enabled: false }
+  Trace: { Exporter: { Otlp: { Enabled: false } } }
+  Metrics: { Exporter: { Otlp: { Enabled: false } } }
+  Database:
+    MAIN:
+      Host: dev-maindb-rw
+      Port: 5432
+      User: zinc
+      Database: nitrite-zinc
+      AutoMigrate: false # the chart's migration Job does it
+  # ONE Dragonfly behind both names (zinc keeps two caches in its settings; here they are one server).
+  Cache:
+    MAIN: { Endpoints: ["dev-cache:6379"], SSL: false }
+    STREAM: { Endpoints: ["dev-cache:6379"], SSL: false }
+  # No object storage in dev (no S3 bucket, no keys): ticket PDFs are not made without a real
+  # ticket, and ETS is pretend. EnsureBucketCreation stays false; keys are emptied by env.
+  BlockStorage:
+    MAIN:
+      Bucket: dev-none
+      Read: { Host: localhost, Port: 9, Scheme: http }
+      Write: { Host: localhost, Port: 9, Scheme: http }
+      UseSSL: false
+      EnsureBucketCreation: false
+  Auth:
+    Settings:
+      Issuer: https://auth.dev.snatcherseal.com/oidc
+      Audience: https://api.dev.snatcherseal.com # only an identifier of the API in Logto, never a host
+  # ---- money: NO Airwallex at all. No key exists in dev; payments are pretended. ----
+  Payment:
+    Airwallex: { Enabled: false, AllowLive: false }
+    Card: { Enabled: false, BookingsEnabled: false }
+    PayNow: { Enabled: false, BookingsEnabled: false, AutoRefundEnabled: false }
+    Wallet: { TopUpEnabled: false, WithdrawalEnabled: false, PurchaseEnabled: false }
+  # ---- zinc's own mail (booking notices): OFF. Only Logto's sign-in codes are sent (SES), by Logto, not by zinc. ----
+  Notification: { Enabled: false, AllowAnyRecipient: false }
+
+api:
+  enabled: true
+  fullnameOverride: zinc-api
+  serviceAccount: { create: true, name: zinc-api } # no Pod Identity annotation: dev has no AWS
+  aspNetEnv: Production
+  envFromSecret: zinc
+  serviceTree: { landscape: *landscape }
+  appSettings: *appSettings
+  image:
+    repository: ghcr.io/atomicloud/nitrite.zinc/api
+    tag: 1.114.0 # dev pin: the branch image (<commit>-ets) replaces it - the branch's image tag (<commit>-ets) is pinned here by the daily push
+  configChecksum: { enabled: true }
+  securityContext: *securityContext
+  podSecurityContext: *podSecurityContext
+  replicaCount: 1 # the dev switch (switch/values.yaml) overrides it
+  autoscaling: { enabled: false }
+  rollingUpdate: { maxSurge: 1, maxUnavailable: 0 }
+  minReadySeconds: 30
+  startupProbe: { httpGet: { path: /health/live, port: http }, periodSeconds: 5, timeoutSeconds: 10, failureThreshold: 36 }
+  readinessProbe: { initialDelaySeconds: 5, periodSeconds: 5, timeoutSeconds: 10, successThreshold: 1, failureThreshold: 6 }
+  livenessProbe: { initialDelaySeconds: 5, periodSeconds: 5, timeoutSeconds: 10, failureThreshold: 6 }
+  terminationGracePeriodSeconds: 30
+  preStopSleepSeconds: 5
+  resources:
+    requests: { cpu: 100m, memory: 448Mi }
+    limits: { cpu: "2", memory: 1Gi } # CPU limit 2: the cold-start burst (as staging, 2026-12-22)
+  configMountPath: /app/Config
+  service: { type: ClusterIP, port: 80, containerPort: 9050 }
+  ingress: { enabled: false } # NO public address: argon reaches zinc inside the cluster
+
+migration:
+  enabled: true
+  fullnameOverride: zinc-migration
+  aspNetEnv: Production
+  envFromSecret: zinc
+  serviceTree: { landscape: *landscape }
+  appSettings:
+    <<: *appSettings
+    App: { Landscape: pichu, Mode: Migration }
+  image:
+    repository: ghcr.io/atomicloud/nitrite.zinc/migrate
+    tag: 1.114.0 # dev pin: the branch image (<commit>-ets) replaces it
+  securityContext:
+    <<: *securityContext
+    readOnlyRootFilesystem: false
+  podSecurityContext: *podSecurityContext
+  resources:
+    requests: { cpu: 50m, memory: 128Mi }
+    limits: { memory: 512Mi }
+  configMountPath: /app/Config
+  # Wait for the database instead of failing: the Job pod is retried with growing pauses (10 s, 20 s ... 320 s): 6 tries span ~10 min,
+  # so after "on" it waits for Postgres, and a sync that waits on it is over within ~15 min (OFF must win; docs/DEV.md).
+  backoffLimit: 6

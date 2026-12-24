@@ -1,0 +1,60 @@
+# ONE Postgres for dev: one CNPG instance, 5Gi, two databases (zinc's and Logto's), no backup,
+# no standby, no PDB (a lone primary would hold a draining spot server). Data may be lost:
+# `scripts/dev-env reset-db` wipes it on purpose.
+apiVersion: postgresql.cnpg.io/v1
+kind: Cluster
+metadata:
+  name: dev-maindb
+  annotations:
+    # A hibernated Cluster (OFF) has health Suspended, and Argo CD would wait for it for ever (the data app stays "Suspended", not green).
+    # Its health is not what the app reports; the pods and CNPG say whether the database is up.
+    argocd.argoproj.io/ignore-healthcheck: "true"
+  labels:
+    durian.cloud/service: dev
+    durian.cloud/module: maindb
+spec:
+  instances: 1
+  priorityClassName: dev-low # PriorityClass of gitops/platform/config/dev.yaml
+  primaryUpdateMethod: restart # no standby to switch over to
+  enablePDB: false
+  imageName: ghcr.io/cloudnative-pg/postgresql:17
+  inheritedMetadata:
+    labels:
+      durian.cloud/landscape: raichu
+      durian.cloud/platform: nitrite
+      durian.cloud/service: dev
+      durian.cloud/module: maindb
+  # database 1: zinc's (settings Database.MAIN), owner zinc, password in the CNPG Secret dev-maindb-app
+  bootstrap:
+    initdb:
+      database: nitrite-zinc
+      owner: zinc
+  # database 2 is the Database object "logto" below. Its owner logto needs CREATEROLE: Logto's
+  # `db seed` creates tenant roles. The password is the generated Secret lithium-maindb-app (secrets.yaml).
+  managed:
+    roles:
+      - name: logto
+        ensure: present
+        login: true
+        createrole: true
+        inherit: true
+        passwordSecret: { name: lithium-maindb-app }
+  storage:
+    size: 5Gi
+    storageClass: gp3
+  resources:
+    requests: { cpu: 50m, memory: 256Mi }
+    limits: { memory: 512Mi }
+---
+apiVersion: postgresql.cnpg.io/v1
+kind: Database
+metadata:
+  name: logto
+  annotations:
+    argocd.argoproj.io/ignore-healthcheck: "true" # Progressing for as long as the Cluster sleeps (OFF)
+  # NO sync wave: a hibernated Cluster (OFF) never turns Healthy, and a later wave would wait for it for ever (found in the
+  # rehearsal). CNPG retries a Database until its Cluster and the managed role logto exist.
+spec:
+  name: logto
+  owner: logto
+  cluster: { name: dev-maindb }

@@ -1,0 +1,3 @@
+#!/usr/bin/env bun
+// thin entry point: the code and its tests are in dev-env.ts / dev-env.test.ts
+await import("./dev-env.ts");

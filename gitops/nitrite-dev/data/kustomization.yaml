@@ -1,0 +1,15 @@
+# DEV data (namespace nitrite-dev, docs/DEV.md): ONE Postgres (two databases), ONE Dragonfly,
+# and every secret generated in the cluster. Own small files on purpose: nothing of prod's
+# gitops/nitrite/data (backups, S3, a standby, quote role, 4 caches) is dragged in.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: nitrite-dev
+resources:
+  - postgres.yaml
+  - dragonfly.yaml
+  - secrets.yaml
+components:
+  - ../switch/component
+labels:
+  - pairs: { durian.cloud/landscape: raichu, durian.cloud/platform: nitrite, durian.cloud/environment: dev }
+    includeSelectors: false

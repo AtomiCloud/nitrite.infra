@@ -1,0 +1,102 @@
+# DEV Logto extras (namespace nitrite-dev): the prod base gitops/nitrite/lithium (CONNECT grant, seed +
+# provisioner hooks, the provisioner script) pointed at dev's own Logto, wired like STAGING: sign-in codes by SES, sign-up open,
+# the fixed-code test account, the zinc M2M app. Google stays off. The shared provisioner script is NOT edited (it is also
+# staging's and prod's, byte for byte). The Secret lithium-email is made by `scripts/dev-env mail-secret`, not here.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: nitrite-dev
+resources:
+  - ../../nitrite/lithium
+  - job-restart.yaml
+configMapGenerator:
+  - name: lithium-restart
+    files: [restart.ts]
+components:
+  - ../switch/hooks # off = the database hooks are skipped
+labels:
+  - pairs: { durian.cloud/environment: dev }
+    includeSelectors: false
+patches:
+  # OFF must win: every Job of dev ends within 15 minutes whatever it waits for (a sync that waits on a hook of an old ON commit
+  # keeps working on that commit; the deadline bounds it). The chart Jobs get backoffLimit 6 in values (~10 min of tries).
+  - target: { kind: Job }
+    patch: |-
+      - op: add
+        path: /spec/activeDeadlineSeconds
+        value: 900
+  # The provisioner's ServiceAccount + Role + RoleBinding are NOT dev's to write: they are in gitops/platform/config/dev.yaml (main).
+  - target: { kind: ServiceAccount, name: lithium-provisioner }
+    patch: |-
+      $patch: delete
+      apiVersion: v1
+      kind: ServiceAccount
+      metadata: { name: lithium-provisioner }
+  - target: { kind: Role, name: lithium-provisioner }
+    patch: |-
+      $patch: delete
+      apiVersion: rbac.authorization.k8s.io/v1
+      kind: Role
+      metadata: { name: lithium-provisioner }
+  - target: { kind: RoleBinding, name: lithium-provisioner }
+    patch: |-
+      $patch: delete
+      apiVersion: rbac.authorization.k8s.io/v1
+      kind: RoleBinding
+      metadata: { name: lithium-provisioner }
+  # prod's SES key and Google client: dev has neither
+  - target: { kind: ExternalSecret, name: lithium-email }
+    patch: |-
+      $patch: delete
+      apiVersion: external-secrets.io/v1
+      kind: ExternalSecret
+      metadata: { name: lithium-email }
+  - target: { kind: ExternalSecret, name: lithium-google }
+    patch: |-
+      $patch: delete
+      apiVersion: external-secrets.io/v1
+      kind: ExternalSecret
+      metadata: { name: lithium-google }
+  - target: { kind: Job, name: lithium-provisioner }
+    patch: |-
+      apiVersion: batch/v1
+      kind: Job
+      metadata: { name: lithium-provisioner }
+      spec:
+        template:
+          spec:
+            containers:
+              - name: provision
+                env:
+                  - { name: LOGTO_ENDPOINT, value: http://lithium.nitrite-dev.svc }
+                  - { name: API_RESOURCE, value: https://api.dev.snatcherseal.com }
+                  - { name: SITE_URL, value: https://dev.snatcherseal.com }
+                  - { name: SIGN_IN_MODE, value: SignInAndRegister }
+                  - { name: ZINC_APP, value: "on" }
+                  - { name: SIGN_IN_ASSETS, value: light }
+                  - { name: LOGTO_I18N, value: "on" }
+                  - { name: SIGN_IN_POLICY, value: code }
+                  - { name: TEST_ACCOUNT_EMAIL, value: audit@snatcherseal.com }
+                  - { name: TEST_ACCOUNT_DOMAIN, value: snatcherseal.com }
+                  # Sign-in codes by SES, like staging. The key is NOT in git: Secret lithium-email, made by `scripts/dev-env mail-secret`
+                  # from terraform/dev's own IAM user. EMAIL=ses test-sends first and FAILS the run if the key is missing: no half setup.
+                  - { name: EMAIL, value: ses }
+                  - { name: SES_REGION, value: ap-southeast-1 }
+                  - { name: EMAIL_FROM, value: noreply@snatcherseal.com }
+                  - { name: EMAIL_FROM_NAME, value: SnatcherSeal Dev }
+                  - { name: SES_ACCESS_KEY_ID, valueFrom: { secretKeyRef: { name: lithium-email, key: SES_ACCESS_KEY_ID, optional: true } } }
+                  - { name: SES_SECRET_ACCESS_KEY, valueFrom: { secretKeyRef: { name: lithium-email, key: SES_SECRET_ACCESS_KEY, optional: true } } }
+                  - { name: GOOGLE, value: "off" }
+                  - { name: GOOGLE_CLIENT_ID, $patch: delete }
+                  - { name: GOOGLE_CLIENT_SECRET, $patch: delete }
+  - target: { kind: Job, name: lithium-logto-apps-seed }
+    patch: |-
+      apiVersion: batch/v1
+      kind: Job
+      metadata: { name: lithium-logto-apps-seed }
+      spec:
+        template:
+          spec:
+            containers:
+              - name: seed
+                env:
+                  - { name: ZINC_APP, value: "on" }

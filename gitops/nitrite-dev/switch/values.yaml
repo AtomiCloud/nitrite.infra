@@ -1,0 +1,20 @@
+# DEV ON/OFF, part 1 of 2 (the Helm charts). ONE obvious place: this directory. Change it with
+# `scripts/dev-env on|off` (it edits every line marked `# switch` here and in component/, and
+# gitops/dev-rendered.test.ts fails if they ever disagree). Then commit and push to the branch ets.
+#   1 = running, 0 = stopped (no pod, no server; Postgres is hibernated, its disk stays).
+# One file for three charts: each chart reads only its own key and ignores the rest.
+replicaCount: 0 # switch   argon, and Logto (aldehyde-lithium)
+maincache:
+  replicaCount: 0 # switch   Logto's own cache (the chart cannot leave it out)
+api:
+  replicaCount: 0 # switch   zinc-api
+# The hook Jobs that need the database are not even created while off (nothing fails, nothing shows an error):
+# zinc: its migration Job; preSetup + migrations + bootstrap: the three Logto database Jobs
+migration:
+  enabled: false # switch-v on=true off=false
+preSetup:
+  enabled: false # switch-v on=true off=false
+migrations:
+  enabled: false # switch-v on=true off=false
+bootstrap:
+  enable: false # switch-v on=true off=false
