@@ -14,6 +14,8 @@ test('the same as the pinned pool, but one server in the public subnet with an a
   expect(advancedNetworking).toEqual({ associatePublicIPAddress: true });
   expect(subnetSelectorTerms).toEqual([{ tags: { 'kubernetes.io/cluster/raichu-emerald': 'shared', 'kubernetes.io/role/elb': '1' } }]);
   expect(pool.spec.limits).toEqual({ cpu: '4' });
+  // the pinned servers fill up first, so only the last test pod comes here
+  expect(pinned[1].spec.weight).toBeGreaterThan(pool.spec.weight ?? 0);
 });
 
 test('no prod pod, nothing by accident, and gone after the test', () => {
