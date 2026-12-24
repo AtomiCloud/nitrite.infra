@@ -1,6 +1,6 @@
-# Node settings for our NodePool (nodepool.yaml). A copy of Auto Mode's built-in "default"
+# Node settings for our own pools. A copy of Auto Mode's built-in "default"
 # NodeClass (checked live 2026-12-23) with ONE change: a 30 GiB disk instead of
-# 80. Nodes use 5-9 GB; 80 GiB costs $7.68 per node per month, 30 GiB $2.88.
+# 80. Nodes use 3-13 GB; 80 GiB costs $7.68 per node per month, 30 GiB $2.88.
 # Subnets and the security group are found by tag (their ids stay out of this
 # public repo). The node role already has the EC2 access entry with
 # AmazonEKSAutoNodePolicy: EKS made it for the built-in pools (eks.tf).

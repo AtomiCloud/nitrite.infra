@@ -57,8 +57,8 @@ operators.
 | ACM cert, SSM standard params, IAM, extra ALB rules / LCU | | ≈0 |
 | **Delta** | | **≈ +$2 (packs) to ≈ +$82 (one more node)** |
 
-So the cluster goes from ≈ $317 to ≈ $319–399 / month. Staging runs under
-the same NodePool cap. To keep staging cheap, lower replicas in `gitops/nitrite-staging/values/*.yaml`
+So the cluster goes from ≈ $317 to ≈ $319–399 / month. Staging runs on
+the spot pool with its own cap ("Spot nodes" below). To keep staging cheap, lower replicas in `gitops/nitrite-staging/values/*.yaml`
 (in git: Argo self-heals a hand scale-down) between test windows; Karpenter then removes an
 emptied node within ~10 min.
 
@@ -88,11 +88,38 @@ What guards it:
   to 40 was requested on 2026-12-23. Until AWS approves, capacity stops at 8 nodes of 2 vCPU;
   the cluster plan warns while the live quota is too low.
 
+## Spot nodes
+
+`gitops/platform/nodes/spot.yaml`: a second, tainted NodePool on spot capacity. Only staging
+runs there, always (prod's KTMB watchers follow in part 2, with a fallback to on-demand).
+
+A spot t3/t3a.medium with a 30 GiB disk costs ≈ **$24–25/month** (30-day average spot price,
+2026-12-23; the Auto Mode fee and the disk get no spot discount), against $41.47 for an
+on-demand node. A t3/t3a.large spot node (8 GiB, all of
+staging fits) costs ≈ $40–42.
+
+| Size | On-demand | Spot | Whole AWS bill, $/month |
+|---|---|---|---|
+| Today | 4 | 0 | ≈ 325 |
+| Today, with spot | 3 | 1 large or 2 small | ≈ 323–334 |
+| Peak load, no spot (lighter watchers) | 7 | 0 | ≈ 449 |
+| Peak load, with spot (lighter watchers) | 4 | 2–3 | ≈ 374–401 |
+| **Both caps full all month** (needs AWS's quota raise) | 16 | 6 | ≈ 969–976 |
+
+The saving starts with part 2: until then a temporary hold keeps the on-demand nodes from
+being merged, so staging's spot nodes come on top (≈ $40–51/month). At today's size spot saves
+almost nothing; it pays off as watchers grow. CPU credits and dearer node types come on top (see above): watchers are CPU-heavy, expect ≈ $10–40/month at peak load.
+
+What AWS taking a node back looks like: 2 minutes' notice, then its pods start on another
+node. Staging: the pods on that node are down until a new node is up and their volumes are
+re-attached in the same zone (not measured yet); its databases have one instance, and a cache
+can lose what it wrote since its last snapshot. AWS's band for the last month in this region:
+5–15% of t3/t3a.medium spot nodes taken back.
+
 ## Ways to cut (owner's call)
 
 | Change | Saves / month | Trade-off |
 |---|---|---|
-| Spot capacity in the NodePool | ~$80 | evictions with 2 min notice; bad for the reserver and single-instance Postgres |
 | 2 × t3a.medium (4 GiB each) | ~$69 | tight memory, little headroom |
 | arm64 nodes (t4g.large) | ~$15 | every image must be multi-arch |
 | 1-year Compute Savings Plan | ~25–30% of EC2 | commitment |
