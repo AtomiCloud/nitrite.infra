@@ -376,15 +376,17 @@ describe('Rust poller: small and only on staging', () => {
     expect(base.poller?.enabled ?? false).toBe(false);
   });
 
-  test('staging: one pod, 2 calls per second from our own address, the first refusal ends it, nobody listens', () => {
+  // the owner's speed tests of 2026-12-24: up to this speed, and only until they are over
+  test('staging: one pod, at most 100 calls per second, the first refusal ends it, nobody listens', () => {
     if (!stg.poller?.enabled) return;
+    expect(Date.now(), 'the speed tests are over: switch the Rust poller off').toBeLessThan(Date.parse('2026-12-26T00:00:00-08:00'));
     const { callsPerSecond, stopAtRefusal, channelPrefix } = stg.poller.settings;
     expect(stg.poller.replicaCount).toBe(1);
     expect(callsPerSecond).toBeGreaterThan(0);
-    expect(callsPerSecond).toBeLessThanOrEqual(2); // KTMB refused 5 per second (2026-12-23)
+    expect(callsPerSecond).toBeLessThanOrEqual(100);
     expect(stopAtRefusal).toBe(true);
     expect(channelPrefix).toMatch(/^[a-z-]+:$/); // empty = the channels the reserver listens to
-    expect(stg.appSettings.app.searcher.spoofIp).toBe(false); // the default is true
+    expect(stg.appSettings.app.searcher.spoofIp).toBe(true);
   });
 
   test('only the poller gets these settings, not the CronJobs', () => {
@@ -1074,7 +1076,7 @@ describe.skipIf(!R || !existsSync(join(R ?? '', 'staging')))('rendered envs', ()
       );
     const p = ids('prod');
     const s = ids('staging');
-    // helium-poller: the small Rust poller, staging only
+    // helium-poller: the Rust poller, staging only
     // quote: the internal quote service (its app, its read-only DB role password, its private model store and the
     // retrain CronJobs), staging only
     expect([...s].filter((x) => !p.has(x)).sort()).toEqual([
