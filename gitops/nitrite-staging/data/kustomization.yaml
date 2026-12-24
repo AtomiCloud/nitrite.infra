@@ -44,32 +44,6 @@ patches:
       - op: add
         path: /spec/enablePDB
         value: false
-  # Dragonfly v2.2.1 in staging first (the base, so prod, follows in a prod batch:
-  # nitrite-data syncs by itself). It fixes a cache-mode bug (unreachable keys;
-  # zinc-maincache uses that mode). It is not faster (measured, docs/CACHE-LATENCY.md).
-  - target: { group: dragonflydb.io, kind: Dragonfly }
-    patch: |-
-      - op: add
-        path: /spec/image
-        value: docker.dragonflydb.io/dragonflydb/dragonfly:v2.2.1
-  - target: { group: dragonflydb.io, kind: Dragonfly, name: (tin-livecache|tin-statecache|zinc-streamcache) }
-    patch: |-
-      - op: replace
-        path: /spec/additionalContainers/0/image
-        value: docker.dragonflydb.io/dragonflydb/dragonfly:v2.2.1
-  - target: { group: dragonflydb.io, kind: Dragonfly, name: tin-statecache }
-    patch: |-
-      - op: replace
-        path: /spec/initContainers/0/image
-        value: docker.dragonflydb.io/dragonflydb/dragonfly:v2.2.1
-  # The poller -> reserver messages go through tin-livecache. When its node is busy,
-  # 250m keeps the slowest 5% near 0.5 ms for a receiver on another node (50m: ~1.5 ms). No CPU limit on purpose: a limit
-  # pauses the cache in the middle of a burst.
-  - target: { group: dragonflydb.io, kind: Dragonfly, name: tin-livecache }
-    patch: |-
-      - op: replace
-        path: /spec/resources/requests/cpu
-        value: 250m
   # STAGING ONLY: the internal quote service reads zinc's database through its own
   # READ-ONLY role. CNPG creates and keeps it (managed role; password from the Secret
   # made by quote-role.yaml). pg_read_all_data = SELECT on every table, no write
