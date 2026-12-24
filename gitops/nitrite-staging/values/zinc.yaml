@@ -105,7 +105,7 @@ api:
   livenessProbe:
     initialDelaySeconds: 5
   image:
-    tag: 1.118.0 # image-tag:zinc (scripts/set-image-tags --env staging)
+    tag: 1.119.0 # image-tag:zinc (scripts/set-image-tags --env staging)
   ingress:
     hosts:
       - host: api.staging.snatcherseal.com
@@ -116,4 +116,4 @@ api:
 migration:
   appSettings: *settings
   image:
-    tag: 1.118.0 # image-tag:zinc (scripts/set-image-tags --env staging)
+    tag: 1.119.0 # image-tag:zinc (scripts/set-image-tags --env staging)
