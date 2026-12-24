@@ -1,0 +1,267 @@
+// DEV (docs/DEV.md): the rendered output of dev's Applications (they read the files of the branch `ets`).
+//   bun scripts/render-envs.ts .render && RENDER_DIR=.render bun test gitops/dev-rendered.test.ts
+// Skipped where gitops/nitrite-dev does not exist (main), exactly like the render itself.
+// What it proves: nothing of prod or staging, nothing of KTMB, Airwallex, mail, S3 or AWS is in dev; no way
+// in except the tunnel; every pod has memory requests + limits and is not privileged; the on/off lines agree.
+import { describe, expect, test } from 'bun:test';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { DEV_DIR, docsOf } from '../scripts/render-envs';
+
+const root = join(import.meta.dir, '..');
+const dir = process.env.RENDER_DIR && join(process.env.RENDER_DIR, 'dev');
+const there = Boolean(dir && existsSync(dir) && existsSync(join(root, DEV_DIR)));
+
+// the switch as written (scripts/dev-env): dev is committed OFF and is only turned on by a commit of its own
+const on = existsSync(join(root, DEV_DIR, 'switch/values.yaml')) && /^replicaCount: 1 # switch/m.test(readFileSync(join(root, DEV_DIR, 'switch/values.yaml'), 'utf8'));
+const files = () => readdirSync(dir!).map((f) => ({ app: f.replace(/\.yaml$/, ''), text: readFileSync(join(dir!, f), 'utf8') }));
+const all = () => files().flatMap((f) => docsOf(f.text).map((d) => ({ app: f.app, d })));
+/** Everything but the provisioner's script (its e-mail templates say "KTMB" in a tagline; it is code, not a setting). */
+const settingsText = () =>
+  files()
+    .map((f) => f.text.split(/^---$/m).filter((c) => !(/kind: ConfigMap/.test(c) && /name: lithium-provisioner-/.test(c))).join('\n---\n'))
+    .join('\n');
+const podSpecs = () =>
+  all().flatMap(({ app, d }) => {
+    const t = d.kind === 'Deployment' || d.kind === 'StatefulSet' ? d.spec.template : d.kind === 'Job' ? d.spec.template : d.kind === 'CronJob' ? d.spec.jobTemplate.spec.template : null;
+    if (t) return [{ app, name: d.metadata.name, kind: d.kind, spec: t.spec }];
+    // operators make the pods of these two: their containers are described in the custom resource
+    if (d.kind === 'Dragonfly') return [{ app, name: d.metadata.name, kind: d.kind, spec: { containers: [{ name: 'dragonfly', resources: d.spec.resources }, ...(d.spec.additionalContainers ?? [])] } }];
+    if (d.kind === 'Cluster') return [{ app, name: d.metadata.name, kind: d.kind, spec: { containers: [{ name: 'postgres', resources: d.spec.resources }] } }];
+    return [];
+  });
+
+describe.if(there)('rendered dev', () => {
+  test('dev renders only kinds the project whitelists, and its ExternalSecrets name only the store "local" (in the render AND in the source files)', () => {
+    const project = docsOf(readFileSync(join(root, 'gitops/clusters/raichu-emerald/dev.yaml'), 'utf8')).find((d) => d.kind === 'AppProject')!;
+    const listed = new Set(project.spec.namespaceResourceWhitelist.map((r: any) => `${r.group}/${r.kind}`));
+    const apiGroup = (d: any) => String(d.apiVersion).includes('/') ? String(d.apiVersion).split('/')[0] : '';
+    const rendered = new Set(all().map(({ d }) => `${apiGroup(d)}/${d.kind}`));
+    expect([...rendered].filter((k) => !listed.has(k))).toEqual([]);
+    // and the whitelist holds nothing dev does not use (a smaller door)
+    expect([...listed].filter((k) => !rendered.has(k as string))).toEqual(['external-secrets.io/ExternalSecret'].filter((k) => !rendered.has(k)));
+    for (const sub of ['zinc', 'argon']) for (const d of docsOf(readFileSync(join(root, DEV_DIR, 'secrets', sub, 'externalsecret.yaml'), 'utf8'))) {
+      expect(d.spec.secretStoreRef).toEqual({ kind: 'SecretStore', name: 'local' });
+      for (const e of d.spec.data ?? []) expect(e.sourceRef?.storeRef?.kind ?? 'SecretStore').toBe('SecretStore');
+    }
+  });
+
+  test('the five apps render, in namespace nitrite-dev only', () => {
+    expect(files().map((f) => f.app).sort()).toEqual(['nitrite-dev-argon', 'nitrite-dev-cloudflared', 'nitrite-dev-data', 'nitrite-dev-lithium', 'nitrite-dev-zinc']);
+    for (const { app, d } of all()) {
+      // namespaced objects either name the namespace or (Helm) leave it to the Application's destination
+      if (d.metadata?.namespace !== undefined) expect({ app, kind: d.kind, ns: d.metadata.namespace }).toEqual({ app, kind: d.kind, ns: 'nitrite-dev' });
+      expect(d.kind).not.toBe('Namespace');
+      expect(d.kind).not.toMatch(/^Cluster(Role|RoleBinding|SecretStore)$|^(Mutating|Validating)/);
+    }
+  });
+
+  test('the pods are exactly the planned ones (and the quota has room for them)', () => {
+    const deployments = all().filter((x) => x.d.kind === 'Deployment').map((x) => x.d.metadata.name).sort();
+    expect(deployments).toEqual(['cloudflared', 'lithium', 'lithium-maincache', 'nitrite-argon', 'zinc-api']);
+    expect(all().filter((x) => x.d.kind === 'Cluster').map((x) => x.d.metadata.name)).toEqual(['dev-maindb']);
+    expect(all().filter((x) => x.d.kind === 'Dragonfly').map((x) => x.d.metadata.name)).toEqual(['dev-cache']);
+    // none of: tin, helium, quote, oracle, pinned pools, telemetry
+    const requests = (kind: string, mem: boolean) => podSpecs()
+      .filter((p) => p.kind === 'Deployment' || p.kind === 'Cluster' || p.kind === 'Dragonfly')
+      .flatMap((p) => p.spec.containers)
+      .map((c: any) => (mem ? c.resources.requests.memory : c.resources.requests.cpu))
+      .map((v: string) => (v.endsWith('Mi') ? Number(v.slice(0, -2)) : v.endsWith('m') ? Number(v.slice(0, -1)) : Number(v) * 1000));
+    const cpu = requests('', false).reduce((a, b) => a + b, 0);
+    const mem = requests('', true).reduce((a, b) => a + b, 0);
+    expect(cpu).toBeLessThanOrEqual(400); // the quota is 1200m: room for a rolling update + hook Jobs
+    expect(mem).toBeLessThanOrEqual(1500); // the quota is 2560Mi
+  });
+
+  test('no prod, no staging: no host, namespace, store, bucket or in-cluster URL of the other two', () => {
+    const t = settingsText();
+    expect(t).not.toMatch(/nitrite-staging/);
+    expect(t).not.toMatch(/\.nitrite\.svc|namespace: nitrite\s*$/m);
+    for (const host of ['snatcherseal.com', 'staging.snatcherseal.com', 'auth.snatcherseal.com', 'api.snatcherseal.com', 'auth.staging.snatcherseal.com', 'api.staging.snatcherseal.com'])
+      expect(t).not.toMatch(new RegExp(`(?<![\\w.-])(https?://)?${host.replace(/\./g, '\\.')}(?![\\w-])`));
+    expect(t).not.toMatch(/snatcherseal-nitrite|nitrite-raichu-(store|staging|backup)|zinc-maindb|lithium-maindb-rw|zinc-maincache|zinc-streamcache|tin-|helium-/);
+    // the only snatcherseal.com names are dev's two
+    const names = new Set([...t.matchAll(/[\w.-]*snatcherseal\.com/g)].map((m) => m[0]));
+    expect([...names].filter((n) => !['dev.snatcherseal.com', 'dev-auth.snatcherseal.com', 'dev-api.snatcherseal.com'].includes(n))).toEqual([]);
+  });
+
+  test('no KTMB (address, account, login), no Airwallex key, no mail host, no S3 bucket, no AWS', () => {
+    const t = settingsText();
+    expect(t).not.toMatch(/ktmb\.com\.my/i);
+    expect(t).not.toMatch(/ktmb[_-]?(account|login|user|pass|session|prod|token)|ATOMI_Ktmb|NITRITE_Ktmb|KTMB__/i);
+    expect(t).not.toMatch(/AKIA[0-9A-Z]{16}|sk_(live|test)_|-----BEGIN/); // no key of any kind; the Secret keys we set are EMPTY or come from the cluster
+    // read from the source: while OFF the ExternalSecret is left out of the render
+    const zincEs = docsOf(readFileSync(join(root, DEV_DIR, 'secrets/zinc/externalsecret.yaml'), 'utf8'))[0].spec.target.template.data;
+    expect([zincEs.ATOMI_BlockStorage__MAIN__AccessKey, zincEs.ATOMI_BlockStorage__MAIN__SecretKey]).toEqual(['dev-no-storage', 'dev-no-storage-not-a-key']); // stand-ins: zinc will not start with neither keys nor AWS credentials
+    expect(Object.keys(zincEs).filter((k) => /Airwallex__(ApiKey|ClientId|WebhookKey)/.test(k))).toEqual([]);
+    expect(t).not.toMatch(/amazonaws\.com|email-smtp|\bTransport:\s*Ses|SES_|smtp\.|aws-ssm|ssm:|eks\.amazonaws\.com\/role-arn|pod-identity|arn:aws/i);
+    for (const { d } of all()) {
+      if (d.kind === 'ServiceAccount') expect(Object.keys(d.metadata.annotations ?? {}).filter((k) => /eks\.amazonaws|role-arn|irsa/i.test(k))).toEqual([]);
+      if (d.kind === 'ExternalSecret') {
+        expect(d.spec.secretStoreRef?.kind ?? 'SecretStore').toBe('SecretStore');
+        for (const e of [...(d.spec.data ?? []), ...(d.spec.dataFrom ?? [])]) expect(e.sourceRef?.storeRef?.kind ?? 'SecretStore').toBe('SecretStore');
+      }
+    }
+    // settings that must be OFF in the zinc output: money, mail, storage, telemetry
+    const zinc = files().find((f) => f.app === 'nitrite-dev-zinc')!.text;
+    expect(zinc).toMatch(/Landscape: pichu/);
+    expect(zinc).toMatch(/Ets:\s*\n\s*Enabled: true\s*\n\s*Source: pretend/);
+    expect(zinc).toMatch(/ErrorPortal:\s*\n\s*Url: https:\/\/errors\.atomi\.cloud/); // set explicitly: the pichu base has none
+    const argon = all().find((x) => x.d.kind === 'Deployment' && x.d.metadata.name === 'nitrite-argon')!.d;
+    expect(argon.spec.template.spec.containers[0].env.find((e: any) => e.name === 'ETS_ENABLED')?.value).toBe('true');
+    expect(zinc).not.toMatch(/Airwallex:\s*\n\s*Enabled: true/);
+    expect(zinc).not.toMatch(/Notification:\s*\n\s*AllowAnyRecipient: true/);
+  });
+
+  test('no way in except the tunnel: no Ingress, no LoadBalancer or NodePort Service, no hostPort', () => {
+    for (const { app, d } of all()) {
+      expect({ app, kind: d.kind }).not.toEqual({ app, kind: 'Ingress' });
+      if (d.kind === 'Service') expect({ n: d.metadata.name, t: d.spec.type ?? 'ClusterIP' }).toEqual({ n: d.metadata.name, t: 'ClusterIP' });
+    }
+    for (const p of podSpecs()) for (const c of p.spec.containers) for (const port of c.ports ?? []) expect(port.hostPort).toBeUndefined();
+    // the services the tunnel reaches exist under the names terraform/dev uses
+    const svc = all().filter((x) => x.d.kind === 'Service').map((x) => x.d.metadata.name);
+    expect(svc).toContain('nitrite-argon');
+    expect(svc).toContain('lithium');
+  });
+
+  test('every pod: memory requests AND limits on every container, nothing privileged, no host access', () => {
+    const missing: string[] = [];
+    for (const p of podSpecs()) {
+      expect(p.spec.hostNetwork).toBeUndefined();
+      expect(p.spec.hostPID).toBeUndefined();
+      for (const c of [...(p.spec.initContainers ?? []), ...p.spec.containers]) {
+        // the lithium chart's three Jobs have no resources value: the LimitRange (64Mi / 512Mi) gives them both (gitops/dev.test.ts)
+        if (/^lithium-(bootstrap-m2m|migrate|setup)/.test(p.name) && !c.resources) continue;
+        if (!c.resources?.requests?.memory || !c.resources?.limits?.memory) missing.push(`${p.kind}/${p.name}/${c.name}`);
+        expect(c.securityContext?.privileged).not.toBe(true);
+      }
+    }
+    expect(missing).toEqual([]);
+  });
+
+  test('every pod gets PriorityClass dev-low: set on the pods we can, and the rest by the policy that also refuses a pod without it', () => {
+    // CNPG and our own cloudflared name it in their spec; the charts have no such value, so the policy dev-low-priority
+    // adds it on the way in and dev-pods-guard (failurePolicy Fail) refuses any pod without it (gitops/dev.test.ts)
+    const cl = all().find((x) => x.d.kind === 'Cluster')!.d;
+    expect(cl.spec.priorityClassName).toBe('dev-low');
+    expect(podSpecs().find((p) => p.name === 'cloudflared')!.spec.priorityClassName).toBe('dev-low');
+    for (const p of podSpecs()) expect(p.spec.priorityClassName === undefined || p.spec.priorityClassName === 'dev-low').toBe(true);
+  });
+
+  test('cloudflared waits for the by-hand Secret `cloudflared` (not optional), and nothing else makes it', () => {
+    const dep = all().find((x) => x.d.kind === 'Deployment' && x.d.metadata.name === 'cloudflared')!.d;
+    const env = dep.spec.template.spec.containers[0].env.find((e: any) => e.name === 'TUNNEL_TOKEN');
+    expect(env.valueFrom.secretKeyRef).toEqual({ name: 'cloudflared', key: 'TUNNEL_TOKEN', optional: false });
+    expect(dep.spec.replicas).toBe(on ? 1 : 0);
+    for (const { d } of all()) if (d.kind === 'ExternalSecret') expect(d.spec.target.name).not.toBe('cloudflared');
+  });
+
+  test('one Postgres: 1 instance, 5Gi, no backup, no PDB, hibernation switch; two databases', () => {
+    const cl = all().find((x) => x.d.kind === 'Cluster')!.d;
+    expect([cl.spec.instances, cl.spec.storage.size, cl.spec.enablePDB, cl.spec.plugins, cl.spec.backup]).toEqual([1, '5Gi', false, undefined, undefined]);
+    expect(all().filter((x) => ['ScheduledBackup', 'ObjectStore', 'PodDisruptionBudget'].includes(x.d.kind))).toEqual([]);
+    expect(cl.metadata.annotations['cnpg.io/hibernation']).toMatch(/^(on|off)$/);
+    expect(all().filter((x) => x.d.kind === 'Database').map((x) => [x.d.spec.name, x.d.spec.owner])).toEqual([['logto', 'logto']]);
+    expect(cl.spec.bootstrap.initdb).toEqual({ database: 'nitrite-zinc', owner: 'zinc' });
+  });
+
+  test('dev renders NO Role / RoleBinding: the provisioner\'s and the restart Job\'s rights are in platform/config/dev.yaml (main)', () => {
+    expect(all().filter((x) => ['Role', 'RoleBinding', 'ClusterRole', 'ClusterRoleBinding'].includes(x.d.kind)).map((x) => x.d.metadata.name)).toEqual([]);
+    expect(all().filter((x) => x.d.kind === 'ServiceAccount' && x.d.metadata.name === 'lithium-provisioner')).toEqual([]);
+    for (const j of all().filter((x) => x.d.kind === 'Job')) {
+      const sa = j.d.spec.template.spec.serviceAccountName;
+      if (sa) expect(['lithium-provisioner', 'dev-restart', 'lithium', 'default']).toContain(sa);
+    }
+  });
+
+  test('Logto: self sign-up off, no mail, no Google, no fixed-code test account; the dev test user is on', () => {
+    const job = all().find((x) => x.d.kind === 'Job' && x.d.metadata.name === 'lithium-provisioner')!.d;
+    const env = Object.fromEntries(job.spec.template.spec.containers[0].env.map((e: any) => [e.name, e.value ?? '(secret)']));
+    expect([env.SIGN_IN_MODE, env.EMAIL, env.GOOGLE, env.SIGN_IN_POLICY, env.ZINC_APP, env.LOGTO_I18N]).toEqual(['SignIn', 'off', 'off', 'password', 'off', 'off']);
+    expect(Object.keys(env).filter((k) => /^(SES_|GOOGLE_|SMTP_|EMAIL_|TEST_ACCOUNT_)/.test(k))).toEqual([]);
+    expect(env.TEST_USER_NAME).toBeUndefined(); // the user is made by its own Job (lithium-test-user), whose name and password come from the generated Secret
+    const tu = all().find((x) => x.d.kind === 'Job' && x.d.metadata.name === 'lithium-test-user')!.d.spec.template.spec.containers[0].env;
+    expect(tu.filter((e: any) => /^TEST_USER_/.test(e.name)).map((e: any) => e.valueFrom.secretKeyRef.name)).toEqual(['nitrite-dev-test-user', 'nitrite-dev-test-user']);
+    expect(settingsText()).not.toMatch(/testAccount:\s*\n\s*email: \S/);
+  });
+});
+
+describe.if(there)('on / off: dev starts OFF, and off means nothing runs and nothing fails', () => {
+  // main's copy and a first branch are OFF; once the branch ets is ON this one does not apply (the next test checks both states)
+  test.if(!on)('the files are committed OFF (0 pods, Postgres hibernated, database hooks skipped)', () => {
+    expect(on).toBe(false);
+  });
+  test('the state of the render follows the switch: replicas, hibernation, database Jobs, hooks', () => {
+    const find = (k: string, n: string) => all().find((x) => x.d.kind === k && x.d.metadata.name === n)?.d;
+    for (const n of ['zinc-api', 'lithium', 'lithium-maincache', 'nitrite-argon', 'cloudflared']) expect({ n, r: find('Deployment', n).spec.replicas }).toEqual({ n, r: on ? 1 : 0 });
+    expect(find('Dragonfly', 'dev-cache').spec.replicas).toBe(on ? 1 : 0);
+    expect(find('Cluster', 'dev-maindb').metadata.annotations['cnpg.io/hibernation']).toBe(on ? 'off' : 'on');
+    const dbJobs = ['lithium-bootstrap-m2m', 'zinc-migration'].map((n) => all().some((x) => x.d.kind === 'Job' && x.d.metadata.name.startsWith(n)));
+    const chartJobs = all().filter((x) => x.d.kind === 'Job' && /^lithium-(setup|migrate)-/.test(x.d.metadata.name));
+    expect(dbJobs.every(Boolean)).toBe(on);
+    expect(chartJobs.length).toBe(on ? 2 : 0);
+    const hooks = ['lithium-connect-grant', 'lithium-logto-apps-seed', 'lithium-provisioner', 'lithium-test-user'].map((n) => find('Job', n).metadata.annotations['argocd.argoproj.io/hook']);
+    expect(hooks).toEqual(on ? ['Sync', 'Sync', 'PostSync', 'PostSync'] : ['Skip', 'Skip', 'Skip', 'Skip']);
+  });
+  test('waking up: the database Jobs keep trying (6 tries, ~10 min) instead of failing at once, and every dev Job has a 15 min deadline: OFF wins', () => {
+    const z = Bun.YAML.parse(readFileSync(join(root, DEV_DIR, 'values/zinc.yaml'), 'utf8')) as any;
+    const l = Bun.YAML.parse(readFileSync(join(root, DEV_DIR, 'values/lithium.yaml'), 'utf8')) as any;
+    expect([z.migration.backoffLimit, l.preSetup.backoffLimit, l.migrations.backoffLimit]).toEqual([6, 6, 6]);
+    for (const { app, d } of all()) if (d.kind === 'Job' && /^lithium-(connect|logto|provisioner|test)/.test(d.metadata.name)) expect({ app, n: d.metadata.name, s: d.spec.activeDeadlineSeconds }).toEqual({ app, n: d.metadata.name, s: 900 });
+    const argon = Bun.YAML.parse(readFileSync(join(root, DEV_DIR, 'values/argon.yaml'), 'utf8')) as any;
+    expect(argon.env.ARGON_NOINDEX).toBe('true');
+  });
+});
+
+describe.if(there)('the on/off lines (switch/) all say the same', () => {
+  const v0 = () => readFileSync(join(root, DEV_DIR, 'switch/values.yaml'), 'utf8');
+  const v1 = () => readFileSync(join(root, DEV_DIR, 'switch/hooks/kustomization.yaml'), 'utf8');
+  const lines = () => {
+    const v = readFileSync(join(root, DEV_DIR, 'switch/values.yaml'), 'utf8');
+    const k = readFileSync(join(root, DEV_DIR, 'switch/component/kustomization.yaml'), 'utf8');
+    const grab = (text: string, re: RegExp) => [...text.matchAll(re)].map((m) => m[1]);
+    return {
+      replicas: [...grab(v, /^\s*\w+: (\d) # switch/gm), ...grab(k, /^\s*value: (\d) # switch/gm)],
+      hibernation: grab(k, /cnpg\.io\/hibernation: "(on|off)" \} # switch/gm),
+    };
+  };
+  test('every replica line is the same 0 or 1, and hibernation is the opposite', () => {
+    const { replicas, hibernation } = lines();
+    expect(replicas.length).toBe(5); // 3 helm keys + Dragonfly + cloudflared
+    expect(new Set(replicas).size).toBe(1);
+    expect(['0', '1']).toContain(replicas[0]);
+    const flags = [...[v0(), v1()].join('\n').matchAll(/ # switch-v on=(\S+) off=(\S+)$/gm)].length;
+    expect(flags).toBe(9);
+    expect(hibernation).toEqual([replicas[0] === '1' ? 'off' : 'on']);
+  });
+});
+
+// ETS is dev's alone: the settings exist only on the branch `ets`, and Ets:Source=pretend is refused in raichu (which
+// staging and prod both use), so none of the three may ever reach their output.
+const others = process.env.RENDER_DIR ? ['staging', 'prod'].map((e) => join(process.env.RENDER_DIR!, e)) : [];
+describe.if(others.length > 0 && others.every(existsSync))('ETS settings in staging and prod', () => {
+  test('ETS_ENABLED, Ets__Enabled and Ets__Source appear in no staging or prod output', () => {
+    let n = 0;
+    for (const d of others) for (const f of readdirSync(d)) {
+      n++;
+      expect({ f, hit: /ETS_ENABLED|Ets__|ATOMI_Ets|\bEts:\s*$/m.test(readFileSync(join(d, f), 'utf8')) }).toEqual({ f, hit: false });
+    }
+    expect(n).toBeGreaterThan(10);
+  });
+});
+
+describe.if(there)('OFF is green and starts nothing', () => {
+  test('while off the zinc and argon env Secrets are not rendered (nothing waits for a Secret only the provisioner makes)', () => {
+    if (on) return;
+    expect(all().filter((x) => x.d.kind === 'ExternalSecret' && ['zinc', 'argon'].includes(x.d.metadata.name))).toEqual([]);
+    expect(all().filter((x) => x.d.kind === 'ConfigMap' && /^dev-switch-/.test(x.d.metadata.name)).map((x) => x.d.data.state)).toEqual(['off', 'off']);
+  });
+  test('the only thing OFF still creates is the database cluster, hibernated, and the Secrets it needs', () => {
+    if (on) return;
+    const kinds = all().map((x) => x.d.kind);
+    for (const { d } of all()) if (d.kind === 'Job') expect({ n: d.metadata.name, h: d.metadata.annotations['argocd.argoproj.io/hook'] }).toEqual({ n: d.metadata.name, h: 'Skip' });
+    expect(kinds.filter((k) => k === 'Cluster')).toEqual(['Cluster']);
+    for (const { d } of all()) if (d.kind === 'Deployment') expect(d.spec.replicas).toBe(0);
+  });
+});

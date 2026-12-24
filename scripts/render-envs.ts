@@ -23,7 +23,14 @@ const THIS_REPO = 'https://github.com/AtomiCloud/nitrite.infra.git';
 export const ENVS = {
   prod: 'gitops/clusters/raichu-emerald/nitrite.yaml',
   staging: 'gitops/clusters/raichu-emerald/staging/apps.yaml',
+  // DEV (docs/DEV.md): its Applications are on main, its files are on the branch `ets`. On main the
+  // directory gitops/nitrite-dev does not exist, so dev is only rendered where it exists (see DEV_DIR).
+  dev: 'gitops/clusters/raichu-emerald/dev/apps.yaml',
 } as const;
+/** The files dev's Applications read. Absent on main: dev is then not rendered (and its tests skip). */
+export const DEV_DIR = 'gitops/nitrite-dev';
+/** The branch of THIS repo (and of nitrite.zinc) that dev follows. Only dev's Applications may name it. */
+export const DEV_BRANCH = 'ets';
 
 export const docsOf = (text: string): any[] =>
   text
@@ -66,12 +73,21 @@ function pruneDisabledRemoteDeps(chart: string, valueFiles: string[]): string[] 
   return dropped.map((d: any) => d.alias ?? d.name);
 }
 
-function gitChart(cache: string, repoURL: string, rev: string, path: string, valueFiles: string[]): string {
+function gitChart(cache: string, repoURL: string, rev: string, path: string, valueFiles: string[], fallbackRev?: string): string {
   // Canonical clone, never modified. Each set of value files gets its OWN working
   // copy (keyed by their contents), because pruning edits Chart.yaml: one env's
   // pruning must never hide a dependency another env (or a later edit) enables.
   const canon = join(cache, `${repoURL.replace(/[^A-Za-z0-9]+/g, '_')}@${rev}`);
-  if (!existsSync(canon)) run(['git', 'clone', '-q', '--depth', '1', '--branch', rev, repoURL, canon]);
+  if (!existsSync(canon)) {
+    try {
+      run(['git', 'clone', '-q', '--depth', '1', '--branch', rev, repoURL, canon]);
+    } catch (e) {
+      // dev only: nitrite.zinc's branch `ets` may not be pushed yet; the chart of main stands in for the render
+      if (!fallbackRev) throw e;
+      console.error(`${repoURL}: branch ${rev} not found, rendering with ${fallbackRev} instead`);
+      return gitChart(cache, repoURL, fallbackRev, path, valueFiles);
+    }
+  }
   const key = createHash('sha256').update(valueFiles.map((f) => `${f}\0${readFileSync(f, 'utf8')}`).join('\0')).digest('hex').slice(0, 12);
   const dir = `${canon}__${key}`;
   if (!existsSync(dir)) cpSync(canon, dir, { recursive: true });
@@ -106,11 +122,11 @@ export const SUPPORTED_SOURCE_FIELDS = ['repoURL', 'targetRevision', 'path', 'ch
 export const SUPPORTED_HELM_FIELDS = ['releaseName', 'valueFiles'];
 // This repo's files (paths and the $values ref) are read from THIS checkout, so they must track main: a pin or
 // rollback to another revision, or a $values ref to another repo, is not what the checkout shows.
-export const unsupportedSourceFields = (src: any): string[] => [
+export const unsupportedSourceFields = (src: any, thisRepoRev = 'main'): string[] => [
   ...Object.keys(src ?? {}).filter((k) => !SUPPORTED_SOURCE_FIELDS.includes(k)),
   ...Object.keys(src?.helm ?? {}).filter((k) => !SUPPORTED_HELM_FIELDS.includes(k)).map((k) => `helm.${k}`),
   ...(src?.ref && src.repoURL !== THIS_REPO ? [`ref ${src.ref} from another repo`] : []),
-  ...(src?.repoURL === THIS_REPO && src.targetRevision !== 'main' ? [`targetRevision ${src.targetRevision} (this repo must be main)`] : []),
+  ...(src?.repoURL === THIS_REPO && src.targetRevision !== thisRepoRev ? [`targetRevision ${src.targetRevision} (this repo must be ${thisRepoRev})`] : []),
 ];
 
 // Argo CD also merges .argocd-source.yaml / .argocd-source-<app>.yaml from a git source's directory (parameter
@@ -123,8 +139,8 @@ const refuseOverrides = (dir: string, what: string) => {
   return dir;
 };
 
-function renderSource(src: any, ns: string, cache: string): string {
-  const unsupported = unsupportedSourceFields(src);
+function renderSource(src: any, ns: string, cache: string, dev = false): string {
+  const unsupported = unsupportedSourceFields(src, dev ? DEV_BRANCH : 'main');
   if (unsupported.length) throw new Error(`render-envs cannot reproduce source fields ${unsupported.join(', ')} of ${src.repoURL}`);
   if (src.ref && !src.path && !src.chart) return ''; // the $values ref
   const valuePaths: string[] = (src.helm?.valueFiles ?? []).map((f: string) => join(root, f.replace(/^\$values\//, '')));
@@ -145,7 +161,7 @@ function renderSource(src: any, ns: string, cache: string): string {
       .map((f) => readFileSync(join(dir, f), 'utf8'))
       .join('\n---\n');
   }
-  return helm(refuseOverrides(gitChart(cache, src.repoURL, src.targetRevision, src.path, valuePaths), `${src.repoURL} ${src.path}`));
+  return helm(refuseOverrides(gitChart(cache, src.repoURL, src.targetRevision, src.path, valuePaths, dev ? 'main' : undefined), `${src.repoURL} ${src.path}`));
 }
 
 export function renderAll(out: string): Record<string, string[]> {
@@ -154,13 +170,17 @@ export function renderAll(out: string): Record<string, string[]> {
   const done: Record<string, string[]> = {};
   for (const env of Object.keys(ENVS) as (keyof typeof ENVS)[]) {
     const dir = join(out, env);
+    if (env === 'dev' && !existsSync(join(root, DEV_DIR))) {
+      rmSync(dir, { recursive: true, force: true }); // main: dev's files live on the branch ets
+      continue;
+    }
     rmSync(dir, { recursive: true, force: true });
     mkdirSync(dir, { recursive: true });
     done[env] = [];
     for (const app of appsOf(env)) {
       const ns = app.spec.destination.namespace;
       const sources = app.spec.sources ?? [app.spec.source];
-      const text = sources.map((s: any) => renderSource(s, ns, cache)).filter(Boolean).join('\n---\n');
+      const text = sources.map((s: any) => renderSource(s, ns, cache, env === 'dev')).filter(Boolean).join('\n---\n');
       writeFileSync(join(dir, `${app.metadata.name}.yaml`), text);
       done[env].push(app.metadata.name);
     }

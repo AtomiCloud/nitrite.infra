@@ -145,3 +145,8 @@ and month (Singapore 1b, 2026-12-23, spot = 30-day average, with the Auto Mode f
 | $/month | ~12 (share of nodes + 15 GiB + S3) | ~35–40 | ~70–80 |
 
 Both are replaced by Neon in DurianCloud, so the cheaper one wins.
+
+## Dev environment (docs/DEV.md)
+- On: $0-25 a month. Dev fits the free room of staging's spot servers; at most one more small spot server (~$24) when it does not.
+- Off: under $1 (the 5 GB disk, ~$0.60). No pod, no server, no load balancer, no certificate.
+- Cloudflare Tunnel and Access: $0 (free up to 50 users).

@@ -1,0 +1,86 @@
+# DEV (docs/DEV.md): namespace nitrite-dev, for the long-running branch `ets` of argon + zinc
+# (dev.snatcherseal.com, behind Cloudflare Access; nothing is public, no load balancer).
+#
+# THIS FILE IS ON main AND CHANGES RARELY: the project and ONE parent app (last wave) whose children are in dev/apps.yaml, also on
+# main, so the branch `ets` cannot change them. What dev runs is on the BRANCH `ets`:
+#   - `ets` is a branch of THIS repo (nitrite.infra), not a tag or a cluster. Every child reads its values from it
+#     (targetRevision: ets, the `$values` ref), and zinc's chart from the branch `ets` of nitrite.zinc, so a daily change to
+#     dev (a new image tag after the rebase, a setting) is a push to `ets` and never touches main or the other two environments.
+#   - ORDER (docs/DEV.md): the branch `ets` must exist in nitrite.infra and nitrite.zinc BEFORE this file is merged. If it did
+#     not, the children could not resolve it and would show "ComparisonError"; only the parent nitrite-dev (and so root) would show it.
+#   - Dev is committed OFF: then every child is GREEN and no pod runs. A red dev never holds up main: the parent is in the LAST
+#     root wave, so root finishes without waiting for it.
+#
+# ON / OFF: ONE place, on the branch: gitops/nitrite-dev/switch/. Use `scripts/dev-env on|off|status`.
+#
+# What dev may NOT do is fenced three times: this project (a WHITELIST of kinds, below), the namespace, quota and policies in
+# gitops/platform/{config,nodes}/dev.yaml (applied by platform-config, so a branch cannot edit them), and the tests in
+# gitops/dev.test.ts and gitops/dev-rendered.test.ts.
+---
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: nitrite-dev
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "19" # before the parent app below (20)
+  labels:
+    durian.cloud/landscape: raichu
+    durian.cloud/platform: nitrite
+    durian.cloud/environment: dev
+spec:
+  description: Dev (branch ets). May write ONLY to the namespace nitrite-dev; nothing cluster-wide.
+  # Only these three places (no other chart, no other repo):
+  sourceRepos:
+    - https://github.com/AtomiCloud/nitrite.infra.git # values, data, charts/argon (branch ets)
+    - https://github.com/AtomiCloud/nitrite.zinc.git # zinc's chart (branch ets)
+    - ghcr.io/atomicloud/aldehyde.lithium # Logto, the same published chart as staging
+  destinations:
+    - { server: https://kubernetes.default.svc, namespace: nitrite-dev }
+  # NOTHING cluster-wide: no Namespace, PriorityClass, policy, CRD or ClusterRole.
+  clusterResourceWhitelist: []
+  # A WHITELIST: exactly the namespaced kinds dev renders and nothing else. So a push to `ets` cannot add a SecretStore (one of
+  # type aws without auth would use the controller's own AWS role), a PushSecret, a TargetGroupBinding, an Ingress, a
+  # ResourceQuota or a LimitRange. gitops/dev-rendered.test.ts fails if dev renders a kind that is not on this list.
+  # NO Role, RoleBinding (a RoleBinding to cluster-admin plus a Job could create a SecretStore past this list): the provisioner's
+  # ServiceAccount + Role + RoleBinding are in gitops/platform/config/dev.yaml (main). ServiceAccount is listed only because the
+  # charts render their own. ExternalSecret is listed because dev renders them; they may only name the store "local" (a test) and
+  # no ClusterSecretStore accepts nitrite-dev (a test).
+  namespaceResourceWhitelist:
+    - { group: "", kind: ConfigMap }
+    - { group: "", kind: Secret }
+    - { group: "", kind: Service }
+    - { group: "", kind: ServiceAccount }
+    - { group: apps, kind: Deployment }
+    - { group: batch, kind: Job }
+    - { group: external-secrets.io, kind: ExternalSecret }
+    - { group: generators.external-secrets.io, kind: Password }
+    - { group: postgresql.cnpg.io, kind: Cluster }
+    - { group: postgresql.cnpg.io, kind: Database }
+    - { group: dragonflydb.io, kind: Dragonfly }
+---
+# ONE parent app, in the LAST root wave (after prod's 0-3 and staging's 10), like nitrite-staging.yaml: whatever the five
+# children below do (fail, wait, retry) can never hold up a root sync of prod, staging or the platform. The children are in
+# dev/apps.yaml, on main, project default for the parent: only the parent may create Applications.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: nitrite-dev
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "20"
+  labels:
+    durian.cloud/landscape: raichu
+    durian.cloud/platform: nitrite
+    durian.cloud/environment: dev
+spec:
+  project: default
+  source:
+    repoURL: https://github.com/AtomiCloud/nitrite.infra.git
+    targetRevision: main # the children are on main; only THEY read the branch ets
+    path: gitops/clusters/raichu-emerald/dev
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: argocd
+  syncPolicy:
+    automated: { prune: true, selfHeal: true }
