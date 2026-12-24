@@ -8,7 +8,9 @@
 #    chart's own (zinc-migration, lithium-setup, -migrate, -bootstrap-m2m), which have no value for it and, bootstrap especially, would
 #    wait for a sleeping Postgres for ever. This is what makes "OFF wins within ~15 minutes" true (docs/DEV.md).
 # 1c. dev-service-guard (validating, failurePolicy Fail, bound to nitrite-dev ONLY): a Service with spec.externalIPs, type NodePort
-#    or type LoadBalancer is refused (a push to `ets` must not open a door; the quota has the same limits as a second fence).
+#    or type LoadBalancer is refused (a push to `ets` must not open a door; the quota has the same limits as a second fence), and so is
+#    any annotation alb.ingress.kubernetes.io/* on a Service (the load balancer controller reads them from Services too; one bad value
+#    would stop the whole shared group until fixed, prod's next Ingress change included).
 # 2. dev-pods-guard (validating, failurePolicy Fail, bound to nitrite-dev ONLY): a dev pod
 #    must carry dev-low AND the spot node selector that force-spot adds. force-spot has
 #    failurePolicy Ignore ("if it breaks, pods start as before"); for dev that would mean a
@@ -100,6 +102,8 @@ spec:
       message: "dev Services may not set externalIPs"
     - expression: "!has(object.spec.type) || object.spec.type in ['ClusterIP', 'ExternalName']"
       message: "dev Services must be ClusterIP (no NodePort, no LoadBalancer)"
+    - expression: "!has(object.metadata.annotations) || !object.metadata.annotations.exists(k, k.startsWith('alb.ingress.kubernetes.io/'))"
+      message: "dev Services may not carry alb.ingress.kubernetes.io/ annotations (they would act on the shared load balancer group)"
 ---
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicyBinding

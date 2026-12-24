@@ -59,6 +59,7 @@ describe('the Argo CD project', () => {
     expect(p.spec.matchConstraints.resourceRules[0].resources).toEqual(['services']);
     const cel = p.spec.validations.map((v: any) => v.expression).join(' ');
     for (const w of ['externalIPs', 'ClusterIP']) expect(cel).toContain(w);
+    expect(cel).toContain('alb.ingress.kubernetes.io/');
     for (const w of ['NodePort', 'LoadBalancer']) expect(p.spec.validations.map((v: any) => v.message).join(' ')).toContain(w);
     const b = get(nodes, 'ValidatingAdmissionPolicyBinding', 'dev-service-guard');
     expect(b.spec.validationActions).toEqual(['Deny']);

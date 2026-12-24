@@ -1,0 +1,14 @@
+# DEV's two public doors (namespace nitrite-dev): dev.snatcherseal.com (argon) and auth.dev.snatcherseal.com (Logto).
+# ON MAIN, in its OWN place, merged only AFTER the ACM certificate of terraform/dev is ISSUED: an Ingress whose hostname has no
+# certificate stops the controller from building the SHARED group (nitrite) that prod uses: running rules stay, but no Ingress change goes through, prod's neither.
+# The branch `ets` cannot render an Ingress: the Argo CD project nitrite-dev does not list the kind (gitops/dev.test.ts).
+# Same class and annotations as staging's Ingresses (rendered by the charts): copied, not invented.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: nitrite-dev
+resources:
+  - argon.yaml
+  - lithium.yaml
+labels:
+  - pairs: { durian.cloud/landscape: raichu, durian.cloud/platform: nitrite, durian.cloud/environment: dev }
+    includeSelectors: false

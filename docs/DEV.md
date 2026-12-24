@@ -17,7 +17,7 @@ It runs the long-running branch `ets` of argon and zinc: today's site, rebased o
 | The 4 child Applications | `gitops/clusters/raichu-emerald/dev/apps.yaml` | main (so a push to `ets` cannot change them) |
 | Namespace (baseline, ALB readiness-gate label), quota, limits, PriorityClass, secret store, the RIGHTS of the provisioner and the restart Job | `gitops/platform/config/dev.yaml` | main |
 | Spot, priority, Job-deadline and Service-guard policies | `gitops/platform/nodes/{spot,dev}.yaml` | main |
-| **The two Ingress objects** (own app `nitrite-dev-ingress`, wave 21) | `gitops/nitrite-dev-ingress/`, `gitops/clusters/raichu-emerald/dev-ingress.yaml` | main, merged LATER (see "Order") |
+| **The two Ingress objects** (own app `nitrite-dev-ingress`, wave 20 = the parent's, the last) | `gitops/nitrite-dev-ingress/`, `gitops/clusters/raichu-emerald/dev-ingress.yaml` | main, merged LATER (see "Order") |
 | What dev runs: values, data, secrets | `gitops/nitrite-dev/**` | branch `ets` |
 | Certificate (ACM) + the SES key of Logto's sign-in mail | `terraform/dev/` (own state key `nitrite/raichu/dev.tfstate`) | branch `ets` |
 | The switch tool | `scripts/dev-env` | branch `ets` |
@@ -29,14 +29,15 @@ change is a push to `ets`: main and the other two environments are never touched
 1. Branch `ets` exists in nitrite.infra, nitrite.zinc, nitrite.argon.
 2. PR 1 (main, without Ingress): project, parent + 4 child apps, namespace, policies. dev is committed **OFF** (0 pods, Postgres hibernated, no env Secrets): every app
    is green and a push to `ets` while OFF starts no pod. **One thing the merge does start:** CNPG creates the (empty) database once, then hibernates it
-   (may start a spot server for a few minutes). Accepted. If the live cloudflared app of the earlier plan still exists, this PR prunes it (the Deployment has 0 replicas); a
-   hand-made Secret `cloudflared` in nitrite-dev, if any, is deleted by hand.
-3. **Certificate first:** `scripts/tf dev apply` (owner/gasper): the ACM certificate for `dev.` and `auth.dev.`, its Cloudflare validation records, and the IAM user + key for
+   (may start a spot server for a few minutes). Accepted. If the live cloudflared app of the earlier plan still exists, this PR removes the app, but it has no finalizer: **clean up by hand** `kubectl -n nitrite-dev delete deploy cloudflared` (0 pods) and the hand-made Secret `cloudflared`, if any.
+3. **Certificate first:** `scripts/tf dev init`, then `scripts/tf dev apply` (owner/gasper): the ACM certificate for `dev.` and `auth.dev.`, its Cloudflare validation records, and the IAM user + key for
    sign-in mail. Wait until the certificate is ISSUED (`terraform output certificate_status`).
 4. `scripts/dev-env mail-secret` (puts the SES key into Secret `lithium-email` without showing it). Without it the Logto provisioner fails clearly, it never half-configures.
-5. PR 2 (main): the Ingress (`gitops/nitrite-dev-ingress/` + `dev-ingress.yaml`). **Only after step 3**: an Ingress whose hostname has no certificate can leave the listener of
-   the shared load balancer (group `nitrite`, which prod uses) without one. The load balancer controller then creates the target groups; external-dns writes the two names.
-6. `scripts/dev-env on`, commit, push `ets`.
+5. PR 2 (main): the Ingress (`gitops/nitrite-dev-ingress/` + `dev-ingress.yaml`). **Only after step 3**: without a certificate the controller cannot build the shared group (`nitrite`, which prod uses): the running rules stay, but no Ingress change goes through until it is fixed, prod's neither. The Ingress carry `group.order: "1000"`, so dev is LAST in the group and does not push staging's and prod's rules down or change the listener's default certificate. The load balancer controller then creates the target groups; external-dns writes the two names.
+6. After the first push of the E part (`ets`): clean up by hand `kubectl -n nitrite-dev delete externalsecret nitrite-dev-test-user` (the old password test user; `nitrite-dev-data` has prune off, so it would stay OutOfSync).
+7. Set the two `<commit>-ets` image tags in `values/{zinc,argon}.yaml` (noindex, banner and ETS code are only in those builds), then `scripts/dev-env on`, commit, push `ets`.
+
+**The way back:** revert the Ingress PR (M2), wait until both names are gone from the load balancer (`aws elbv2 describe-rules`), and only then remove the certificate (`scripts/tf dev destroy`). In the other order AWS refuses: a certificate that is in use can not be deleted.
 
 While dev is OFF the Services exist but have no pods, so the load balancer has no targets and answers **503 for dev's two names only**; the controller and every other
 site are unaffected (this is how the AWS Load Balancer Controller treats a target group with no registered targets; not tried on this cluster).
@@ -57,7 +58,7 @@ same fork build as staging), the zinc app (so "delete my account" also removes t
 (sign-in codes); zinc's own mails (booking notices) are OFF. The SES key is an IAM user of `terraform/dev` that may only `ses:SendEmail` with From = `noreply@snatcherseal.com`;
 the SES identity itself stays in `terraform/cluster`.
 Test passengers, after the test account has signed in once: `scripts/dev-env seed --file <zinc>/scripts/dev/seed-passengers.sql` (finds the account's Logto id itself; safe twice).
-Banner: one place, `gitops/nitrite-dev/values/argon.yaml` (`env:`), the variable name comes from caylie.
+Banner: `ARGON_TEST_SITE: "true"` in `gitops/nitrite-dev/values/argon.yaml` (`env:`), the one place; the code is on branch `ets` of argon.
 
 ## Every day
 Rebase `ets` of argon and zinc on main, push (GitHub builds `<commit>-ets` images), then on the infra branch `ets`: rebase on main and set the two image tags in
@@ -76,7 +77,7 @@ then restarts zinc and argon. Every command carries `-n nitrite-dev`; any other 
 - Touch customer data, staging's or prod's database, secrets or buckets; no AWS key in git, no ClusterSecretStore accepts nitrite-dev.
 - Run on an on-demand server or crowd out others: spot only (a dev pod without it is refused), lowest priority `dev-low`, quota 10 pods / 1200m / 2.5Gi.
 - Open another door: the project whitelists only the kinds dev renders (no Ingress, SecretStore, PushSecret, TargetGroupBinding, Role, RoleBinding), a Service with externalIPs, NodePort or
-  LoadBalancer is refused, and the namespace is baseline (no privileged pod, hostPath or host network).
+  LoadBalancer, or with an `alb.ingress.kubernetes.io/` annotation, is refused, and the namespace is baseline (no privileged pod, hostPath or host network).
 - Be indexed: dev is public, so argon on branch `ets` adds `X-Robots-Tag: noindex` itself when `ARGON_NOINDEX=true` (set in dev's argon values; unset everywhere else).
 
 ## The quota (`gitops/platform/config/dev.yaml`)
