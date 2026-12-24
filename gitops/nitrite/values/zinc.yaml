@@ -126,12 +126,12 @@ appSettings: &appSettings
     Airwallex:
       BaseAddress: https://api-demo.airwallex.com
   # Cart (several trips, ONE checkout; needs Payment:Card:BookingsEnabled) + multi-slot booking (several
-  # acceptable times on one trip) + its priority boost + the unclear-KTMB-payment resolution: both envs since the
+  # acceptable times on one trip) + its priority boost: both envs since the
   # owner prod batch (2026-12-21). zinc refuses multi-slot unless SlotAwareBuyerConfirmed (tin >= 1.64 deployed,
   # buyer.slotAware in values/tin.yaml). Admission also needs the database passport guard turned on by an admin
   # (zinc multi-slot runbook) with Booking:PassportKeySecret from the zinc ExternalSecret. The boost only shows when
-  # PrioritySettings has rules (admin data, not config). KtmbNotPaid pairs with tin recoverer.walletCheckEnable
-  # (the recoverer itself stays OFF in prod until launch, so it is inert).
+  # PrioritySettings has rules (admin data, not config). KtmbNotPaid pairs with tin recoverer.walletCheckEnable:
+  # both OFF since 2026-12-24, KTMB's wallet number can stay the same after a purchase (see values/tin.yaml).
   Booking:
     MultiTripSubmitEnabled: true
     MaxLinesPerSubmit: 10
@@ -141,7 +141,7 @@ appSettings: &appSettings
     SlotAwareBuyerConfirmed: true
     MultiSlotPriorityEnabled: true
     MaxOpenMultiSlotBookings: 3
-    KtmbNotPaidEnabled: true
+    KtmbNotPaidEnabled: false
   # ---- email ----
   # Customer email (receipts, refunds, card notices) ON in both envs since the owner prod batch (2026-12-21), over
   # AWS SES (production access granted): Pod Identity role zinc_api may only ses:SendEmail From
