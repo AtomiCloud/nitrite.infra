@@ -40,7 +40,8 @@ approved DurianCloud design (`ProtoDurian/diene-corpus` origin/main:
 - Only the built-in `system` pool is on. Prod and the platform land on the custom
   NodePool `nitrite`: amd64 on-demand t/m/c, 2–4 vCPU, capped at 32 vCPU / 128 GiB
   (was 12 / 48; sized for peak in COST.md "Peak size and the node cap"). Staging runs on a
-  second, tainted spot pool `nitrite-spot` (capped at 12 vCPU, COST.md "Spot nodes").
+  second, tainted spot pool `nitrite-spot` (capped at 12 vCPU, COST.md "Spot nodes"); prod's
+  KTMB watchers prefer it.
 - S11 caveat: fixed-IP NLB with EIP allocations under Auto Mode is still
   unproven. We do not need it: an ALB with a DNS name (D6) is enough here.
 

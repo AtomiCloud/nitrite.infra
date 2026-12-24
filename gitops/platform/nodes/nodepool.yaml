@@ -63,9 +63,11 @@ spec:
     consolidateAfter: 10m
     budgets:
       - nodes: "1"
-      # HOLD, temporary: staging has left these nodes, and merging the half-empty
-      # ones would restart prod pods. ENDS with the prod batch PR "spot, part 2",
-      # which deletes this entry. It only stops the merging: node updates (drift)
-      # and repair still go one at a time, and budgets never block expiry.
+      # HOLD: Karpenter may not merge these nodes by itself. Without it, it could at any hour put two
+      # half-empty prod nodes into one bigger one and restart ~22 pods (zinc, sign-in, three caches,
+      # both standby databases) to save about $8 a month (calculated 2026-12-24). Fewer prod nodes is
+      # the owner's decision, at a planned time. The hold only stops the merging: node updates (drift)
+      # and repair still go one at a time, and budgets never block expiry. A 4th node that a big deploy
+      # started stays (≈ $41 a month) until someone removes it.
       - nodes: "0"
         reasons: ["Underutilized"]
