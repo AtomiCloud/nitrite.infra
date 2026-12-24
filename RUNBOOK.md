@@ -560,9 +560,10 @@ the Rust poller replaces them); without it all Jobs send the same metric series.
 5. PR: `ktmbLoginReplicas: 1` in `gitops/nitrite-staging/values/tin.yaml` (CI allows 1 only once
    `ktmb_prod.*` is in `secrets/secrets.sops.yaml`). Merge.
 6. Sync `nitrite-staging-tin` by hand (step 7 checks). Staging now logs in with `ktmb.*`.
-7. When prod has log alerts: one rule on the reserver line `ALERT many Reserve bursts` (over 10 bursts for
-   one train in a minute: two pollers probably disagree about its seats). Until then, look by hand on the first day:
-   `scripts/ss kubectl -n nitrite logs tin-reserver-0 | grep 'ALERT many Reserve bursts'`.
+
+**On the first day, too many Reserve bursts:** the reserver writes `ALERT many Reserve bursts` (over 10 bursts for one
+train in a minute: two pollers probably disagree about its seats). Look by hand until prod has log alerts, then make a rule:
+`scripts/ss kubectl -n nitrite logs tin-reserver-0 | grep 'ALERT many Reserve bursts'`.
 
 **Freeing an account a pod still holds:** the holder must LOG OUT. Point its loginer at a
 config without that account (or an empty pool: exactly `[]`) and restart it (tin release
