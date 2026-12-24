@@ -368,6 +368,33 @@ describe('staging tin', () => {
   });
 });
 
+describe('Rust poller: small and only on staging', () => {
+  const base = Bun.YAML.parse(read('gitops/nitrite/values/helium.yaml')) as any;
+  const stg = Bun.YAML.parse(read('gitops/nitrite-staging/values/helium.yaml')) as any;
+
+  test('off in prod', () => {
+    expect(base.poller?.enabled ?? false).toBe(false);
+  });
+
+  // the owner's speed tests of 2026-12-24: up to this speed, and only until they are over
+  test('staging: one pod, at most 100 calls per second, the first refusal ends it, nobody listens', () => {
+    if (!stg.poller?.enabled) return;
+    expect(Date.now(), 'the speed tests are over: switch the Rust poller off').toBeLessThan(Date.parse('2026-12-26T00:00:00-08:00'));
+    const { callsPerSecond, stopAtRefusal, channelPrefix } = stg.poller.settings;
+    expect(stg.poller.replicaCount).toBe(1);
+    expect(callsPerSecond).toBeGreaterThan(0);
+    expect(callsPerSecond).toBeLessThanOrEqual(100);
+    expect(stopAtRefusal).toBe(true);
+    expect(channelPrefix).toMatch(/^[a-z-]+:$/); // empty = the channels the reserver listens to
+    expect(stg.appSettings.app.searcher.spoofIp).toBe(true);
+  });
+
+  test('only the poller gets these settings, not the CronJobs', () => {
+    if (!stg.poller?.enabled) return;
+    for (const job of ['scheduler', 'refunder', 'reverter']) expect(Object.keys(stg[job].appSettings)).toEqual(['auth']);
+  });
+});
+
 describe('KTMB: one session per account (owner 2026-12-16: prod is the test bed until launch)', () => {
   const base = Bun.YAML.parse(read('gitops/nitrite/values/tin.yaml')) as any;
   const stg = Bun.YAML.parse(read('gitops/nitrite-staging/values/tin.yaml')) as any;
@@ -1049,6 +1076,7 @@ describe.skipIf(!R || !existsSync(join(R ?? '', 'staging')))('rendered envs', ()
       );
     const p = ids('prod');
     const s = ids('staging');
+    // helium-poller: the Rust poller, staging only
     // quote: the internal quote service (its app, its read-only DB role password, its private model store and the
     // retrain CronJobs), staging only
     expect([...s].filter((x) => !p.has(x)).sort()).toEqual([
@@ -1056,11 +1084,13 @@ describe.skipIf(!R || !existsSync(join(R ?? '', 'staging')))('rendered envs', ()
       'ConfigMap/quote-known-hosts',
       'CronJob/quote-retrain-nightly',
       'CronJob/quote-retrain-requests',
+      'Deployment/helium-poller',
       'Deployment/quote',
       'ExternalSecret/quote',
       'ExternalSecret/quote-deploy-key',
       'ExternalSecret/quote-maindb-role',
       'Job/quote-db-grant',
+      'PodDisruptionBudget/helium-poller',
       'Service/quote',
     ]);
     expect([...p].filter((x) => !s.has(x)).sort()).toEqual([

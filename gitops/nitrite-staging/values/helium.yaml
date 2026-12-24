@@ -6,19 +6,44 @@
 image: &image
   tag: v1.25.1 # image-tag:helium (scripts/set-image-tags --env staging)
 
-# Top level = ConfigMap helium-pollee-config (tin poller configRef).
-appSettings: &appSettings
-  auth:
-    logto:
-      tokenEndpoint: https://auth.staging.snatcherseal.com/oidc/token
-      resource: https://api.staging.snatcherseal.com
-  # Two poller sets of a date overlap: they take turns (8% fewer calls to KTMB) and publish a list of seats only when it
-  # changes, or every 400 ms (12 times fewer messages, 56% less reserver CPU). Checked on 10 real releases of a seat:
-  # it is seen at the same moment as before. Staging first; prod: base defaults false and 0.
+# Top level = ConfigMap helium-pollee-config (tin poller configRef, and the Rust poller below).
+appSettings:
   app:
+    searcher:
+      spoofIp: true # the default, like the other pollers; written down because the speed tests need it
+    # tin's pollers (the Rust poller has its own settings below): two poller sets of a date overlap, so they take turns
+    # (8% fewer calls to KTMB) and publish a list of seats only when it changes, or every 400 ms (12 times fewer messages,
+    # 56% less reserver CPU). Checked on 10 real releases of a seat: it is seen at the same moment as before. Staging
+    # first; prod: base defaults false and 0.
     poller:
       takeTurns: true
       repeatUnchangedMs: 400
+  otel:
+    logging: { level: debug } # one line per call to KTMB with its answer time
+  auth: &auth
+    logto:
+      tokenEndpoint: https://auth.staging.snatcherseal.com/oidc/token
+      resource: https://api.staging.snatcherseal.com
+
+# The CronJobs: only what they use.
+cronSettings: &appSettings
+  auth: *auth
+
+# The Rust poller, for the owner's speed tests: one pod, 100 calls per second at most, and the first refusal ends it.
+# It asks nothing until somebody writes a list to `ktmb:poller:targets` in LIVE Redis (a list that is there already
+# counts at once): tin's poller is off here and its engine stays `jobs`. The prefix keeps its messages away from the reserver.
+# gitops/environments.test.ts refuses a higher speed or a second pod.
+poller:
+  enabled: true
+  serviceTree: { landscape: raichu }
+  replicaCount: 1
+  settings:
+    callsPerSecond: 100 # one date alone is asked 20 times per second at most
+    stopAtRefusal: true
+    channelPrefix: 'rust-small:'
+  nodeSelector: { durian.cloud/pinned: 'true' }
+  tolerations:
+    - { key: durian.cloud/pinned, operator: Exists, effect: NoSchedule }
 
 scheduler:
   image: *image
