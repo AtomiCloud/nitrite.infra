@@ -62,7 +62,7 @@ configs:
       hs.message = "Waiting for cluster"
       return hs
   repositories:
-    # The git repos Argo reads (this infra repo, zinc, tin, helium) are PRIVATE and read over ssh with a read-only key each: the
+    # The git repos Argo reads (this infra repo and zinc) are PRIVATE and read over ssh with a read-only key each: the
     # Secrets are made by terraform/platform (Argo starts before the secrets operator), not listed here. Argon is not read by Argo.
     # OCI registries the service charts pull dependencies from.
     ghcr-oci:
@@ -75,7 +75,7 @@ configs:
       name: bitnamicharts
       url: registry-1.docker.io/bitnamicharts
       enableOCI: "true"
-  # The infra repo itself is PUBLIC (decision D7): no repository credentials needed.
+  # The infra repo is read with its own deploy key (Secret argocd-key-infra); tin, helium and lithium are copies in this repo, not read by Argo.
 
 dex:
   enabled: false

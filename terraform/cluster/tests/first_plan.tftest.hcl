@@ -51,7 +51,7 @@ run "first_build_plans" {
   }
   assert {
     condition     = length(aws_ssm_parameter.generated) == 18 && aws_ssm_parameter.generated["staging:zinc/ATOMI_Encryption__Secret"].name == "/nitrite-staging/raichu/zinc/ATOMI_Encryption__Secret" && aws_ssm_parameter.generated["zinc/ATOMI_Encryption__Secret"].name == "/nitrite/raichu/zinc/ATOMI_Encryption__Secret"
-    error_message = "staging has its OWN 10 generated keys (prod 7 with Argo CD's read key) (incl. its multi-slot passport key, the 3 quote service keys and silicon's cookie secret), prod has 6 (incl. its own passport key); the prod keys keep their names (and addresses)"
+    error_message = "staging has its OWN 10 generated keys (prod 8 with Argo CD's 2 read keys) (incl. its multi-slot passport key, the 3 quote service keys and silicon's cookie secret), prod has 8 (incl. its own passport key and the 2 Argo CD read keys); the prod keys keep their names (and addresses)"
   }
   assert {
     condition     = aws_acm_certificate.brand.domain_name == "snatcherseal.com" && toset(aws_acm_certificate.brand.subject_alternative_names) == toset(["www.snatcherseal.com", "auth.snatcherseal.com", "api.snatcherseal.com"])

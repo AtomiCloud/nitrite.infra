@@ -54,7 +54,7 @@ data "aws_ssm_parameter" "argocd_repo_key" {
 resource "kubernetes_secret_v1" "argocd_repo" {
   for_each = local.argocd_repos
   metadata {
-    name      = "argocd-repo-nitrite-${each.key}"
+    name      = "argocd-key-${each.key}" # NOT argocd-repo-*: Argo CD's own helm install owns names like that (RUNBOOK, Make the repos private)
     namespace = "argocd"
     labels    = { "argocd.argoproj.io/secret-type" = "repository" }
   }
