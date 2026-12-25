@@ -429,6 +429,26 @@ describe.skipIf(!process.env.RENDER_DIR)('refund job: on in staging, off in prod
   });
 });
 
+describe('helium recheck of open days: "list only" in staging, nothing in prod', () => {
+  const values = (env: string) => Bun.YAML.parse(read(`gitops/${env}/values/helium.yaml`)) as any;
+
+  test('staging: the scheduler reads at most 5 open days per run and does not listen to the pollers', () => {
+    const populator = values('nitrite-staging').scheduler.appSettings.app.populator;
+    expect(populator).toEqual({ recheck: 5 });
+  });
+
+  test('only the scheduler gets it: not the pollee ConfigMap, the refunder or the reverter', () => {
+    const v = values('nitrite-staging');
+    expect(JSON.stringify(v.appSettings)).not.toMatch(/recheck|pollerlists/);
+    expect(JSON.stringify(v.refunder)).not.toMatch(/recheck|pollerlists/);
+    expect(JSON.stringify(v.reverter)).not.toMatch(/recheck|pollerlists/);
+  });
+
+  test('production does not set it (the image default is off)', () => {
+    expect(read('gitops/nitrite/values/helium.yaml')).not.toMatch(/recheck|pollerlists/);
+  });
+});
+
 describe('Rust pollee: both envs, with a fuse', () => {
   const values = (env: string, svc: string) => Bun.YAML.parse(read(`gitops/${env}/values/${svc}.yaml`)) as any;
 

@@ -18,10 +18,17 @@ cronSettings: &appSettings
   auth: *auth
 
 # Both ON in staging, off in prod (the base): the scheduler reads KTMB, the refunder waits for a yes. How they work: base.
+# Only the scheduler (the job that walks KTMB's timetable) reads open days again where bookings wait, "list only":
+# it tells zinc what KTMB listed and, with the guards in helium, may change the excluded times of open days.
+# At most 5 days per run. Listening to the pollers' lists (pollerlists) stays off: not set here.
 scheduler:
   enabled: true
   image: *image
-  appSettings: *appSettings
+  appSettings:
+    <<: *appSettings
+    app:
+      populator:
+        recheck: 5
 
 refunder:
   enabled: true
