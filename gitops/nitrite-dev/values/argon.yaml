@@ -6,7 +6,7 @@ serviceTree:
   module: web
 image:
   repository: ghcr.io/atomicloud/nitrite.argon/nitrite-argon
-  tag: 970f15-ets # branch ets of argon (noindex + banner are only in there); the daily push sets it
+  tag: v1.80.0 # a normal release: noindex, the test banner and the ETS pages are in main now, off unless the switches below say so
 envFromSecret: argon
 env:
   GUARANTEE_FAQ_PREVIEW: "false"
