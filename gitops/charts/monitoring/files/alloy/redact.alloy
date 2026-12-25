@@ -4,7 +4,7 @@
 //   second wall: patterns, for whatever stands in a text
 // The patterns never touch a number that belongs to JSON in a way that breaks the line.
 loki.process "redact" {
-	forward_to = [loki.process.store.receiver, loki.process.counters.receiver]
+	forward_to = [loki.process.store.receiver, loki.process.counters.receiver, loki.process.wallets.receiver]
 
 	// ------------------------------------------------------------ first wall
 	// tin and helium write JSON. Dropped fields: KTMB's answers (headers, body, response), logins, sessions, seat lists.

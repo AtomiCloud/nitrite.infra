@@ -11,6 +11,8 @@ const LOGS = { type: 'victoriametrics-logs-datasource', uid: 'logs' };
 
 /** one of our numbers, always for the namespace of the dropdown */
 const n = (name: string, labels = '') => `snatcherseal_${name}{namespace="$namespace"${labels && `, ${labels}`}}`;
+/** its last value, up to 14 days old: a quiet KTMB account logs in once in days */
+const lately = (name: string) => `last_over_time(${n(name)}[14d])`;
 /** how much it grew */
 const grew = (name: string, time: string, by = '', labels = '') => `sum(increase(${n(name, labels)}[${time}]))${by && ` by (${by})`}`;
 /** the same for a total that is read from the database: it can FALL (a refund that comes back). increase() would take that
@@ -92,6 +94,28 @@ const bars = (title: string, unit: string, queries: Query[], about: string, o: O
     options: { text: { titleSize: 13, valueSize: 14 }, orientation: 'horizontal', sizing: 'manual', displayMode: 'basic', showUnfilled: false, valueMode: 'text', namePlacement: 'left', minVizHeight: 14, maxVizHeight: 24, reduceOptions: { calcs: ['lastNotNull'], fields: '', values: false } },
   },
 });
+interface Column { title: string; unit: string; query: string; none: string; decimals?: number; mappings?: unknown[] }
+/** one row for each value of the label `by`, one column for each question */
+const table = (title: string, by: string, columns: Column[], about: string, h: number): Panel => {
+  const field = (k: number) => `Value #${String.fromCharCode(65 + k)}`;
+  return {
+    type: 'table', title, unit: columns[0]!.unit, about, w: 24, h, instant: true, queries: columns.map((c) => [c.query, c.title]),
+    more: {
+      fieldConfig: {
+        defaults: { custom: { align: 'left', filterable: false } },
+        overrides: columns.map((c, k) => ({
+          matcher: { id: 'byName', options: field(k) },
+          properties: [{ id: 'displayName', value: c.title }, { id: 'unit', value: c.unit }, { id: 'noValue', value: c.none }, ...(c.decimals === undefined ? [] : [{ id: 'decimals', value: c.decimals }]), ...(c.mappings ? [{ id: 'mappings', value: c.mappings }] : [])],
+        })),
+      },
+      options: { showHeader: true, cellHeight: 'sm', sortBy: [{ displayName: by, desc: false }] },
+      transformations: [
+        { id: 'merge', options: {} },
+        { id: 'organize', options: { excludeByName: { Time: true }, indexByName: Object.fromEntries([by, ...columns.map((_, k) => field(k))].map((f, i) => [f, i])), renameByName: {} } },
+      ],
+    },
+  };
+};
 const note = (text: string, h = 3): Panel => ({ type: 'text', title: '', about: '', w: 24, h, more: { options: { mode: 'markdown', content: text }, transparent: true } });
 const logs = (title: string, query: string, about: string, h = 10): Panel => ({
   type: 'logs', title, about, w: 24, h, datasource: LOGS, queries: [[query]],
@@ -202,9 +226,14 @@ export const DASHBOARDS: Record<string, { title: string; about: string; panels: 
   'ktmb-wallets': {
     title: '6 KTMB wallets', about: 'The accounts we buy with',
     panels: [
-      note("**An old number is no proof.** tin reads the wallet only when tin-buyer buys, and KTMB's own number can stand still. Look at \"read\" next to the money.", 2),
-      stat('In the wallet', 'prefix:RM ', [[`max(last_over_time(${n('ktmb_wallet_ringgit')}[7d])) by (account)`, 'account {{account}}']], 'Ringgit, when tin-buyer read it last (7 days back at most).', { w: 12, h: 5, decimals: 2 }),
-      stat('Read', AGO, [[`max(last_over_time(${n('ktmb_wallet_read_seconds')}[7d])) by (account) * 1000`, 'account {{account}}']], 'When tin-buyer read that number. The accounts are numbered in the order of our list.', { w: 12, h: 5 }),
+      note("**An old number is no proof.** tin reads the wallet at a login and after a purchase, never in between: for a quiet account it can be days old. KTMB's own number can also stand still. Look at \"read\" next to the money.", 2),
+      table('The accounts', 'account', [
+        { title: 'in the wallet', unit: 'prefix:RM ', decimals: 2, none: 'no number yet', query: `max(${lately('ktmb_wallet_ringgit')}) by (account)` },
+        { title: 'read', unit: AGO, none: 'never', query: `max(${lately('ktmb_wallet_read_seconds')}) by (account) * 1000` },
+        // only a limit that counts: as the alarm ktmb-wallet-under-limit asks it
+        { title: 'limit', unit: 'prefix:RM ', none: 'no alarm: it only logs in', mappings: [{ type: 'value', options: { 0: { text: 'no alarm: switched off' } } }], query: `max(${lately('ktmb_wallet_limit_ringgit')}) by (account) and on (account) ((max(${lately('ktmb_wallet_limit_own')}) by (account) > 0) or on (account) (max(${lately('ktmb_wallet_bought_seconds')}) by (account) > time() - 7 * 86400))` },
+        { title: 'last payment refused', unit: AGO, none: 'not in 14 days', query: `max(${lately('ktmb_wallet_refused_seconds')}) by (account) * 1000` },
+      ], 'One row for each account we have at KTMB, 1 = the main one. Read = how old the money is. Limit = below it the alarm comes. Refused = KTMB did not let us pay, because the wallet was empty.', 8),
       lines('Wallets', 'prefix:RM ', [[`max(${n('ktmb_wallet_ringgit')}) by (account)`, 'account {{account}}']], 'One line for each account.', { decimals: 2 }),
       bars('Logins', 'suffix: times', [[`label_map(${grew('ktmb_login', '7d', 'account, result')} > 0, "result", "ok", "worked", "refused", "refused", "failed", "no answer", "lost", "SESSION LOST")`, 'account {{account}}: {{result}}']], 'Last 7 days. "SESSION LOST" = KTMB has a session open that we do not know any more: the next login will be refused.'),
       stat('KTMB refused to pay', 'suffix: times', grew('ktmb_wallet_low', '7d'), 'How often the wallet was empty in the last 7 days. The sure sign, unlike the number above.', { w: 24, redFrom: 1 }),
@@ -272,7 +301,7 @@ export function render(uid: string) {
         datasource: ds,
         targets: p.queries.map(([expr, name], k) => ({
           refId: String.fromCharCode(65 + k), datasource: ds, expr,
-          ...(ds === LOGS ? { queryType: 'instant', maxLines: 200 } : { legendFormat: name || p.title, instant: Boolean(p.instant), range: !p.instant }),
+          ...(ds === LOGS ? { queryType: 'instant', maxLines: 200 } : { legendFormat: name || p.title, instant: Boolean(p.instant), range: !p.instant, ...(p.type === 'table' && { format: 'table' }) }),
         })),
       }),
       ...(p.unit && { fieldConfig: { defaults: { unit: p.unit, noValue: DATABASE.test(JSON.stringify(p.queries)) ? 'not collected here' : 'no number yet', ...fieldConfig.defaults }, overrides: fieldConfig.overrides } }),

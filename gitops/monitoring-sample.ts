@@ -32,13 +32,17 @@ export function samples(namespace: string): Sample[] {
   histogram('buy_seconds', 5, [1, 2, 3, 5, 7, 10, 15, 20, 30, 60, 120], 9);
   histogram('seat_age_at_buy_seconds', 5, [0.5, 1, 2, 5, 10, 20, 30, 60, 120, 300], 3);
   for (const [result, n] of [['bought', 4.5], ['sent_back', 0.4], ['duplicate_passenger', 0.1], ['ticket_missing', 0.05], ['failed_before_payment', 0.2], ['payment_unclear', 0.05], ['not_reported', 0.05], ['failed', 0.1]] as const) c('buy_result_total', n, { result });
-  c('ktmb_wallet_low', 0.05);
-  for (const [account, ringgit] of [['1', 412.5], ['2', 96.2]] as const) {
+  c('ktmb_wallet_low', 0.05, { account: '3' });
+  s('ktmb_wallet_refused_seconds', now - 26 * 3600, { account: '3' });
+  s('ktmb_wallet_bought_seconds', (h) => now - h * 3600 - 900, { account: '1' });
+  // 1 has its own limit, 2 and 4 only log in, 3 has no alarm, 5 has none of all this but buys
+  for (const [account, ringgit, limit, own] of [['1', 412.5, 500, 1], ['2', 96.2, 50, 0], ['3', 3.1, 0, 1], ['4', 61, 50, 0], ['5', 244, 50, 0]] as const) {
+    s('ktmb_wallet_limit_ringgit', limit, { account }); s('ktmb_wallet_limit_own', own, { account });
     s('ktmb_wallet_ringgit', (h) => ringgit + h * 9, { account });
     s('ktmb_wallet_read_seconds', (h) => now - h * 3600 - 900, { account });
     c('ktmb_login', 0.2, { account, result: 'ok' }); c('ktmb_login', 0.03, { account, result: 'refused' });
   }
-  s('ktmb_wallet_limit_ringgit', 50);
+  s('ktmb_wallet_bought_seconds', now - 3 * 86400, { account: '5' });
   c('payment_message_failed_total', 0.1);
   for (const [part, ms] of [['middle', 320], ['slowest_tenth', 900]] as const) s(`ktmb_answer_${part}_ms`, (h) => wave(h, ms));
   // files/alloy/collect.tpl.alloy

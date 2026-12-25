@@ -385,6 +385,14 @@ loki.process "counters" {
 			values = ["namespace"]
 		}
 
+		stage.json { // an older tin does not say which account
+			expressions = {account = ""}
+		}
+
+		stage.labels {
+			values = {account = ""}
+		}
+
 		stage.metrics {
 			metric.counter {
 				name              = "ktmb_wallet_low"
@@ -431,67 +439,6 @@ loki.process "counters" {
 		}
 	}
 
-	// ------------------------------------------------------------ the money in KTMB's wallets
-	// tin-buyer reads it after a purchase, never in between. The limit is not in git: it comes from the
-	// Secret `alarms` and is written next to the number, so that the alarm can compare the two.
-	stage.match {
-		selector = `{service="tin"} |~ "\"account\":\".*\"walletBalance\":[0-9]"`
-
-		stage.label_keep {
-			values = ["namespace"]
-		}
-
-		stage.json {
-			expressions = {walletBalance = "", account = ""}
-		}
-
-		stage.template {
-			source   = "read"
-			template = "{{ now | unixEpoch }}"
-		}
-
-		stage.template {
-			source   = "limit"
-			template = coalesce(sys.env("KTMB_WALLET_LIMIT"), "none")
-		}
-
-		stage.metrics {
-			metric.gauge {
-				name              = "ktmb_wallet_limit_ringgit"
-				prefix            = "snatcherseal_"
-				description       = "Under this a wallet counts as low"
-				source            = "limit"
-				action            = "set"
-				max_idle_duration = "168h"
-			}
-		}
-
-		stage.labels {
-			values = {account = ""}
-		}
-
-		stage.metrics {
-			metric.gauge {
-				name              = "ktmb_wallet_ringgit"
-				prefix            = "snatcherseal_"
-				description       = "Money in the wallet when tin-buyer read it last"
-				source            = "walletBalance"
-				action            = "set"
-				max_idle_duration = "168h"
-			}
-
-			metric.gauge {
-				name              = "ktmb_wallet_read_seconds"
-				prefix            = "snatcherseal_"
-				description       = "When it was read (unix time)"
-				source            = "read"
-				action            = "set"
-				max_idle_duration = "168h"
-			}
-		}
-	}
-
-
 	// ------------------------------------------------------------ messages of Airwallex that failed on our side (zinc-api)
 	stage.match {
 		selector = `{service="zinc"} |~ "POST \\S*/webhook 5[0-9][0-9] [0-9]+ms|Could not record Airwallex refund progress|carries no captured amount; not crediting"`
@@ -508,6 +455,142 @@ loki.process "counters" {
 				match_all         = true
 				action            = "inc"
 				max_idle_duration = "24h"
+			}
+		}
+	}
+}
+
+// ---------------------------------------------------------------- the money in KTMB's wallets, one line for each account
+// Its own reader of the same lines: a login that also tells the money is counted above AND read here.
+// tin reads the wallet at a login and after a purchase, never in between, and a quiet account logs in once in days.
+// 0 = KTMB said the wallet is empty; a line without the money = KTMB did not say it, then the last number stays.
+//
+// The limits are not in git, they come from the Secret `alarms`, KTMB_WALLET_LIMIT, all in one: "10,1=20,3=off"
+//   10     for every account, but it counts only for one that bought in the last 7 days (the alarm asks that)
+//   1=20   account 1 has a limit of its own, and it always counts
+//   3=off  no alarm for account 3
+// A piece that is not a number is passed over.
+// They are written next to the money, so a new limit holds from the account's next line on.
+loki.process "wallets" {
+	forward_to = []
+
+	stage.match {
+		selector = `{service="tin"} |= "\"message\":\"KTMB wallet is low: holding bookings"`
+
+		stage.label_keep {
+			values = ["namespace"]
+		}
+
+		stage.json {
+			expressions = {account = ""}
+		}
+
+		stage.labels {
+			values = {account = ""}
+		}
+
+		stage.template {
+			source   = "refused"
+			template = "{{ now | unixEpoch }}"
+		}
+
+		stage.metrics {
+			metric.gauge {
+				name              = "ktmb_wallet_refused_seconds"
+				prefix            = "snatcherseal_"
+				description       = "When KTMB last refused to pay from the wallet (unix time)"
+				source            = "refused"
+				action            = "set"
+				max_idle_duration = "720h"
+			}
+		}
+	}
+
+	stage.match {
+		selector = `{service="tin"} |= "\"account\":\"" |~ "\"walletBalance\":[0-9]"`
+
+		stage.label_keep {
+			values = ["namespace"]
+		}
+
+		stage.json {
+			expressions = {message = "", walletBalance = "", account = ""}
+		}
+
+		stage.template {
+			source   = "read"
+			template = "{{ now | unixEpoch }}"
+		}
+
+		stage.template { // the account's own limit; empty = it has none
+			source   = "own"
+			template = string.format(`{{ $own := "" }}{{ range splitList "," %q }}{{ $p := splitList "=" . }}{{ if and (eq (len $p) 2) (eq (trim (first $p)) $.account) }}{{ $v := trim (last $p) }}{{ if eq $v "off" }}{{ $own = "0" }}{{ else if regexMatch "^[0-9]+([.][0-9]+)?$" $v }}{{ $own = $v }}{{ end }}{{ end }}{{ end }}{{ $own }}`, coalesce(sys.env("KTMB_WALLET_LIMIT"), "none"))
+		}
+
+		stage.template { // else the one for every account; none = this number is not written
+			source   = "limit"
+			template = string.format(`{{ $limit := .own }}{{ if not $limit }}{{ $limit = "none" }}{{ range splitList "," %q }}{{ if regexMatch "^[0-9]+([.][0-9]+)?$" (trim .) }}{{ $limit = trim . }}{{ end }}{{ end }}{{ end }}{{ $limit }}`, coalesce(sys.env("KTMB_WALLET_LIMIT"), "none"))
+		}
+
+		stage.template {
+			source   = "has_own"
+			template = "{{ if .own }}1{{ else }}0{{ end }}"
+		}
+
+		stage.labels {
+			values = {account = ""}
+		}
+
+		stage.metrics {
+			metric.gauge {
+				name              = "ktmb_wallet_ringgit"
+				prefix            = "snatcherseal_"
+				description       = "Money in the wallet when tin read it last"
+				source            = "walletBalance"
+				action            = "set"
+				max_idle_duration = "720h"
+			}
+
+			metric.gauge {
+				name              = "ktmb_wallet_read_seconds"
+				prefix            = "snatcherseal_"
+				description       = "When it was read (unix time)"
+				source            = "read"
+				action            = "set"
+				max_idle_duration = "720h"
+			}
+
+			metric.gauge {
+				name              = "ktmb_wallet_limit_ringgit"
+				prefix            = "snatcherseal_"
+				description       = "Under this the wallet counts as low; 0 = switched off"
+				source            = "limit"
+				action            = "set"
+				max_idle_duration = "720h"
+			}
+
+			metric.gauge {
+				name              = "ktmb_wallet_limit_own"
+				prefix            = "snatcherseal_"
+				description       = "1 = the account has a limit of its own, 0 = the limit for every account"
+				source            = "has_own"
+				action            = "set"
+				max_idle_duration = "720h"
+			}
+		}
+
+		stage.match {
+			selector = `{namespace=~".+"} |= "\"message\":\"KTMB wallet read after the purchase\""`
+
+			stage.metrics {
+				metric.gauge {
+					name              = "ktmb_wallet_bought_seconds"
+					prefix            = "snatcherseal_"
+					description       = "When this account last bought (unix time)"
+					source            = "read"
+					action            = "set"
+					max_idle_duration = "720h"
+				}
 			}
 		}
 	}
