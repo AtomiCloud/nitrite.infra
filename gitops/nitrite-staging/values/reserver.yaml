@@ -3,10 +3,11 @@
 # To let it call KTMB, in this order (RUNBOOK "Two reservers"):
 #   1. tin-reserver must read the key: tin values reserver.engineKey "reserver:engine"
 #   2. enabled: true here; it starts, takes the accounts and only watches
-#   3. on STATE: SET reserver:engine off, every tin-reserver pod must log it, then SET reserver:engine rust. Back: SET reserver:engine go (one minute at most)
+#   3. on STATE: SET reserver:engine off, every tin-reserver pod must log it, then SET reserver:engine rust. Stop: SET reserver:engine off
 enabled: false
 image:
-  tag: v1.30.0 # first release with the image: set it together with enabled
+  tag: not-released-yet # v1.31.0 and older have no reserver. The chart refuses `enabled` with this
+ktmbUrl: "" # which KTMB it calls. The chart refuses `enabled` without it
 # loginKeys in the order of tin: ktmb.loginKey, then ktmb.moreAccounts (a Secret: RUNBOOK "Two reservers" compares them).
 # The place in the list decides where a login is read: the first one uses the plain keys ktmb:userData and ktmb:store.
 # In another order a pod holds the lease of one account and calls with the login of another. So add at the end only, never

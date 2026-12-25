@@ -31,7 +31,9 @@ caches: # host:port on this namespace
   state: tin-statecache:6379
   stream: zinc-streamcache:6379
   live: tin-livecache:6379
-ktmbUrl: https://shuttleonline-api.ktmb.com.my
+# No default: with `enabled` the chart refuses to render without it, so a forgotten setting stops and never calls the real
+# KTMB. The real one: https://shuttleonline-api.ktmb.com.my
+ktmbUrl: ""
 # tin's Secret; only the keys the template names reach the pod (no KTMB login)
 secret: tin
 # After a stop: no new call, the accounts go to the other pods at once, and an open call may still get its answer (30 s).

@@ -7,7 +7,7 @@
 #     scripts/set-image-tags --env staging (default) | --env prod.
 #   - tin stays MANUAL sync, as in prod.
 #   - nitrite-staging-quote (the internal quote service): STAGING ONLY, no prod twin yet.
-#   - nitrite-staging-reserver (the reserver in Rust, 0 pods until values/reserver.yaml says enabled): STAGING ONLY.
+#   - nitrite-staging-reserver (the reserver in Rust, 0 pods until values/reserver.yaml says enabled): STAGING ONLY, manual sync as tin.
 # environments.test.ts keeps this file in step with prod.
 ---
 apiVersion: argoproj.io/v1alpha1
@@ -364,12 +364,8 @@ spec:
   destination:
     server: https://kubernetes.default.svc
     namespace: nitrite-staging
-  # Reloader rolls the pods when Secret tin changes; Argo CD must not revert its annotation.
-  ignoreDifferences:
-    - group: apps
-      kind: Deployment
-      jqPathExpressions:
-        - .spec.template.metadata.annotations."reloader.stakater.com/last-reloaded-from"
+  # It drives real KTMB holds as tin does: NO automated sync, no selfHeal. A person presses Sync after reading the diff, and
+  # what a person sets on the Deployment stays (a test sets another address for KTMB: Argo CD must not put the real one back).
+  # Nothing restarts the pods when Secret tin changes (it has no label durian.cloud/reload): RUNBOOK "Two reservers".
   syncPolicy:
-    automated: { prune: true, selfHeal: true }
-    syncOptions: [RespectIgnoreDifferences=true]
+    syncOptions: [CreateNamespace=false]

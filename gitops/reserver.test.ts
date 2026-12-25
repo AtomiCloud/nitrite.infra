@@ -14,6 +14,7 @@ const render = (...set: string[]) => {
 };
 // not in the order of the alphabet: the chart must not sort them
 const two = ['accounts[0].loginKey=b', 'accounts[1].loginKey=a', 'several.maxPods=2', 'several.stopAfterWin=true'];
+const on = ['enabled=true', 'image.tag=v0.0.0', 'ktmbUrl=https://ktmb.invalid'];
 
 test('off, one pod at most, and a block of KTMB stops nothing by itself', () => {
   expect(values.enabled).toBe(false);
@@ -45,7 +46,7 @@ test.skipIf(!helm)('off = 0 pods and no HPA that could start one', () => {
 });
 
 test.skipIf(!helm)('on: the HPA alone decides how many, from 1 to the number of accounts', () => {
-  const { docs } = render('enabled=true', ...two);
+  const { docs } = render(...on, ...two);
   const [d, h] = ['Deployment', 'HorizontalPodAutoscaler'].map((k) => docs.find((x) => x.kind === k));
   expect(d.spec.replicas).toBeUndefined();
   expect([h.spec.minReplicas, h.spec.maxReplicas, h.spec.scaleTargetRef.name]).toEqual([1, 2, d.metadata.name]);
@@ -59,6 +60,8 @@ test.skipIf(!helm)('the values for several accounts belong together: a mix is re
     ['stopAfterWin', [...two, 'several.stopAfterWin=false']],
     ['stopAfterWin', [...two, 'several.stopAfterWin=false', 'several.maxPods=1']],
     ['minReplicas', [...two, 'autoscaling.minReplicas=3']],
+    ['ktmbUrl', ['enabled=true', 'image.tag=v0.0.0']],
+    ['image.tag', ['enabled=true', 'ktmbUrl=https://ktmb.invalid']],
     ['not from settings', ['settings.ATOMI_RESERVER__MAX_PODS=5']],
   ];
   for (const [why, set] of bad) {
@@ -75,7 +78,7 @@ test('stopAfterWin needs the buyer that says which holds it has', () => {
 });
 
 test.skipIf(!helm)('pod: 40 s to end, different servers, no root, and of Secret tin only what it needs', () => {
-  const spec = render('enabled=true', ...two).docs[0].spec.template.spec;
+  const spec = render(...on, ...two).docs[0].spec.template.spec;
   expect(spec.terminationGracePeriodSeconds).toBe(40);
   expect(spec.topologySpreadConstraints).toMatchObject([{ maxSkew: 1, minDomains: 2, topologyKey: 'kubernetes.io/hostname', whenUnsatisfiable: 'DoNotSchedule' }]);
   const [c] = spec.containers;

@@ -59,10 +59,10 @@ describe('Argo apps: staging mirrors prod', () => {
     expect(staging.find((a) => a.metadata.name === 'nitrite-staging-tin')!.spec.syncPolicy?.automated).toBeUndefined();
   });
 
-  test('staging-only apps: exactly the listed ones, auto-synced, none of them in prod', () => {
+  test('staging-only apps: exactly the listed ones, auto-synced (not the reserver: it holds real seats, as tin), none of them in prod', () => {
     expect(stagingAll.filter(isStagingOnly).map((a) => a.metadata.name)).toEqual(STAGING_ONLY.map((s) => `nitrite-staging-${s}`));
     for (const s of STAGING_ONLY) expect(prod.some((a) => a.metadata.name.endsWith(s))).toBe(false);
-    for (const a of stagingAll.filter(isStagingOnly)) expect(a.spec.syncPolicy?.automated).toEqual({ prune: true, selfHeal: true });
+    for (const a of stagingAll.filter(isStagingOnly)) expect({ app: a.metadata.name, automated: a.spec.syncPolicy?.automated }).toEqual({ app: a.metadata.name, automated: a.metadata.name === 'nitrite-staging-reserver' ? undefined : { prune: true, selfHeal: true } });
   });
 
   test('every app lands in its own namespace and reads its own overlay', () => {

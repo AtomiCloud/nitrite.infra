@@ -951,12 +951,22 @@ Only one of them calls KTMB. The key `reserver:engine` on STATE says which: no k
 helium-reserver, `off` = nobody. Both read it every second; the one that takes over waits 3 more seconds.
 helium-reserver has 0 pods until `gitops/nitrite-staging/values/reserver.yaml` says `enabled: true`.
 
-Switch over, in this order:
+Stop everything: `SET reserver:engine off`. No new call after 1 second (2 if STATE is silent); a Reserve that is already on its
+way ends by itself (60 seconds at most) and its seat still goes to the buyer. `go` is not a stop: tin-reserver calls then, if
+it has pods. Pods to 0: `enabled: false` and Sync.
+
+The app `nitrite-staging-reserver` has no automated sync, as tin: after every merge a person reads the diff and presses Sync.
+After a change of Secret `tin` restart it by hand, as tin: `scripts/ss kubectl -n nitrite-staging rollout restart deployment/helium-reserver`.
+
+Switch over, in this order. While tin-reserver has no pods (`ktmbLoginReplicas: 0`), set the key to `off` before it gets any:
+that switch starts loginer, enricher, poller and tin-reserver together.
 
 1. tin values: `reserver.engineKey: "reserver:engine"` (needs a tin that knows it). Without it tin-reserver goes on
    calling, whatever the key says. Check its log for `Reserver engine` after step 4.
-2. `values/reserver.yaml`: the image tag, every account by loginKey in the order of tin, `enabled: true`. The pod only
-   watches. The first account is `ktmb.loginKey` of tin (`login-session`). The others are what this prints, in the same
+2. Check that ghcr gives the new image to anybody (a new package starts private, and the cluster has no login):
+   `DOCKER_CONFIG=$(mktemp -d) docker manifest inspect ghcr.io/atomicloud/nitrite.helium/helium-reserver:<tag>`.
+   Then `values/reserver.yaml`: the image tag, `ktmbUrl`, every account by loginKey in the order of tin, `enabled: true`. The pod
+   only watches. The first account is `ktmb.loginKey` of tin (`login-session`). The others are what this prints, in the same
    order (names only, no mail, no password):
    `scripts/ss kubectl -n nitrite-staging get secret tin -o json | jq -r '.data["ATOMI_KTMB__MORE_ACCOUNTS"] // "W10=" | @base64d | fromjson | .[].loginKey'`
    Several accounts or pods need the block `several`: `stopAfterWin: true`, then `maxPods` up to the number of accounts.

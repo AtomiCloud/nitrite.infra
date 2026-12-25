@@ -2,6 +2,8 @@
 {{- $accounts := len .Values.accounts }}
 {{- if or (lt $max 1) (gt $max $accounts) }}{{ fail "several.maxPods must be from 1 to the number of accounts" }}{{ end }}
 {{- if and (or (gt $max 1) (gt $accounts 1)) (not .Values.several.stopAfterWin) }}{{ fail "several accounts or pods need several.stopAfterWin" }}{{ end }}
+{{- if and .Values.enabled (not .Values.ktmbUrl) }}{{ fail "ktmbUrl must be set: which KTMB shall it call?" }}{{ end }}
+{{- if and .Values.enabled (eq .Values.image.tag "not-released-yet") }}{{ fail "image.tag: set the first helium release that has the reserver" }}{{ end }}
 {{- if gt (int .Values.autoscaling.minReplicas) $max }}{{ fail "autoscaling.minReplicas is above several.maxPods" }}{{ end }}
 {{- range list "ACCOUNTS" "STOP_AFTER_WIN" "MAX_PODS" }}{{ if hasKey $.Values.settings (print "ATOMI_RESERVER__" .) }}{{ fail (print "ATOMI_RESERVER__" . " comes from accounts and several, not from settings") }}{{ end }}{{ end }}
 apiVersion: apps/v1
