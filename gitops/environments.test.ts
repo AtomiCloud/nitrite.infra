@@ -1081,7 +1081,6 @@ describe.skipIf(!R || !existsSync(join(R ?? '', 'staging')))('rendered envs', ()
       );
     const p = ids('prod');
     const s = ids('staging');
-    // helium-poller: the Rust poller, staging only
     // quote: the internal quote service (its app, its read-only DB role password, its private model store and the
     // retrain CronJobs), staging only
     expect([...s].filter((x) => !p.has(x)).sort()).toEqual([
@@ -1089,13 +1088,11 @@ describe.skipIf(!R || !existsSync(join(R ?? '', 'staging')))('rendered envs', ()
       'ConfigMap/quote-known-hosts',
       'CronJob/quote-retrain-nightly',
       'CronJob/quote-retrain-requests',
-      'Deployment/helium-poller',
       'Deployment/quote',
       'ExternalSecret/quote',
       'ExternalSecret/quote-deploy-key',
       'ExternalSecret/quote-maindb-role',
       'Job/quote-db-grant',
-      'PodDisruptionBudget/helium-poller',
       'Service/quote',
     ]);
     expect([...p].filter((x) => !s.has(x)).sort()).toEqual([

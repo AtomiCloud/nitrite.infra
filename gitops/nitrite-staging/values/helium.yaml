@@ -38,7 +38,7 @@ cronSettings: &appSettings
 # counts at once): tin's poller is off here and its engine stays `jobs`. The prefix keeps its messages away from the reserver.
 # gitops/environments.test.ts refuses a higher speed or more pods.
 poller:
-  enabled: true
+  enabled: false # the speed tests of 24 December are over
   serviceTree: { landscape: raichu }
   replicaCount: 4 # a server has 3 free CPUs, so the fourth pod brings the second server
   image: { tag: 139ebd-test-poller-matrix } # only for this test, never merged in nitrite.helium
