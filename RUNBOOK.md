@@ -757,11 +757,11 @@ Ask the person who made the refund whose money it was. **Do not guess from the s
 | several seats | B, once for every seat except the one you name in step 4 | the one seat left |
 | the guarantee fee | A | `NULL` |
 | seats and the fee | A and B | the one seat left |
-| a present, or what the bank took too much | nothing | `NULL` |
+| a present, or what the bank took too much (its own entry, "the bank FAILED the refund ...", stays in the list for ever: only OUR refund ends it) | nothing | `NULL` |
 
 **2. Close what this refund already paid.** Without this, zinc pays that part a second time. A line closes the WHOLE debt (the whole
 fee, a seat's whole refund), so only when all of it was paid. Only a part was paid: refund the rest on the bank's page too, wait until
-that one is finished as well, then do steps 2 to 4 for both refunds.
+that one is finished as well, then do step 2 ONCE and step 4 once for each of the two refunds.
 
 ```sql
 BEGIN;
