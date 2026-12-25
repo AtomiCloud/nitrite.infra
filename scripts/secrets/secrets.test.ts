@@ -730,7 +730,7 @@ describe('pre-push hook', () => {
     } finally {
       rmSync(base, { recursive: true, force: true });
     }
-  });
+  }, 60_000); // copies the whole repo: 2 to 6 s on a GitHub machine since the charts are in git
 });
 
 describe('namespaces with an underscore (ktmb_prod, owner !A98)', () => {
