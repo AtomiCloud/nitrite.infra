@@ -1,0 +1,21 @@
+apiVersion: v2
+appVersion: v1.6.0
+dependencies:
+- alias: maincache
+  name: dragonfly
+  repository: oci://ghcr.io/dragonflydb/dragonfly/helm
+  version: v1.34.1
+- alias: bromine
+  condition: bromine.enable
+  name: sulfoxide-bromine
+  repository: oci://ghcr.io/atomicloud/sulfoxide.bromine
+  version: 1.8.0
+- alias: maindb
+  condition: maindb.enable
+  name: postgresql
+  repository: oci://registry-1.docker.io/bitnamicharts
+  version: 15.5.16
+description: Helm Chart to deploy Logto as Auth System
+name: aldehyde-lithium
+type: application
+version: v1.6.0
