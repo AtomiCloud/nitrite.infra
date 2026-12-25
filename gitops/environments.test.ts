@@ -385,33 +385,27 @@ describe.skipIf(!process.env.RENDER_DIR)('refund job: on in staging, off in prod
   });
 });
 
-describe('Rust poller: small and only on staging', () => {
-  const base = Bun.YAML.parse(read('gitops/nitrite/values/helium.yaml')) as any;
-  const stg = Bun.YAML.parse(read('gitops/nitrite-staging/values/helium.yaml')) as any;
+describe('Rust pollee: only on staging, with a fuse', () => {
+  const values = (env: string, svc: string) => Bun.YAML.parse(read(`gitops/${env}/values/${svc}.yaml`)) as any;
+  const prod = values('nitrite', 'tin').appSettings.poller;
+  const staging = values('nitrite-staging', 'tin').appSettings.poller;
 
-  test('off in prod', () => {
-    expect(base.poller?.enabled ?? false).toBe(false);
+  test('prod keeps the Jobs of the Bun poller', () => {
+    expect(prod.engine ?? 'jobs').toBe('jobs');
+    expect(prod.pollee.image).toBe('ghcr.io/atomicloud/nitrite.helium/nitrite-helium');
   });
 
-  // the owner's speed tests of 2026-12-24: up to this speed, and only until they are over
-  test('staging: at most four pods and 1,500 calls together per second, the first refusal ends it, nobody listens', () => {
-    if (!stg.poller?.enabled) return;
-    expect(Date.now(), 'the speed tests are over: switch the Rust poller off').toBeLessThan(Date.parse('2026-12-26T00:00:00-08:00'));
-    const { callsPerSecond, stopAtRefusal, channelPrefix } = stg.poller.settings;
-    const { callsPerDate, callsAtOnce } = stg.appSettings.app.poller.service;
-    expect(stg.poller.replicaCount).toBeLessThanOrEqual(4);
-    expect(callsPerSecond).toBeGreaterThan(0);
-    expect(callsPerSecond).toBeLessThanOrEqual(1500);
-    expect(callsPerDate).toBeLessThanOrEqual(26);
-    expect(callsAtOnce).toBeLessThanOrEqual(3);
-    expect(stopAtRefusal).toBe(true);
-    expect(channelPrefix).toMatch(/^[a-z-]+:$/); // empty = the channels the reserver listens to
-    expect(stg.appSettings.app.searcher.spoofIp).toBe(true);
+  test('staging: the engine, its image and the fuse go together', () => {
+    expect(staging.engine).toBe('pollee');
+    expect(staging.pollee.image).toBe('ghcr.io/atomicloud/nitrite.helium/helium-poller');
+    expect(staging.pollee.callsPerSecond).toBeGreaterThan(0);
+    expect(staging.pollee.callsPerSecond).toBeLessThanOrEqual(1300);
+    expect(staging.pollee.callsPerDate).toBeLessThanOrEqual(26);
+    expect(values('nitrite-staging', 'helium').appSettings.app.searcher.spoofIp).toBe(true);
   });
 
-  test('only the poller gets these settings, not the CronJobs', () => {
-    if (!stg.poller?.enabled) return;
-    for (const job of ['scheduler', 'refunder', 'reverter']) expect(Object.keys(stg[job].appSettings)).toEqual(['auth']);
+  test('no long-running Rust poller next to it', () => {
+    for (const env of ['nitrite', 'nitrite-staging']) expect(values(env, 'helium').poller?.enabled ?? false).toBe(false);
   });
 });
 

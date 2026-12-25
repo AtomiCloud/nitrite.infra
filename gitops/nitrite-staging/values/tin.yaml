@@ -47,13 +47,19 @@ appSettings: &appSettings
     callPauseMs: 250
     callSeconds: 10
   poller:
-    # KTMB shows a copy of its list that is up to 2.7 s old, so more polls help little: two sets at 50 ms are ~25 looks a
-    # second per near date; three times as many would see a seat only ~30 ms sooner. Far dates: lightDelay (2 s).
-    # Staging first; prod: base default 10.
-    fullDelay: 50
+    # Owner, 2026-12-24: poller -> pollee, and the pollee is helium's Rust poller. Every minute tin starts one Job that
+    # lives 125 s, so two always overlap; each watches every date of tin's list in LIVE Redis: near dates with one open
+    # question, far dates (lightDelay) every 2 s. Staging first; prod: base defaults engine jobs, fullDelay 10.
+    engine: pollee
+    fullDelay: 10
     pollee:
       namespace: nitrite-staging
+      image: ghcr.io/atomicloud/nitrite.helium/helium-poller # base: the Bun poller
       version: v1.25.1 # image-tag:helium (must equal values/helium.yaml image.tag)
+      # Both for all pollees together. A fuse against a bug, not a speed limit; when KTMB says "too many calls" the
+      # pollees pause and go on at half speed.
+      callsPerSecond: 1300
+      callsPerDate: 26 # so that 25 really arrive
 
 cdc:
   image: *image
