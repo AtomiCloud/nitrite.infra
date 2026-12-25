@@ -842,8 +842,8 @@ the publish step's appVersion rewrite; proven to render identical to the publish
 3. `scripts/tf cluster output -json generated_ssh_public_keys`: register each PUBLIC half as a **READ-ONLY deploy key** (never "allow write") on its own repo:
    `argocd/REPO_KEY` → AtomiCloud/nitrite.infra, `argocd/REPO_KEY_ZINC` → AtomiCloud/nitrite.zinc. (A repo admin does this; the repos are still public.)
    **Then compare, do not trust "Successful" alone** (while a repo is public, a key put on the wrong repo may pass too and fail only after the switch): `gh api repos/AtomiCloud/nitrite.infra/keys` and
-   `gh api repos/AtomiCloud/nitrite.zinc/keys` must each list EXACTLY ONE key whose `key` text equals terraform's public half of its own repo (`generated_ssh_public_keys`: `argocd/REPO_KEY` for infra, `argocd/REPO_KEY_ZINC` for zinc) with `read_only: true`,
-   and neither key may appear on the other repo. Stop on any difference.
+   `gh api repos/AtomiCloud/nitrite.zinc/keys` must list: **infra 1 key** (Argo's `argocd/REPO_KEY`), **zinc 2 keys** (Argo's `argocd/REPO_KEY_ZINC` and the CI key titled "infra CI read (gitops check)", see "CI key for zinc"; before that key exists, 1). ALL `read_only: true`, and each Argo key's `key` text equals terraform's public half of its own repo (`generated_ssh_public_keys`),
+   and neither Argo key may appear on the other repo. Stop on any difference.
 4. Two halves. **(a)** `scripts/tf platform apply -target='kubernetes_secret_v1.argocd_repo'`: **2 to add, 1 to change** (the 2 Secrets `argocd-key-infra`, `argocd-key-zinc` are added; `-target` also takes what the Secret depends on, so Argo CD's own
    install (`helm_release.argocd`) changes already here: the 4 old repository Secrets of its values go; I rendered the chart both ways: nothing else differs, Argo CD does not restart). Anything else: stop.
    Check in Argo CD, Settings > Repositories: both ssh addresses appear as **Successful**, and the comparison of step 3 holds. Stop until both are.
@@ -865,16 +865,17 @@ A THIRD key pair: read-only, registered on **nitrite.zinc only**, used by one st
 a file of mode 600 under `RUNNER_TEMP`, `GIT_SSH_COMMAND` with `IdentitiesOnly=yes` and the pinned github.com host key, removed when the step ends, never printed; before the render it asks GitHub who the key is ("Hi AtomiCloud/nitrite.zinc!") and fails on any other answer, and the render has no https way back (`RENDER_SSH_ONLY=1`).
 The tests step after it downloads nothing (it reads the clone the render made, `.render/.charts`). Never `pull_request_target`. (`gitops/ci-zinc-key.test.ts` checks all of it.)
 
-**Make it** (a repo admin; on this machine, nothing is typed into chat):
+**Make it** (a repo admin; on this machine, nothing is typed into chat). **Order inside: the deploy key on zinc FIRST, check the list, THEN the secret.** Deploy keys may still be off for the organisation (step 0): a refused key must stop here, because a secret without a working key makes `gitops` red on every PR once this branch is on main, production's too.
 ```
 umask 077; d="$(mktemp -d)"; chmod 700 "$d"
 ssh-keygen -t ed25519 -N "" -C "nitrite.infra CI: read nitrite.zinc" -f "$d/k"
-gh secret set ZINC_READ_KEY -R AtomiCloud/nitrite.infra < "$d/k"                      # from the file, by stdin
-gh repo deploy-key add "$d/k.pub" -R AtomiCloud/nitrite.zinc -t "infra CI read (gitops check)"   # NO --allow-write
+gh repo deploy-key add "$d/k.pub" -R AtomiCloud/nitrite.zinc -t "infra CI read (gitops check)"   # NO --allow-write; stop here if refused
+gh repo deploy-key list -R AtomiCloud/nitrite.zinc     # the new key is there, read-only (zinc: Argo's key + this one)
+gh secret set ZINC_READ_KEY -R AtomiCloud/nitrite.infra < "$d/k"                      # only now; from the file, by stdin
 shred -u "$d/k" "$d/k.pub"; rmdir "$d"
 ```
-Check: `gh repo deploy-key list -R AtomiCloud/nitrite.zinc` shows it with read-only; `gh secret list -R AtomiCloud/nitrite.infra` shows `ZINC_READ_KEY`. The deploy-keys switch of the organisation must be ON (step 0).
-**Renew:** make a new pair as above, THEN `gh repo deploy-key delete <old id> -R AtomiCloud/nitrite.zinc` (the id is in the list), then re-run the check. **Take away:** `gh secret delete ZINC_READ_KEY -R AtomiCloud/nitrite.infra` and `gh repo deploy-key delete <id> -R AtomiCloud/nitrite.zinc`; the check then reads zinc without a login again (works only while zinc is public).
+Check: `gh secret list -R AtomiCloud/nitrite.infra` shows `ZINC_READ_KEY`. The deploy-keys switch of the organisation must be ON (step 0).
+**Renew:** make a new pair as above (deploy key first, list, then the secret), THEN `gh repo deploy-key delete <old id> -R AtomiCloud/nitrite.zinc` (the id is in the list), then re-run the check. **Take away:** `gh secret delete ZINC_READ_KEY -R AtomiCloud/nitrite.infra` and `gh repo deploy-key delete <id> -R AtomiCloud/nitrite.zinc`; the check then reads zinc without a login again (works only while zinc is public).
 **Proof before zinc goes private:** open a pull request of this repo (same repo, so it has the secret); in the log of "Render both environments" the line `zinc read key: authenticated by ssh as the deploy key of AtomiCloud/nitrite.zinc` must show and the render must be green; a missing or wrong key makes the step fail, it never falls back to the public address.
 8. Dev (branch `ets`) **cannot be rebased first**: main has `gitops/charts/aldehyde-lithium` only AFTER this branch is merged, and `ets` has no such directory today. So, BEFORE the merge (step 5):
    put `gitops/charts/aldehyde-lithium` from this branch on `ets` and push; rebase `ets` on main later as usual (a trial merge of `ets` with this branch has no conflict). Without it, after the merge dev's sign-in Application shows an

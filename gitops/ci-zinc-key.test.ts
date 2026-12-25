@@ -40,6 +40,19 @@ describe('the zinc read key in the GitHub workflow', () => {
     expect(run).toMatch(/github\.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl/);
     expect(run).toMatch(/trap 'rm -f [^']*' EXIT/);
   });
+  test('the key is gone from the environment before bun runs, and the actions before the key step are pinned to a full sha', () => {
+    const run: string = steps('gitops').find((s) => s.name === STEP).run;
+    expect(run.indexOf('unset ZINC_READ_KEY')).toBeGreaterThan(run.indexOf('GIT_SSH_COMMAND='));
+    expect(run.indexOf('unset ZINC_READ_KEY')).toBeLessThan(run.indexOf('bun scripts/render-envs.ts'));
+    const list = steps('gitops');
+    for (const s of list.slice(0, list.findIndex((x) => x.name === STEP))) if (s.uses) expect(s.uses, s.uses).toMatch(/^[\w.-]+\/[\w.-]+@[0-9a-f]{40}$/);
+  });
+  test('nothing in the workflow uploads or caches files: infra is PUBLIC and .render/.charts holds zinc\'s whole source after the render', () => {
+    const uses = Object.values<any>(wf.jobs).flatMap((j) => j.steps.map((s: any) => String(s.uses ?? '')));
+    for (const u of uses) expect(u).not.toMatch(/upload-artifact|actions\/cache|upload-pages|cache-save|release/i);
+    expect(file.replace(/#[^\n]*/g, '')).not.toMatch(/upload-artifact|actions\/cache|gh release|gh run upload|curl[^\n]*(-T|--upload-file|-F)/);
+    for (const j of Object.values<any>(wf.jobs)) for (const s of j.steps) if (s.with) expect(Object.keys(s.with)).not.toContain('cache');
+  });
   test('the test step downloads nothing: no git clone, no key, no token in any step after the render', () => {
     const list = steps('gitops');
     const after = list.slice(list.findIndex((s) => s.name === STEP) + 1);
@@ -69,7 +82,8 @@ describe('the zinc read key in the GitHub workflow', () => {
     expect(readFileSync(join(r.t, 'key-mode'), 'utf8').trim()).toBe('600');
     expect(readFileSync(join(r.t, 'key-copy'), 'utf8')).toBe('FAKE-KEY-BODY\n');
     expect(readFileSync(join(r.t, 'ssh-args'), 'utf8')).toContain('IdentitiesOnly=yes');
-    const [gsc, only] = readFileSync(join(r.t, 'bun-env'), 'utf8').split('|');
+    const [gsc, only, leaked] = readFileSync(join(r.t, 'bun-env'), 'utf8').trim().split('|');
+    expect(leaked ?? '').toBe(''); // bun (and helm, kubectl under it) get no ZINC_READ_KEY
     expect(gsc).toContain('IdentitiesOnly=yes');
     expect(only).toBe('1');
     expect(r.out).toContain('authenticated by ssh as the deploy key of AtomiCloud/nitrite.zinc');
