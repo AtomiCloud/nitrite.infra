@@ -78,6 +78,8 @@ describe('Argo CD reads the private repos with a key', () => {
   });
 
   test('a render reads the ssh addresses over https, with the token in the git config (never on the command line)', () => {
+    expect(cloneEnv({ PATH: 'p', SSH_AUTH_SOCK: '/s' }).GIT_CONFIG_COUNT).toBe('0'); // an ssh identity: the ssh address is used as it is
+    expect(cloneEnv({ PATH: 'p', SSH_AUTH_SOCK: '/s', GH_TOKEN: 'x' }).GIT_CONFIG_COUNT).toBe('2'); // a token wins
     const anon = cloneEnv({ PATH: 'p' });
     expect(anon.GIT_CONFIG_COUNT).toBe('1');
     expect([anon.GIT_CONFIG_KEY_0, anon.GIT_CONFIG_VALUE_0]).toEqual(['url.https://github.com/.insteadOf', 'git@github.com:']);

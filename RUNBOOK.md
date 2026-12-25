@@ -210,6 +210,8 @@ scripts/set-image-tags --env prod zinc=<tag> tin=<tag> helium=<tag> argon=<tag>
 git commit -am "prod: pin image tags"       # by PR
 ```
 
+Pinning `tin`, `helium` or `lithium=<vX.Y.Z>` also **vendors that chart version** into `gitops/charts/` and points the Application at it, and removes unused copies
+(RUNBOOK "Make the repos private"; commit the new directory with the pin). A build that was never published: `VENDOR_TIN_CHECKOUT=<checkout> scripts/set-image-tags tin=<sha6-branch>`.
 In prod, `zinc=<X.Y.Z>` moves the image **and** zinc's chart with its settings (git tag `vX.Y.Z` of nitrite.zinc).
 Staging reads the chart from nitrite.zinc's `main`, so a zinc settings change shows up there first.
 **Undo a prod zinc update with `git revert`** of the pin commit, not by setting an old version: that would also take
@@ -814,49 +816,54 @@ back for that sum, everybody else gets theirs. Look at step 1 and the bank's pag
   bank's page. The entry stays in the list and the customer's account can't be deleted; nothing closes it.
 
 ### Make the repos private: Argo CD reads them with read-only keys (ONE order for the day)
-**What changes.** Argo CD reads four repos by ssh with one read-only deploy key EACH (a GitHub deploy key belongs to one repo): this infra repo
-(`argocd/REPO_KEY`), zinc (`..._ZINC`), tin (`..._TIN`), helium (`..._HELIUM`). Argon is not read by Argo CD (its chart is in this repo: no key). tin and
-helium charts are read from the repo by git path at the release tag `v<image tag>` (like zinc's prod chart), not from a published package; the sign-in
-chart (lithium) is a checked copy in `gitops/charts/aldehyde-lithium/<version>` (`scripts/vendor-lithium`). Argo CD starts BEFORE the secrets operator, so the keys
-do not come through ExternalSecrets: `terraform/cluster` makes the 4 ed25519 keys (SSM `/nitrite/raichu/argocd/REPO_KEY*`, SOPS `argocd.repo_key*`),
-`terraform/platform` reads them and creates the Secrets `argocd-repo-nitrite-{infra,zinc,tin,helium}` (label `argocd.argoproj.io/secret-type=repository`).
-GitHub's host keys are Argo CD's own (`argocd-ssh-known-hosts-cm`; `argocd-values.yaml` does not override them).
+**What changes.** Argo CD reads TWO repos by ssh, each with its own read-only deploy key (a GitHub deploy key belongs to one repo): this infra repo
+(`argocd/REPO_KEY`) and zinc (`argocd/REPO_KEY_ZINC`, for its chart at the prod release tag). Nothing else is read from a service repo: the deploy
+charts of **tin, helium and the sign-in chart (lithium) are copies inside this repo** (`gitops/charts/nitrite-tin|nitrite-helium|aldehyde-lithium/<version>`),
+built with their dependencies CLEAN and listed in `CHECKSUMS` (`scripts/vendor-chart`). Why copies, not git paths: Argo CD (v3.6) runs `helm template` and builds a
+dependency only when it is MISSING, so a `charts/*.tgz` committed in the service repo is used as it is; tin commits stale ones (26 lines of settings behind at v1.66.0 and
+v1.76.0, e.g. `featureQueueName`, `slotAware`, `walletCheck*`) and could not be changed. Argon is not read by Argo CD. Argo CD starts BEFORE the secrets operator, so the keys do not
+come through ExternalSecrets: `terraform/cluster` makes the 2 ed25519 keys (SSM `/nitrite/raichu/argocd/REPO_KEY*`, SOPS `argocd.repo_key*`), `terraform/platform` reads them and creates
+the Secrets `argocd-repo-nitrite-infra` and `argocd-repo-nitrite-zinc` (label `argocd.argoproj.io/secret-type=repository`). GitHub's host keys are Argo CD's own.
 
-**The order** (every step is checked before the next; nothing here changes the cluster before step 4):
-1. *Images (independent, may be done any day before):* `scripts/tf registry apply` (RUNBOOK "Image store (ECR)"; first plan 29 add). Not needed for this order.
-2. `scripts/tf cluster apply -var allow_new_generated_secrets=true`: first plan **8 to add** (4 `tls_private_key`, 4 SSM parameters), 0 change, 0 destroy. Then
-   `bun scripts/secrets/writeback.ts` and commit `secrets/derived.sops.yaml` (the 4 new keys).
+**Pinning a version moves its chart by itself.** `scripts/set-image-tags [--env ...] tin=<tag> helium=<tag> lithium=<vX.Y.Z>` vendors that chart version (the published package;
+for a build that was never published `VENDOR_TIN_CHECKOUT=<checkout of nitrite.tin>` builds it from the commit), points the env's Application at the new directory and removes every
+copy no Application names (`scripts/vendor-chart --prune`). A release X.Y.Z gives chart X.Y.Z; any other tag <t> gives `0.0.0-<t>`. Once the packages are deleted use the checkout form
+for every pin: `scripts/vendor-chart <tin|helium|lithium> <version> --from-git <checkout> <tag-or-commit>` (git object, committed charts/ thrown away, dependencies built clean, packaged with
+the publish step's appVersion rewrite; proven to render identical to the published chart for all 6 pinned versions: tin 1.66.0/1.76.0, helium 1.22.1/1.29.0, lithium v1.6.0/v1.9.0).
+`scripts/vendor-chart --check` (offline) re-checks every checksum; CI runs the same test.
+
+**The order** (every step is checked before the next; nothing changes the cluster before step 4):
+1. *Images (independent, any day before):* `scripts/tf registry apply` (RUNBOOK "Image store (ECR)"; first plan 29 add). Not needed for this order.
+2. `scripts/tf cluster apply -var allow_new_generated_secrets=true`: first plan **4 to add** (2 `tls_private_key`, 2 SSM parameters), 0 change, 0 destroy. Then
+   `bun scripts/secrets/writeback.ts` and commit `secrets/derived.sops.yaml` (the 2 new keys).
 3. `scripts/tf cluster output -json generated_ssh_public_keys`: register each PUBLIC half as a **READ-ONLY deploy key** (never "allow write") on its own repo:
-   `argocd/REPO_KEY` → AtomiCloud/nitrite.infra, `..._ZINC` → nitrite.zinc, `..._TIN` → nitrite.tin, `..._HELIUM` → nitrite.helium. (Repo admin does this; the repos are still public.)
-4. `scripts/tf platform apply`: **4 to add** (the 4 Secrets), nothing else (the helm releases stay as they are). Check in Argo CD, Settings > Repositories: four ssh addresses
-   appear as **Successful** (Argo tests the key at once). If one says Failed: the key is not on that repo yet, or on the wrong repo. Stop here until all four are Successful.
-5. Merge the branch with the address changes (infra address in every Application, zinc address, tin and helium by git path, lithium copy). Argo CD re-reads everything:
-   **expected: every Application Synced + Healthy, and no pod restarts.** The only rendered difference is the labels `helm.sh/chart`, `atomi.cloud/chart` and
-   `app.kubernetes.io/version` of helium's ConfigMaps and CronJobs (the version label now says `1.16.0`, the chart's own number; **the image tag is the truth**, not that
-   label; helium's repo is not changed). Check: `argocd app list` all Synced/Healthy, no pod younger than the merge in nitrite / nitrite-staging.
-6. Only now make the repos private on GitHub: infra, zinc, tin, helium (and argon, aldehyde.lithium, logto, silicon: nothing in Argo CD reads them). Then in Argo CD hard-refresh
-   every Application: still Synced (they now only work through the keys). Check the repos list again: four Successful.
-7. CI and laptops: `scripts/render-envs.ts` clones zinc, tin and helium for the render (over https; ssh addresses are rewritten). A private repo needs a token that can read them:
-   `RENDER_GITHUB_TOKEN` (or `GH_TOKEN`/`GITHUB_TOKEN`). The default token of GitHub Actions in THIS repo cannot read other private repos: the `gitops` CI job needs a read-only token secret (not made
-   here). Without it the render step fails with "a private repo needs RENDER_GITHUB_TOKEN".
-8. Dev (branch `ets`): rebase `ets` on main BEFORE step 5 (dev's lithium chart is read from `ets` at `gitops/charts/aldehyde-lithium/v1.6.0`; until then dev's lithium Application shows a
-   ComparisonError, nothing else). The dev Applications use the same four keys.
-9. New cluster (`scripts/up`): after step 2 (cluster) register the 4 public halves (step 3), THEN step 4 (platform). Before the keys are on GitHub the root Application shows a ComparisonError and retries by itself.
+   `argocd/REPO_KEY` → AtomiCloud/nitrite.infra, `argocd/REPO_KEY_ZINC` → AtomiCloud/nitrite.zinc. (A repo admin does this; the repos are still public.)
+4. `scripts/tf platform apply`: **2 to add** (the 2 Secrets), nothing else. Check in Argo CD, Settings > Repositories: both ssh addresses appear as **Successful**. Stop until both are.
+5. Merge the branch (every address ssh; tin, helium and lithium from the copies). Argo CD re-reads everything: **expected: every Application Synced + Healthy, no pod restarts, and no
+   rendered difference at all** (0 lines for prod, staging, monitoring; helium's labels too: the copies are the published charts). Check: `argocd app list`.
+6. Only now make the repos private on GitHub (infra, zinc, tin, helium, argon, aldehyde.lithium, logto, silicon; Argo CD reads only infra and zinc). Hard-refresh every Application: still
+   Synced (they now work only through the keys). Repositories: two Successful.
+7. CI: the `gitops` job renders every Application and clones only zinc (its prod chart). It uses **the zinc read key as an Actions secret**, not a personal token: add the PRIVATE half of
+   `argocd/REPO_KEY_ZINC` (read it from SSM `/nitrite/raichu/argocd/REPO_KEY_ZINC`) as the secret `ZINC_READ_KEY` of THIS repo, and in the `gitops` job
+   before the render add `- uses: webfactory/ssh-agent@v0.9.0` with `ssh-private-key: ${{ secrets.ZINC_READ_KEY }}` (the render then clones `git@github.com:AtomiCloud/nitrite.zinc.git` by ssh as it is, no rewrite).
+   **Not created here:** neither the secret nor the workflow line; until they are, the job's zinc clone fails with "a private repo needs an ssh key in an agent". A laptop without that key can use
+   `RENDER_GITHUB_TOKEN` / `GH_TOKEN` (read access to zinc) instead.
+8. Dev (branch `ets`): rebase `ets` on main BEFORE step 5 (dev's lithium chart is read from `ets` at `gitops/charts/aldehyde-lithium/v1.6.0`; until then dev's lithium Application shows a ComparisonError,
+   nothing else). Dev uses the same two keys.
+9. New cluster (`scripts/up`): after step 2 (cluster) register the 2 public halves (step 3), THEN step 4 (platform). Before the keys are on GitHub the root Application shows a ComparisonError and retries by itself.
 
 **The way back (each step undoes alone):**
-- Repos made private by mistake / anything fails after step 6: make the repo **public again** on GitHub; Argo CD keeps working (ssh with a key still works on a public repo, and no anonymous path was removed).
-- Address change (step 5) wrong: revert the merge commit(s) (https addresses, OCI charts for tin/helium/lithium come back; the published packages must still exist: do NOT delete them before step 5 has been stable for a week).
+- Repos made private by mistake / anything fails after step 6: make the repo **public again**; Argo CD keeps working (ssh with a key also works on a public repo).
+- Address change (step 5) wrong: revert the merge commit(s). That brings back OCI charts for tin, helium and lithium, so the published packages must still exist: do NOT delete them before step 5 has been stable for a week.
 - A key is wrong: rotate it (`TF_VAR_rotate_generated_secrets='["argocd/REPO_KEY_ZINC"]'` as in "Add a generated key"; the keys have `prevent_destroy`), swap the deploy key on GitHub, `scripts/tf platform apply`.
 - Nothing in steps 2-4 is destructive: the Secrets and SSM keys can stay unused.
 
-**What still reads anonymously after this** (public on purpose; if one of these goes private it needs its own key or a copy): Argo CD's third-party charts
-(cloudnative-pg, external-secrets, jetstack, stakater, metrics-server, external-dns, grafana, dragonfly-operator); `ghcr.io/atomicloud/sulfoxide.bromine` (an AtomiCloud package: a dependency of the zinc, tin and
-lithium charts; stays public, or vendor it); `ghcr.io/dragonflydb/dragonfly/helm` and Docker Hub `bitnamicharts` (dependencies of lithium); the **images** the pods pull
-(`ghcr.io/atomicloud/nitrite.*`): until the ECR switch (RUNBOOK "Image store (ECR)") they must stay public; the `nix-registry` flake input of the service repos.
-The packages `ghcr.io/atomicloud/nitrite.tin/root-chart`, `nitrite.helium/root-chart` and `aldehyde.lithium` are NOT read by anything here any more and may be deleted after step 5 has been stable.
-Where to get a lithium chart once its package is gone: `scripts/vendor-lithium vX.Y.Z --from-git <checkout of AtomiCloud/aldehyde.lithium at that tag>` (builds it from the repo: renders identical to the published one).
-**Not proven:** (a) that Argo CD's repo-server replaces tin's committed `charts/*.tgz` with a fresh `helm dependency build` (the render does; tin's own committed archives are 26 lines behind): after step 5
-compare tin's ConfigMap in the cluster with the render (`featureQueueName` must be there); (b) that a deploy key works for a private repo's chart clone from Argo's repo-server (standard, but the first sync after step 6 is the proof).
+**What still reads anonymously after this** (public on purpose; if one goes private it needs its own key or a copy): Argo CD's third-party charts (cloudnative-pg, external-secrets, jetstack, stakater,
+metrics-server, external-dns, grafana, dragonfly-operator); `ghcr.io/atomicloud/sulfoxide.bromine` (an AtomiCloud package: a dependency of the zinc chart; zinc's prod chart is read by git path and Argo builds it,
+so this package must stay public; the copies of tin and lithium already contain it); `ghcr.io/dragonflydb/dragonfly/helm` (zinc's dependency); the **images** the pods pull (`ghcr.io/atomicloud/nitrite.*`):
+until the ECR switch (RUNBOOK "Image store (ECR)") they stay public; the `nix-registry` flake input of the service repos. The packages `ghcr.io/atomicloud/nitrite.tin/root-chart`, `nitrite.helium/root-chart`
+and `aldehyde.lithium` are NOT read by anything here any more and may be deleted after step 5 has been stable (they remain the first source of `scripts/vendor-chart`; after that use `--from-git`).
+**Not proven:** (a) that a deploy key clones a private repo's chart from Argo's repo-server (standard; the first sync after step 6 is the proof); (b) the first real zinc pin after the packages are gone, built with `--from-git` (tested only against the published copies).
 
 ### Add a generated key (e.g. zinc `Pii:ReferenceKey`, zinc PR 36)
 

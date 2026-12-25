@@ -76,13 +76,15 @@ function pruneDisabledRemoteDeps(chart: string, valueFiles: string[]): string[] 
 }
 
 /**
- * Environment for `git clone` of a chart repo. Argo CD reads the repos with ssh addresses and a deploy key; a render (a laptop without
- * that key, CI) reads them over https instead: the address is rewritten, and a token (RENDER_GITHUB_TOKEN, GH_TOKEN or GITHUB_TOKEN)
- * is sent as a header (never on the command line) when one is set. Public repos need no token; private repos need one that can read them.
+ * Environment for `git clone` of the one chart repo still cloned (zinc). Argo CD reads it with an ssh address and a deploy key. A render with
+ * an ssh identity (CI with the zinc read key loaded into an ssh agent: SSH_AUTH_SOCK or GIT_SSH_COMMAND) clones by that ssh address as it is.
+ * Without one (this laptop) the address is rewritten to https, and a token (RENDER_GITHUB_TOKEN, GH_TOKEN or GITHUB_TOKEN) is sent as a
+ * header (never on the command line) when one is set. A public repo needs no token; a private repo needs a key or a token that can read it.
  */
 export function cloneEnv(env: Record<string, string | undefined> = process.env): Record<string, string> {
   const token = env.RENDER_GITHUB_TOKEN || env.GH_TOKEN || env.GITHUB_TOKEN;
-  const cfg: [string, string][] = [['url.https://github.com/.insteadOf', 'git@github.com:']];
+  const ssh = !token && !!(env.SSH_AUTH_SOCK || env.GIT_SSH_COMMAND);
+  const cfg: [string, string][] = ssh ? [] : [['url.https://github.com/.insteadOf', 'git@github.com:']];
   if (token) cfg.push(['http.https://github.com/.extraheader', `AUTHORIZATION: basic ${Buffer.from(`x-access-token:${token}`).toString('base64')}`]);
   const out: Record<string, string> = { ...(env as Record<string, string>), GIT_TERMINAL_PROMPT: '0', GIT_CONFIG_COUNT: String(cfg.length) };
   cfg.forEach(([k, v], i) => ((out[`GIT_CONFIG_KEY_${i}`] = k), (out[`GIT_CONFIG_VALUE_${i}`] = v)));
@@ -97,7 +99,7 @@ function gitChart(cache: string, repoURL: string, rev: string, path: string, val
   if (!existsSync(canon)) {
     try {
       const p = Bun.spawnSync(['git', 'clone', '-q', '--depth', '1', '--branch', rev, repoURL, canon], { env: cloneEnv(), stdout: 'pipe', stderr: 'pipe' });
-      if (p.exitCode !== 0) throw new Error(`git clone ${repoURL} @ ${rev} failed (a private repo needs RENDER_GITHUB_TOKEN or GH_TOKEN that can read it):\n${p.stderr.toString().replace(/AUTHORIZATION: basic \S+/g, 'AUTHORIZATION: basic ***')}`);
+      if (p.exitCode !== 0) throw new Error(`git clone ${repoURL} @ ${rev} failed (a private repo needs an ssh key in an agent, or RENDER_GITHUB_TOKEN / GH_TOKEN that can read it):\n${p.stderr.toString().replace(/AUTHORIZATION: basic \S+/g, 'AUTHORIZATION: basic ***')}`);
     } catch (e) {
       // dev only: nitrite.zinc's branch `ets` may not be pushed yet; the chart of main stands in for the render
       if (!fallbackRev) throw e;
