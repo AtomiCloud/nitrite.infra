@@ -33,12 +33,6 @@ appSettings: &appSettings
   # Staging first; prod: base default false.
   ktmb:
     fastTls: true
-  # OFF since 2026-12-24: the check calls an unclear payment "not paid" when KTMB's wallet number stayed the same. That
-  # number can stay the same after a paid ticket too (seen 2026-12-24, in one login session), so a paid ticket could be
-  # bought twice. Off = a payment that stays unclear waits for staff. On again only after the proof in PR #294.
-  # Pairs with zinc Booking:KtmbNotPaidEnabled.
-  recoverer:
-    walletCheckEnable: false
   # KTMB really tries only about 2 Reserve calls per 3 s and account, over all trains, however many we send (measured
   # 2026-12-23): 3 calls for a free seat, then one per 250 ms, catches both and the next ones. Needs ONE reserver.
   # Staging first; prod: base default 0 = the full burst.

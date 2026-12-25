@@ -6,3 +6,4 @@ resources:
   - dragonfly.yaml
   - postgres.yaml
   - secrets.yaml
+  - zinc-api-pdb.yaml # two or more zinc pods: the zinc chart has no PDB value

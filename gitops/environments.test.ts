@@ -30,6 +30,13 @@ const isStagingOnly = (a: any) => (STAGING_ONLY as readonly string[]).includes(a
 const staging = stagingAll.filter((a) => !isStagingOnly(a));
 const suffix = (n: string) => n.replace(/^nitrite-(staging-)?/, '');
 const wave = (a: any) => Number(a.metadata.annotations?.['argocd.argoproj.io/sync-wave'] ?? 0);
+/** The values an environment really gets: prod's file, for staging with its own file on top (as Helm merges: maps deep, lists whole). */
+const merge = (a: any, b: any): any => (a && b && [a, b].every((x) => typeof x === 'object' && !Array.isArray(x)) ? Object.fromEntries([...new Set([...Object.keys(a), ...Object.keys(b)])].map((k) => [k, k in b ? (k in a ? merge(a[k], b[k]) : b[k]) : a[k]])) : b);
+const effective = (env: 'prod' | 'staging', svc: string): any => {
+  const base = Bun.YAML.parse(read(`gitops/nitrite/values/${svc}.yaml`));
+  return env === 'prod' ? base : merge(base, Bun.YAML.parse(read(`gitops/nitrite-staging/values/${svc}.yaml`)));
+};
+const BOTH = ['prod', 'staging'] as const;
 
 test('guarantee: FAQ preview and paid sales are on in staging only', () => {
   const prod = Bun.YAML.parse(read('gitops/nitrite/values/argon.yaml')) as any;
@@ -39,6 +46,8 @@ test('guarantee: FAQ preview and paid sales are on in staging only', () => {
   const zinc = Bun.YAML.parse(read('gitops/nitrite-staging/values/zinc.yaml')) as any;
   expect(zinc.appSettings.Guarantee.Mode).toBe('PaidPilot'); // owner 2026-12-22: everything on in staging
   expect(zinc.appSettings.Guarantee.MultiTime).toBe('Live');
+  // Flexi in prod: at most 3 times on one trip (owner, 2026-12-25), whatever staging tries
+  expect((effective('prod', 'zinc').appSettings.Booking as any).MaxSlotsPerLine).toBe(3);
   // prod sells no guarantee until the owner says so
   const prodZinc = Bun.YAML.parse(read('gitops/nitrite/values/zinc.yaml')) as any;
   expect(prodZinc.appSettings.Guarantee?.Mode ?? 'Off').toBe('Off');
@@ -491,9 +500,8 @@ describe('KTMB: one session per account (owner 2026-12-16: prod is the test bed 
 // 2026-12-21).
 describe('zinc config checksum (both envs)', () => {
   const zincValues = (rel: string) => Bun.YAML.parse(read(rel)) as any;
-  test('the api opts in (base and staging); the migration Job has no such value', () => {
-    expect(zincValues('gitops/nitrite/values/zinc.yaml').api.configChecksum).toEqual({ enabled: true });
-    expect(zincValues('gitops/nitrite-staging/values/zinc.yaml').api.configChecksum).toEqual({ enabled: true });
+  test('the api opts in (both envs); the migration Job has no such value', () => {
+    for (const env of BOTH) expect(effective(env, 'zinc').api.configChecksum).toEqual({ enabled: true });
     expect(zincValues('gitops/nitrite/values/zinc.yaml').migration.configChecksum).toBeUndefined();
     expect(zincValues('gitops/nitrite-staging/values/zinc.yaml').migration.configChecksum).toBeUndefined();
   });
@@ -502,25 +510,19 @@ describe('zinc config checksum (both envs)', () => {
 // Rollout safety (2026-12-21: a zinc rollout left zero ready endpoints, argon showed "fetch failed"). A rollout
 // must keep the old pod until the new one has been stable, in BOTH envs.
 describe('rollout safety (both envs)', () => {
-  const zincApi = (rel: string) => (Bun.YAML.parse(read(rel)) as any).api;
-  test('zinc api: surge-not-shrink, 30 s of consecutive readiness passes, tolerant timeouts', () => {
-    const api = zincApi('gitops/nitrite/values/zinc.yaml');
-    expect(api.rollingUpdate).toEqual({ maxSurge: 1, maxUnavailable: 0 });
-    const r = api.readinessProbe;
-    expect(r.periodSeconds * r.successThreshold).toBeGreaterThanOrEqual(30); // = minReadySeconds 30
-    expect(r.timeoutSeconds).toBeGreaterThanOrEqual(10);
-    expect(r.periodSeconds * r.failureThreshold).toBeGreaterThanOrEqual(30);
-    expect(api.livenessProbe.timeoutSeconds).toBeGreaterThanOrEqual(10);
-    expect(api.livenessProbe.initialDelaySeconds).toBeGreaterThanOrEqual(90); // no startupProbe in the zinc chart
-    expect(api.replicaCount).toBe(1);
-  });
-  test('staging (first): chart minReadySeconds 60 + startupProbe replace the readiness/liveness workarounds', () => {
-    const api = zincApi('gitops/nitrite-staging/values/zinc.yaml');
-    expect(api.minReadySeconds).toBe(60);
-    expect(api.readinessProbe).toEqual({ successThreshold: 1 }); // everything else inherited from the base
-    expect(api.livenessProbe).toEqual({ initialDelaySeconds: 5 }); // chart default; the startupProbe covers the boot
-    expect(api.startupProbe).toBeUndefined(); // chart default (/health/live, 5 s x 36, 10 s timeout)
+  test.each(BOTH)('%s zinc api: surge-not-shrink, minReadySeconds 60, the chart\'s startupProbe, tolerant timeouts', (env) => {
+    const api = effective(env, 'zinc').api;
     expect(api.rollingUpdate).toEqual({ maxSurge: 2, maxUnavailable: 0 }); // two pods: two new ones at once
+    expect(api.minReadySeconds).toBe(60); // the old pod stays until the new one was Ready that long
+    expect(api.readinessProbe).toMatchObject({ successThreshold: 1, timeoutSeconds: 10 });
+    expect(api.readinessProbe.periodSeconds * api.readinessProbe.failureThreshold).toBeGreaterThanOrEqual(30);
+    expect(api.livenessProbe).toMatchObject({ initialDelaySeconds: 5, timeoutSeconds: 10 }); // the startupProbe covers the boot
+    expect(api.startupProbe).toBeUndefined(); // chart default (/health/live, 5 s x 36, 10 s timeout)
+    expect(api.replicaCount).toBe(1); // used only with autoscaling off
+  });
+  test('staging does not repeat them: set once in the shared file', () => {
+    const api = (Bun.YAML.parse(read('gitops/nitrite-staging/values/zinc.yaml')) as any).api;
+    for (const k of ['minReadySeconds', 'readinessProbe', 'livenessProbe', 'startupProbe', 'rollingUpdate', 'autoscaling', 'topologySpreadConstraints']) expect({ k, v: api[k] }).toEqual({ k, v: undefined });
   });
   test('argon chart: minReadySeconds, maxUnavailable 0, startupProbe, 5 s probe timeouts', () => {
     const v = Bun.YAML.parse(read('gitops/charts/argon/values.yaml')) as any;
@@ -541,10 +543,14 @@ describe('rollout safety (both envs)', () => {
 });
 
 describe('two pods or more (staging first, owner 2026-12-24)', () => {
-  const sv = (svc: string) => Bun.YAML.parse(read(`gitops/nitrite-staging/values/${svc}.yaml`)) as any;
+  const sv = (svc: string) => effective('staging', svc);
   const parts = { argon: sv('argon'), zinc: sv('zinc').api };
-  test('prod values do not change: one pod, no autoscaling, no spread (prod follows by its own PR)', () => {
-    for (const f of ['argon', 'zinc', 'lithium']) {
+  test('zinc: prod is the same as staging', () => {
+    const p = effective('prod', 'zinc').api;
+    for (const k of ['autoscaling', 'topologySpreadConstraints', 'rollingUpdate', 'resources', 'preStopSleepSeconds', 'terminationGracePeriodSeconds']) expect({ k, v: p[k] }).toEqual({ k, v: parts.zinc[k] });
+  });
+  test('argon and lithium in prod: one pod, no autoscaling, no spread (prod follows by its own PR)', () => {
+    for (const f of ['argon', 'lithium']) {
       const t = read(`gitops/nitrite/values/${f}.yaml`);
       expect(t).not.toMatch(/topologySpreadConstraints|podDisruptionBudget|enabled: true, minReplicas/);
     }
@@ -571,15 +577,15 @@ describe('two pods or more (staging first, owner 2026-12-24)', () => {
     expect(an['alb.ingress.kubernetes.io/target-group-attributes']).toContain('stickiness.enabled=true');
     expect(an['alb.ingress.kubernetes.io/healthcheck-interval-seconds']).toBe('10');
   });
-  test('zinc: PDB manifest in the staging data app, base drain stays (grace > pre-stop + 15 s)', () => {
-    const pdb = docs('gitops/nitrite-staging/data/zinc-api-pdb.yaml')[0];
+  test('zinc: PDB manifest in the data app (both envs), base drain stays (grace > pre-stop + 15 s)', () => {
+    const pdb = docs('gitops/nitrite/data/zinc-api-pdb.yaml')[0];
     expect([pdb.kind, pdb.spec.maxUnavailable, pdb.spec.selector.matchLabels['app.kubernetes.io/name']]).toEqual(['PodDisruptionBudget', 1, 'zinc-api']);
-    expect(read('gitops/nitrite-staging/data/kustomization.yaml')).toContain('zinc-api-pdb.yaml');
+    expect(read('gitops/nitrite/data/kustomization.yaml')).toContain('zinc-api-pdb.yaml');
     const base = Bun.YAML.parse(read('gitops/nitrite/values/zinc.yaml')).api;
     expect(base.terminationGracePeriodSeconds).toBeGreaterThanOrEqual(base.preStopSleepSeconds + 15);
   });
-  test('the three staging Ingress drop a dead server after ~20 s', () => {
-    for (const v of [parts.argon.ingress.annotations, parts.zinc.ingress.annotations, sv('lithium').ingress.annotations]) {
+  test('zinc in prod and the three staging Ingress drop a dead server after ~20 s', () => {
+    for (const v of [effective('prod', 'zinc').api.ingress.annotations, parts.argon.ingress.annotations, parts.zinc.ingress.annotations, sv('lithium').ingress.annotations]) {
       expect(v['alb.ingress.kubernetes.io/healthcheck-interval-seconds']).toBe('10');
       expect(v['alb.ingress.kubernetes.io/healthcheck-timeout-seconds']).toBe('5');
       expect(v['alb.ingress.kubernetes.io/unhealthy-threshold-count']).toBe('2');
@@ -601,10 +607,12 @@ describe('two pods or more (staging first, owner 2026-12-24)', () => {
     expect(rev('prod', 'gitops/clusters/raichu-emerald/nitrite.yaml')).toBe('v1.6.0'); // prod follows by its own PR
   });
   test('zinc (needs a zinc with MaxPoolSize): pool 30 per pod; zinc and Logto each stay under their OWN 200 connections', () => {
-    const pool = sv('zinc').appSettings.Database.MAIN.MaxPoolSize;
-    expect(pool).toBe(30);
-    const maxZinc = sv('zinc').api.autoscaling.maxReplicas + sv('zinc').api.rollingUpdate.maxSurge; // 4 + a rollout of 2
-    expect(maxZinc * pool + 10 /* quote service */).toBeLessThanOrEqual(200);
+    for (const env of BOTH) {
+      const z = effective(env, 'zinc');
+      for (const s of [z.appSettings, z.api.appSettings, z.migration.appSettings]) expect({ env, pool: s.Database.MAIN.MaxPoolSize }).toEqual({ env, pool: 30 });
+      const maxZinc = z.api.autoscaling.maxReplicas + z.api.rollingUpdate.maxSurge; // 4 + a rollout of 2
+      expect(maxZinc * 30 + 10 /* quote service */).toBeLessThanOrEqual(200);
+    }
     // Logto: up to 3 pools x pool size per pod, up to 5 pods (3 + a rollout of 2); a SEPARATE database, not added to zinc's
     expect(3 * sv('lithium').app.databasePoolSize * (sv('lithium').autoscaling.maxReplicas + sv('lithium').rollingUpdate.maxSurge)).toBeLessThanOrEqual(200);
   });
@@ -642,21 +650,18 @@ describe.skipIf(!R || !existsSync(join(R ?? '', 'staging')))('rendered envs', ()
         .filter((d: any) => d?.kind === 'Deployment' && ['zinc-api', 'nitrite-argon'].includes(d.metadata.name));
       expect(deps.map((d: any) => d.metadata.name).sort()).toEqual(['nitrite-argon', 'zinc-api']);
       for (const d of deps as any[]) {
-        expect({ env, n: d.metadata.name, s: d.spec.strategy.rollingUpdate }).toEqual({ env, n: d.metadata.name, s: { maxSurge: env === 'staging' ? 2 : 1, maxUnavailable: 0 } }); // staging runs 2+ pods: two new at once
+        expect({ env, n: d.metadata.name, s: d.spec.strategy.rollingUpdate }).toEqual({ env, n: d.metadata.name, s: { maxSurge: env === 'staging' || d.metadata.name === 'zinc-api' ? 2 : 1, maxUnavailable: 0 } }); // 2+ pods: two new at once
         const c = d.spec.template.spec.containers[0];
         expect(c.readinessProbe.timeoutSeconds).toBeGreaterThanOrEqual(5);
         if (d.metadata.name === 'zinc-api') {
-          // the new pod must stay Ready for 30+ s before the old one goes: consecutive passes (prod) or minReadySeconds (staging)
-          expect(Math.max(c.readinessProbe.successThreshold * c.readinessProbe.periodSeconds, d.spec.minReadySeconds ?? 0)).toBeGreaterThanOrEqual(30);
+          // the new pod must stay Ready for 60 s before the old one goes; the startupProbe covers its boot
           expect(c.livenessProbe.timeoutSeconds).toBeGreaterThanOrEqual(10);
-          if (env === 'staging') {
-            expect(d.spec.minReadySeconds).toBe(60);
-            expect(c.readinessProbe.successThreshold).toBe(1);
-            expect(c.livenessProbe.initialDelaySeconds).toBeLessThan(90);
-            expect(c.startupProbe.httpGet.path).toBe('/health/live');
-            expect(c.startupProbe.periodSeconds * c.startupProbe.failureThreshold).toBeGreaterThanOrEqual(120);
-            expect(c.startupProbe.timeoutSeconds).toBeGreaterThanOrEqual(10);
-          }
+          expect(d.spec.minReadySeconds).toBe(60);
+          expect(c.readinessProbe.successThreshold).toBe(1);
+          expect(c.livenessProbe.initialDelaySeconds).toBeLessThan(90);
+          expect(c.startupProbe.httpGet.path).toBe('/health/live');
+          expect(c.startupProbe.periodSeconds * c.startupProbe.failureThreshold).toBeGreaterThanOrEqual(120);
+          expect(c.startupProbe.timeoutSeconds).toBeGreaterThanOrEqual(10);
         } else {
           expect(d.spec.minReadySeconds).toBeGreaterThanOrEqual(30);
           expect(c.startupProbe).toBeDefined();
@@ -885,13 +890,10 @@ describe.skipIf(!R || !existsSync(join(R ?? '', 'staging')))('rendered envs', ()
   });
 
   // Unclear KTMB payment check: tin recoverer.walletCheckEnable + zinc Booking:KtmbNotPaidEnabled travel together,
-  // OFF in staging since 2026-12-24 (KTMB's wallet number can stay the same after a purchase, so "not paid" proves nothing);
-  // still on in prod, where the recoverer itself stays OFF (inert until launch).
-  test('unclear-payment check: OFF in staging, on in prod (tin + zinc together); the recoverer and repair stay off', () => {
-    const stg = Bun.YAML.parse(read('gitops/nitrite-staging/values/tin.yaml')) as any;
+  // OFF in both envs: KTMB's wallet number can stay the same after a purchase (seen 2026-12-24), so "not paid" proves nothing.
+  test('unclear-payment check: OFF in both envs (tin + zinc together); the recoverer and repair stay off', () => {
     const base = Bun.YAML.parse(read('gitops/nitrite/values/tin.yaml')) as any;
-    expect(stg.appSettings.recoverer.walletCheckEnable).toBe(false);
-    expect(base.appSettings.recoverer.walletCheckEnable).toBe(true);
+    for (const env of BOTH) expect({ env, on: effective(env, 'tin').appSettings.recoverer.walletCheckEnable }).toEqual({ env, on: false });
     expect(base.recoverer.enabled).toBe(false);
     expect(base.appSettings.recoverer.repairEnable).toBe(false);
     const zincFlag = (env: 'prod' | 'staging') => {
@@ -910,10 +912,10 @@ describe.skipIf(!R || !existsSync(join(R ?? '', 'staging')))('rendered envs', ()
       }
       return found;
     };
-    expect(zincFlag('staging').length).toBeGreaterThan(0);
-    expect(zincFlag('staging').map(truthy)).toEqual(zincFlag('staging').map(() => false));
-    expect(zincFlag('prod').length).toBeGreaterThan(0);
-    expect(zincFlag('prod').map(truthy)).toEqual(zincFlag('prod').map(() => true));
+    for (const env of BOTH) {
+      expect(zincFlag(env).length).toBeGreaterThan(0);
+      expect(zincFlag(env).map(truthy)).toEqual(zincFlag(env).map(() => false));
+    }
   });
 
   // zinc Payment:PayNow:{Enabled,BookingsEnabled,AutoRefundEnabled}. ON in both envs (DEMO sandbox) since the
@@ -1204,13 +1206,11 @@ describe.skipIf(!R || !existsSync(join(R ?? '', 'staging')))('rendered envs', ()
       'ExternalSecret/silicon',
       'HorizontalPodAutoscaler/lithium', // two pods or more: staging first
       'HorizontalPodAutoscaler/nitrite-argon',
-      'HorizontalPodAutoscaler/zinc-api',
       'Ingress/nitrite-silicon',
       'Job/lithium-silicon-app',
       'Job/quote-db-grant',
       'PodDisruptionBudget/lithium',
       'PodDisruptionBudget/nitrite-argon',
-      'PodDisruptionBudget/zinc-api',
       'Service/nitrite-silicon',
       'Service/quote',
     ]);
@@ -1768,8 +1768,7 @@ describe.skipIf(!R || !existsSync(join(R ?? '', 'staging')))('rendered: quote se
         .flatMap((d) => Object.values(d.data ?? {}).map((v) => (Bun.YAML.parse(String(v)) as any)?.Logs?.Exporter?.Console?.Enabled))
         .filter((v) => v !== undefined);
     const res = (env: 'prod' | 'staging') => api(env).spec.template.spec.containers[0].resources;
-    expect(res('staging')).toEqual({ limits: { cpu: '2', memory: '1Gi' }, requests: { cpu: '200m', memory: '512Mi' } });
-    expect(res('prod')).toEqual({ limits: { cpu: '2', memory: '1Gi' }, requests: { cpu: '200m', memory: '384Mi' } });
+    for (const env of BOTH) expect(res(env)).toEqual({ limits: { cpu: '2', memory: '1Gi' }, requests: { cpu: '200m', memory: '512Mi' } });
     expect(consoleExporter('staging').length).toBeGreaterThan(0);
     expect(new Set(consoleExporter('staging'))).toEqual(new Set([false]));
     expect(consoleExporter('prod').length).toBeGreaterThan(0);

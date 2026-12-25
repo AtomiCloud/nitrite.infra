@@ -18,12 +18,6 @@ appSettings: &settings
   BlockStorage:
     MAIN:
       Bucket: snatcherseal-nitrite-raichu-staging-store # terraform s3.tf staging_store
-  # Database connections per pod (zinc 1.122.0 or newer; an older one refuses the key at its start). Without it: up to 100 per pod.
-  # 6 pods (4 + 2 in a rollout) x 30 = 180, + the quote service 10; the database allows 200. Logto has its own database.
-  # Not lower: a buy holds TWO connections at once (its transaction, and the "already booked?" check opens its own).
-  Database:
-    MAIN:
-      MaxPoolSize: 30
   Auth:
     Settings:
       Issuer: https://auth.staging.snatcherseal.com/oidc
@@ -62,10 +56,6 @@ appSettings: &settings
     MaxOpenMultiSlotBookings: 3
     # PayNow orders may hold several times / together lines (zinc >= #124; paid up front, same rules as cards). Staging only.
     MultiSlotPayNowEnabled: true
-    # Unclear KTMB payment on a multi-slot / party booking: tin's "KTMB kept no money" resolution
-    # (machine/ktmb-not-paid) is refused. OFF since 2026-12-24, together with tin recoverer.walletCheckEnable:
-    # KTMB's wallet number can stay the same after a purchase (see values/tin.yaml).
-    KtmbNotPaidEnabled: false
   # Customer email (receipts, refunds, card notices) ON in staging only, over AWS
   # SES (Pod Identity role zinc_api_staging may only ses:SendEmail From
   # noreply@snatcherseal.com = Brand:SenderEmail from the base). SES is in its
@@ -111,45 +101,10 @@ api:
   # chart is a Job, so it has no such value.
   configChecksum:
     enabled: true
-  # Rollout safety, STAGING FIRST (nitrite.zinc#78, chart 1.98.0+): the chart now has a startupProbe
-  # (/health/live, 5 s x 36, timeout 10 s) and minReadySeconds (default 60), so the base file's workaround
-  # is not needed here: a new pod must stay Ready 60 s before the old one goes (minReadySeconds replaces
-  # readiness successThreshold 6), and the startupProbe holds liveness off while the pod boots (replaces
-  # liveness initialDelaySeconds 90). Liveness keeps the base's 10 s timeout / 6 failures. Prod keeps the
-  # base values until the owner batch. initialDelaySeconds is set to the chart default (5), not removed:
-  # Helm null did not delete a base key in staging (infra#163).
-  minReadySeconds: 60
-  # TWO PODS OR MORE (owner 2026-12-24). STAGING FIRST. CPU only: zinc uses ~80-110% of the memory it asks for, so a memory
-  # target would pin it at the max (BunnyBooker had exactly that). The HPA owns the count; one more pod at
-  # 300% of what it asks for = 0.6 CPU (limit 2): at 80% its own start already made a third pod. A rollout starts two new pods at once. The grace period (35) and the 15 s pre-stop sleep stay from the base. Its PDB: nitrite-staging/data.
-  autoscaling: { enabled: true, minReplicas: 2, maxReplicas: 4, targetCPUUtilizationPercentage: 300 }
-  rollingUpdate: { maxSurge: 2, maxUnavailable: 0 }
-  # nodeTaintsPolicy Honor: servers our pods may not use (tainted) are IGNORED; minDomains 2: two pods stay on two servers. With 3 usable servers a 4th pod may share one.
-  topologySpreadConstraints:
-    - maxSkew: 1
-      topologyKey: kubernetes.io/hostname
-      whenUnsatisfiable: DoNotSchedule
-      minDomains: 2
-      nodeTaintsPolicy: Honor
-      matchLabelKeys: [pod-template-hash]
-      labelSelector:
-        matchLabels: { app.kubernetes.io/name: zinc-api, app.kubernetes.io/instance: zinc }
-  readinessProbe:
-    successThreshold: 1
-  livenessProbe:
-    initialDelaySeconds: 5
-  # What it really uses (447-450 MiB, measured 23-24 Dec 2026; the base asks 384Mi) plus a margin. A pod above its request is the
-  # first to go when a server runs out of memory.
-  resources:
-    requests: { memory: 512Mi }
   image:
     tag: 1.128.1 # image-tag:zinc (scripts/set-image-tags --env staging)
+  # Two pods, autoscaling, health checks, memory: from the base since the prod day (2026-12-25).
   ingress:
-    annotations:
-      # A dead server leaves the load balancer after ~20 s (2 failures x 10 s), not ~30 s (15 s x 2) as before (owner 2026-12-24, two pods).
-      alb.ingress.kubernetes.io/healthcheck-interval-seconds: "10"
-      alb.ingress.kubernetes.io/healthcheck-timeout-seconds: "5"
-      alb.ingress.kubernetes.io/unhealthy-threshold-count: "2"
     hosts:
       - host: api.staging.snatcherseal.com
         paths:
