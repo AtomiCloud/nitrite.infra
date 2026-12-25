@@ -26,6 +26,8 @@ export const ENVS = {
   // DEV (docs/DEV.md): its Applications are on main, its files are on the branch `ets`. On main the
   // directory gitops/nitrite-dev does not exist, so dev is only rendered where it exists (see DEV_DIR).
   dev: 'gitops/clusters/raichu-emerald/dev/apps.yaml',
+  // one set for both environments, in its own namespace
+  monitoring: 'gitops/clusters/raichu-emerald/monitoring.yaml',
 } as const;
 /** The files dev's Applications read. Absent on main: dev is then not rendered (and its tests skip). */
 export const DEV_DIR = 'gitops/nitrite-dev';

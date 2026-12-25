@@ -1,0 +1,19 @@
+# The Grafana operator: it looks at its own namespace only and has no rights anywhere else.
+fullnameOverride: grafana-operator
+namespaceScope: true
+rbac:
+  useClusterRole: false
+leaderElect: false # one pod
+podLabels:
+  durian.cloud/landscape: raichu
+  durian.cloud/platform: nitrite
+  durian.cloud/service: monitoring
+  durian.cloud/module: grafana-operator
+resources:
+  requests: { cpu: 20m, memory: 64Mi }
+  limits: { memory: 192Mi }
+# staging's spot servers, as in gitops/charts/monitoring/values.yaml
+nodeSelector:
+  karpenter.sh/nodepool: nitrite-spot
+tolerations:
+  - { key: durian.cloud/spot, operator: Equal, value: "true", effect: NoSchedule }

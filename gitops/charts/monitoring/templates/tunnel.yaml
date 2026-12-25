@@ -1,0 +1,96 @@
+{{- if .Values.tunnel.enabled }}
+# cloudflared: the way from the internet to Grafana, and what Grafana needs to check Cloudflare's login (values.yaml
+# `tunnel`).
+apiVersion: external-secrets.io/v1
+kind: SecretStore
+metadata:
+  name: aws-ssm
+  namespace: {{ .Release.Namespace }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-5"
+spec:
+  provider:
+    aws:
+      service: ParameterStore
+      region: ap-southeast-1
+      prefix: {{ .Values.tunnel.ssmPath }}
+      # No auth block: ESO uses its EKS Pod Identity role. This store reads only the path above
+---
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: cloudflared
+  namespace: {{ .Release.Namespace }}
+spec:
+  refreshInterval: 1h
+  secretStoreRef: { kind: SecretStore, name: aws-ssm }
+  target:
+    name: cloudflared
+    creationPolicy: Owner
+  data:
+    - { secretKey: TUNNEL_TOKEN, remoteRef: { key: CLOUDFLARED_TOKEN } }
+---
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: grafana-login
+  namespace: {{ .Release.Namespace }}
+spec:
+  refreshInterval: 1h
+  secretStoreRef: { kind: SecretStore, name: aws-ssm }
+  target:
+    name: grafana-login
+    creationPolicy: Owner
+  data:
+    - { secretKey: CF_ACCESS_TEAM_URL, remoteRef: { key: CF_ACCESS_TEAM_URL } }
+    - { secretKey: CF_ACCESS_AUD, remoteRef: { key: CF_ACCESS_AUD } }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: cloudflared
+  namespace: {{ .Release.Namespace }}
+  labels: {{- include "monitoring.labels" "cloudflared" | nindent 4 }}
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app.kubernetes.io/name: cloudflared }
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: cloudflared
+        {{- include "monitoring.labels" "cloudflared" | nindent 8 }}
+    spec:
+      {{- include "monitoring.place" . | nindent 6 }}
+      automountServiceAccountToken: false
+      securityContext: { runAsNonRoot: true, runAsUser: 65532, runAsGroup: 65532, seccompProfile: { type: RuntimeDefault } }
+      containers:
+        - name: cloudflared
+          image: {{ .Values.tunnel.image }}
+          args: [tunnel, --no-autoupdate, --metrics, "0.0.0.0:2000", run]
+          env:
+            - { name: TUNNEL_TOKEN, valueFrom: { secretKeyRef: { name: cloudflared, key: TUNNEL_TOKEN } } }
+          ports: [{ name: metrics, containerPort: 2000 }]
+          readinessProbe:
+            httpGet: { path: /ready, port: metrics }
+          resources: {{- toYaml .Values.tunnel.resources | nindent 12 }}
+          securityContext: {{- include "monitoring.locked" . | nindent 12 }}
+---
+# It may talk to DNS, to Cloudflare and to Grafana, to nobody else in the cluster.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: cloudflared
+  namespace: {{ .Release.Namespace }}
+spec:
+  podSelector:
+    matchLabels: { app.kubernetes.io/name: cloudflared }
+  policyTypes: [Ingress, Egress]
+  ingress: []
+  egress:
+    - ports: [{ protocol: UDP, port: 53 }, { protocol: TCP, port: 53 }]
+    - to: [{ podSelector: { matchLabels: { app: grafana } } }]
+      ports: [{ protocol: TCP, port: 3000 }]
+    - to: [{ ipBlock: { cidr: 0.0.0.0/0, except: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16] } }]
+      ports: [{ protocol: UDP, port: 7844 }, { protocol: TCP, port: 7844 }, { protocol: TCP, port: 443 }]
+{{- end }}

@@ -1,0 +1,444 @@
+{{- $on := include "monitoring.namespaces" . | fromJsonArray }}
+{{- $self := .Release.Namespace }}
+// What is collected and where it goes. Helm fills in the namespaces that are switched on (values.yaml `collect`).
+// Private data and log counters: redact.alloy, counters.alloy.
+
+http {
+	auth {
+		basic {
+			username = "monitoring"
+			password = sys.env("ALLOY_PASSWORD")
+		}
+
+		filter { // the probe of Kubernetes has no login
+			paths                       = ["/-/ready"]
+			authenticate_matching_paths = false
+		}
+	}
+}
+
+// ---------------------------------------------------------------- numbers: the one way into VictoriaMetrics
+// The last door: a number without the label `namespace`, or of a namespace that is not switched on, is not stored.
+prometheus.relabel "store" {
+	forward_to = [prometheus.remote_write.store.receiver]
+
+	rule {
+		action        = "keep"
+		source_labels = ["namespace"]
+		regex         = "{{ join "|" (append $on $self) }}"
+	}
+}
+
+prometheus.remote_write "store" {
+	endpoint {
+		url = "http://victoria-metrics.{{ $self }}.svc:8428/api/v1/write"
+
+		basic_auth {
+			username = "monitoring"
+			password = sys.env("VICTORIA_METRICS_PASSWORD")
+		}
+	}
+}
+
+// ---------------------------------------------------------------- log lines
+discovery.kubernetes "pods" {
+	role = "pod"
+
+	namespaces {
+		names = {{ toJson $on }}
+	}
+}
+
+discovery.relabel "logs" {
+	targets = discovery.kubernetes.pods.targets
+
+	rule { // never a database: its error lines quote the values of rows
+		action        = "drop"
+		source_labels = ["__meta_kubernetes_pod_labelpresent_cnpg_io_cluster"]
+		regex         = "true"
+	}
+
+	rule { // helium's short watchers have only the atomi.cloud labels
+		source_labels = ["__meta_kubernetes_pod_label_durian_cloud_service", "__meta_kubernetes_pod_label_atomi_cloud_service"]
+		regex         = "([^;]+);.*|;(.+)"
+		replacement   = "$1$2"
+		target_label  = "service"
+	}
+
+	rule {
+		source_labels = ["__meta_kubernetes_pod_label_durian_cloud_module", "__meta_kubernetes_pod_label_atomi_cloud_module"]
+		regex         = "([^;]+);.*|;(.+)"
+		replacement   = "$1$2"
+		target_label  = "module"
+	}
+
+	rule {
+		source_labels = ["__meta_kubernetes_namespace"]
+		target_label  = "namespace"
+	}
+
+	rule { // only the services that are listed for that namespace
+		action        = "keep"
+		source_labels = ["namespace", "service"]
+		regex         = "{{ range $i, $ns := $on }}{{ if $i }}|{{ end }}{{ $ns }};({{ join "|" (index $.Values.collect $ns).logs }}){{ end }}"
+	}
+
+	rule {
+		source_labels = ["__meta_kubernetes_pod_name"]
+		target_label  = "pod"
+	}
+}
+
+loki.source.kubernetes "pods" {
+	targets    = discovery.relabel.logs.output
+	forward_to = [loki.process.redact.receiver]
+}
+
+loki.write "store" {
+	endpoint {
+		url = "http://victoria-logs.{{ $self }}.svc:9428/insert/loki/api/v1/push?_msg_field=msg,message" // helium says msg, tin says message
+
+		basic_auth {
+			username = "monitoring"
+			password = sys.env("VICTORIA_LOGS_PASSWORD")
+		}
+	}
+}
+
+// ---------------------------------------------------------------- the counters made from log lines, and Alloy's health
+prometheus.exporter.self "alloy" { }
+
+prometheus.scrape "alloy" {
+	targets         = [{
+		"__address__"      = prometheus.exporter.self.alloy.targets[0]["__address__"],
+		"__metrics_path__" = prometheus.exporter.self.alloy.targets[0]["__metrics_path__"],
+		"__scheme__"       = "http",
+		"job"              = "alloy",
+		"instance"         = "alloy",
+		"namespace"        = "{{ $self }}",
+	}]
+	honor_labels    = true // the counters bring the namespace of the application
+	scrape_interval = "5s" // what was counted since the last reading is lost when Alloy stops
+	forward_to      = [prometheus.relabel.alloy.receiver]
+
+	basic_auth { // Alloy's own readers sit behind the login of its page
+		username = "monitoring"
+		password = sys.env("ALLOY_PASSWORD")
+	}
+}
+
+prometheus.relabel "alloy" {
+	forward_to = [prometheus.relabel.store.receiver]
+
+	rule {
+		action        = "keep"
+		source_labels = ["__name__"]
+		regex         = "snatcherseal_.*|up|alloy_build_info|loki_write_(sent|dropped)_entries_total|loki_process_dropped_lines_by_label_total|prometheus_remote_storage_samples_(failed|dropped)_total"
+	}
+
+	rule {
+		action = "labeldrop"
+		regex  = "component_id|component_path|host|url|remote_name"
+	}
+}
+
+// ---------------------------------------------------------------- pods, jobs, claims
+prometheus.scrape "kubernetes" {
+	targets         = [{"__address__" = "kube-state-metrics.{{ $self }}.svc:8080", "job" = "kubernetes", "instance" = "kube-state-metrics", "namespace" = "{{ $self }}"}]
+	honor_labels    = true
+	scrape_interval = "1m"
+	forward_to      = [prometheus.relabel.kubernetes.receiver]
+}
+
+prometheus.relabel "kubernetes" {
+	forward_to = [prometheus.relabel.store.receiver]
+
+	rule { // a new pair every minute: as a series each would be worth nothing
+		action        = "drop"
+		source_labels = ["pod", "job_name"]
+		separator     = ""
+		regex         = "helium-pollee-.*"
+	}
+
+	rule {
+		source_labels = ["__name__"]
+		regex         = "kube_pod_container_status_restarts_total"
+		target_label  = "__name__"
+		replacement   = "snatcherseal_pod_restarts_total"
+	}
+
+	rule {
+		source_labels = ["__name__", "condition"]
+		regex         = "kube_pod_status_ready;true"
+		target_label  = "__name__"
+		replacement   = "snatcherseal_pod_ready"
+	}
+
+	rule {
+		action        = "drop"
+		source_labels = ["__name__"]
+		regex         = "kube_pod_status_ready"
+	}
+
+	// the TIME of the last good run (unix seconds); "how long ago" is time() minus this
+	rule {
+		source_labels = ["__name__", "cronjob"]
+		regex         = "kube_cronjob_status_last_successful_time;(.+)"
+		target_label  = "job"
+	}
+
+	rule {
+		source_labels = ["__name__"]
+		regex         = "kube_cronjob_status_last_successful_time"
+		target_label  = "__name__"
+		replacement   = "snatcherseal_job_last_good_run_seconds"
+	}
+
+	rule {
+		action = "labeldrop"
+		regex  = "uid|condition"
+	}
+}
+
+// ---------------------------------------------------------------- how full the disks are (each server's own numbers)
+discovery.kubernetes "servers" {
+	role = "node"
+}
+
+discovery.relabel "servers" {
+	targets = discovery.kubernetes.servers.targets
+{{- if not (index .Values.collect "nitrite").enabled }}
+
+	rule { // production is switched off: its servers (on-demand) are not asked
+		action        = "keep"
+		source_labels = ["__meta_kubernetes_node_label_karpenter_sh_capacity_type"]
+		regex         = "spot"
+	}
+{{- end }}
+}
+
+prometheus.scrape "servers" {
+	targets           = discovery.relabel.servers.output
+	scheme            = "https"
+	bearer_token_file = "/var/run/secrets/kubernetes.io/serviceaccount/token"
+	scrape_interval   = "1m"
+	forward_to        = [prometheus.relabel.disks.receiver]
+
+	tls_config {
+		ca_file = "/var/run/secrets/kubernetes.io/serviceaccount/ca.crt"
+	}
+}
+
+prometheus.relabel "disks" {
+	forward_to = [prometheus.relabel.store.receiver]
+
+	rule {
+		source_labels = ["__name__"]
+		regex         = "kubelet_volume_stats_available_bytes"
+		target_label  = "__name__"
+		replacement   = "snatcherseal_disk_free_bytes"
+	}
+
+	rule {
+		source_labels = ["__name__"]
+		regex         = "kubelet_volume_stats_capacity_bytes"
+		target_label  = "__name__"
+		replacement   = "snatcherseal_disk_size_bytes"
+	}
+
+	rule {
+		action        = "keep"
+		source_labels = ["__name__"]
+		regex         = "snatcherseal_disk_.*"
+	}
+
+	rule {
+		source_labels = ["persistentvolumeclaim"]
+		target_label  = "disk"
+	}
+
+	rule { // a disk that moves to another server stays one line
+		action = "labelkeep"
+		regex  = "__name__|namespace|disk"
+	}
+}
+
+// ---------------------------------------------------------------- Postgres: CloudNativePG's default numbers
+discovery.relabel "postgres" {
+	targets = discovery.kubernetes.pods.targets
+
+	rule {
+		action        = "keep"
+		source_labels = ["__meta_kubernetes_pod_label_cnpg_io_podRole", "__meta_kubernetes_pod_container_port_name"]
+		regex         = "instance;metrics"
+	}
+
+	rule {
+		source_labels = ["__meta_kubernetes_namespace"]
+		target_label  = "namespace"
+	}
+
+	rule {
+		source_labels = ["__meta_kubernetes_pod_label_cnpg_io_cluster"]
+		target_label  = "database"
+	}
+
+	rule {
+		source_labels = ["__meta_kubernetes_pod_name"]
+		target_label  = "instance"
+	}
+}
+
+prometheus.scrape "postgres" {
+	targets         = discovery.relabel.postgres.output
+	job_name        = "postgres"
+	scrape_interval = "1m"
+	forward_to      = [prometheus.relabel.postgres.receiver]
+}
+
+prometheus.relabel "postgres" {
+	forward_to = [prometheus.relabel.store.receiver]
+
+	rule {
+		action        = "keep"
+		source_labels = ["__name__"]
+		regex         = "cnpg_.*|up"
+	}
+}
+
+// ---------------------------------------------------------------- does the website, the API, the sign-in answer?
+prometheus.exporter.blackbox "sites" {
+	config = "{ modules: { site: { prober: http, timeout: 10s, http: { preferred_ip_protocol: ip4 } } } }"
+{{- range $ns := $on }}
+{{- range $site, $url := (index $.Values.collect $ns).sites }}
+
+	target {
+		name    = "{{ $ns }}/{{ $site }}"
+		address = "{{ $url }}"
+		module  = "site"
+		labels  = {"namespace" = "{{ $ns }}", "site" = "{{ $site }}"}
+	}
+{{- end }}
+{{- end }}
+}
+
+prometheus.scrape "sites" {
+	targets         = prometheus.exporter.blackbox.sites.targets
+	scrape_interval = "1m"
+	scrape_timeout  = "15s"
+	forward_to      = [prometheus.relabel.sites.receiver]
+
+	basic_auth { // Alloy's own readers sit behind the login of its page
+		username = "monitoring"
+		password = sys.env("ALLOY_PASSWORD")
+	}
+}
+
+prometheus.relabel "sites" {
+	forward_to = [prometheus.relabel.store.receiver]
+
+	rule {
+		source_labels = ["__name__"]
+		regex         = "probe_success"
+		target_label  = "__name__"
+		replacement   = "snatcherseal_site_up"
+	}
+
+	rule {
+		action        = "keep"
+		source_labels = ["__name__"]
+		regex         = "snatcherseal_site_up|probe_duration_seconds|probe_http_status_code|probe_ssl_earliest_cert_expiry"
+	}
+
+	rule {
+		action = "labelkeep"
+		regex  = "__name__|namespace|site"
+	}
+}
+
+// ---------------------------------------------------------------- work waiting in our caches (lengths only, no values)
+{{- range $ns := $on }}
+{{- $id := $ns | replace "-" "_" }}
+{{- range $store, $c := dict "state" (dict "host" "tin-statecache" "keys" (list "recover" "recover-feature" "buyer-pending-release")) "stream" (dict "host" "zinc-streamcache" "keys" (list "terminator" "reserver" "ktmb-check")) }}
+
+prometheus.exporter.redis "{{ $id }}_{{ $store }}" {
+	redis_addr         = "{{ $c.host }}.{{ $ns }}.svc:6379"
+	redis_password     = sys.env("CACHE_{{ upper $store }}_{{ upper $id }}")
+	check_single_keys  = {{ toJson $c.keys }}
+	{{- if eq $store "state" }}
+	check_keys         = ["reserver:holds:won:*", "reserver:holds:taken:*"]
+	{{- end }}
+	export_key_values  = false
+	set_client_name    = false
+	config_command     = "-"
+	redis_metrics_only = true
+}
+
+prometheus.scrape "{{ $id }}_{{ $store }}" {
+	targets         = [{
+		"__address__"      = prometheus.exporter.redis.{{ $id }}_{{ $store }}.targets[0]["__address__"],
+		"__metrics_path__" = prometheus.exporter.redis.{{ $id }}_{{ $store }}.targets[0]["__metrics_path__"],
+		"__scheme__"       = "http",
+		"job"              = "redis",
+		"instance"         = "{{ $c.host }}",
+		"namespace"        = "{{ $ns }}",
+	}]
+	scrape_interval = "1m" // it looks through all keys (SCAN), and tin-statecache is on the way of every seat
+	forward_to      = [prometheus.relabel.redis.receiver]
+
+	basic_auth { // Alloy's own readers sit behind the login of its page
+		username = "monitoring"
+		password = sys.env("ALLOY_PASSWORD")
+	}
+}
+{{- end }}
+{{- end }}
+
+prometheus.relabel "redis" {
+	forward_to = [prometheus.relabel.store.receiver]
+
+	rule {
+		source_labels = ["__name__", "key"]
+		regex         = "redis_key_size;reserver:holds:(won|taken):(.+)"
+		target_label  = "state"
+		replacement   = "$1"
+	}
+
+	rule {
+		source_labels = ["__name__", "key"]
+		regex         = "redis_key_size;reserver:holds:(won|taken):(.+)"
+		target_label  = "train"
+		replacement   = "$2"
+	}
+
+	rule {
+		source_labels = ["__name__", "train"]
+		regex         = "redis_key_size;(.+)"
+		target_label  = "__name__"
+		replacement   = "snatcherseal_holds_open"
+	}
+
+	rule {
+		source_labels = ["__name__", "key"]
+		regex         = "redis_key_size;(.+)"
+		target_label  = "queue"
+	}
+
+	rule {
+		source_labels = ["__name__"]
+		regex         = "redis_key_size"
+		target_label  = "__name__"
+		replacement   = "snatcherseal_queue_length"
+	}
+
+	rule {
+		action        = "keep"
+		source_labels = ["__name__"]
+		regex         = "snatcherseal_.*|up|redis_up|redis_memory_(used|max)_bytes"
+	}
+
+	rule {
+		action = "labeldrop"
+		regex  = "key|db"
+	}
+}
