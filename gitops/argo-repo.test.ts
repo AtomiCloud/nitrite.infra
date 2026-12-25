@@ -10,7 +10,7 @@ const read = (p: string) => readFileSync(join(root, p), 'utf8');
 const walk = (d: string): string[] => readdirSync(join(root, d)).flatMap((f) => (statSync(join(root, d, f)).isDirectory() ? walk(join(d, f)) : [join(d, f)]));
 
 /** Repos that are (or become) private: Argo CD may only read them with a key (ssh address). Add a repo here when it goes private. */
-const PRIVATE_REPOS = ['nitrite.infra'];
+const PRIVATE_REPOS = ['nitrite.infra', 'nitrite.zinc'];
 const SSH = 'git@github.com:AtomiCloud/nitrite.infra.git';
 const sourcesOf = (app: any): any[] => app.spec?.sources ?? (app.spec?.source ? [app.spec.source] : []);
 const apps = () =>
@@ -25,6 +25,14 @@ describe('Argo CD reads the private repos with a key', () => {
     const files = [...walk('gitops/clusters'), 'gitops/bootstrap/root.yaml', 'gitops/bootstrap/argocd-values.yaml'].filter((f) => f.endsWith('.yaml'));
     for (const f of files) for (const r of PRIVATE_REPOS) expect({ f, https: new RegExp(`https://github\\.com/AtomiCloud/${r.replace('.', '\\.')}`).test(read(f)) }).toEqual({ f, https: false });
     for (const { d } of apps()) for (const s of sourcesOf(d)) for (const r of PRIVATE_REPOS) expect(String(s.repoURL)).not.toContain(`https://github.com/AtomiCloud/${r}`);
+  });
+
+  test('every git source of a private repo is an ssh address with its own Secret (key) in terraform/platform', () => {
+    const tf = read('terraform/platform/main.tf');
+    const seen = new Set<string>();
+    for (const { d } of apps()) for (const s of sourcesOf(d)) for (const r of PRIVATE_REPOS) if (String(s.repoURL).includes(r)) seen.add(String(s.repoURL));
+    expect([...seen].sort()).toEqual(PRIVATE_REPOS.map((r) => `git@github.com:AtomiCloud/${r}.git`).sort());
+    for (const url of seen) expect(tf).toContain(`"${url}"`.replace('git@github.com:AtomiCloud/nitrite.infra.git', 'git@github.com:AtomiCloud/nitrite.infra.git'));
   });
 
   test('every source of this repo, the root Application and terraform/platform use the very same ssh address', () => {

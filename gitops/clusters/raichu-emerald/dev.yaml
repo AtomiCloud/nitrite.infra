@@ -34,7 +34,7 @@ spec:
   # Only these three places (no other chart, no other repo):
   sourceRepos:
     - git@github.com:AtomiCloud/nitrite.infra.git # values, data, charts/argon (branch ets)
-    - https://github.com/AtomiCloud/nitrite.zinc.git # zinc's chart (branch ets)
+    - git@github.com:AtomiCloud/nitrite.zinc.git # zinc's chart (branch ets)
     - ghcr.io/atomicloud/aldehyde.lithium # Logto, the same published chart as staging
   destinations:
     - { server: https://kubernetes.default.svc, namespace: nitrite-dev }

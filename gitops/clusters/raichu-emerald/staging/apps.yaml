@@ -93,7 +93,7 @@ metadata:
 spec:
   project: default
   sources:
-    - repoURL: https://github.com/AtomiCloud/nitrite.zinc.git
+    - repoURL: git@github.com:AtomiCloud/nitrite.zinc.git
       targetRevision: main
       path: infra/root_chart
       helm:
