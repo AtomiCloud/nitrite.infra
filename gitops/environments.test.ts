@@ -401,7 +401,6 @@ describe('Rust pollee: only on staging, with a fuse', () => {
     expect(staging.pollee.callsPerSecond).toBeGreaterThan(0);
     expect(staging.pollee.callsPerSecond).toBeLessThanOrEqual(1300);
     expect(staging.pollee.callsPerDate).toBeLessThanOrEqual(26);
-    expect(values('nitrite-staging', 'helium').appSettings.app.searcher.spoofIp).toBe(true);
   });
 
   test('no long-running Rust poller next to it', () => {

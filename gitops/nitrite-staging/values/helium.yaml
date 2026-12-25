@@ -4,20 +4,10 @@
 # module that copied it. gitops/environments.test.ts renders BOTH envs and fails
 # if a prod host, prod namespace or prod bucket leaks into staging.
 image: &image
-  tag: v1.25.1 # image-tag:helium (scripts/set-image-tags --env staging)
+  tag: v1.29.0 # image-tag:helium (scripts/set-image-tags --env staging)
 
 # Top level = ConfigMap helium-pollee-config (tin poller configRef; the Rust pollee reads it too).
 appSettings:
-  app:
-    searcher:
-      spoofIp: true # the default, written down
-    # Only the older Bun pollers (tin poller.engine jobs) read this: two poller sets of a date overlap, so they take turns
-    # (8% fewer calls to KTMB) and publish a list of seats only when it changes, or every 400 ms (12 times fewer messages,
-    # 56% less reserver CPU). Checked on 10 real releases of a seat: it is seen at the same moment as before. Staging
-    # first; prod: base defaults false and 0.
-    poller:
-      takeTurns: true
-      repeatUnchangedMs: 400
   auth: &auth
     logto:
       tokenEndpoint: https://auth.staging.snatcherseal.com/oidc/token
