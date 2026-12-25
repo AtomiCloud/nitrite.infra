@@ -187,6 +187,11 @@ export async function main(argv: string[], io: IO) {
       }
       // 4. the NEW Jobs ran on the new database (the old ones were deleted above): then argon and zinc start again with the new ids
       for (const job of ['lithium-provisioner']) await poll(`Job ${job} to succeed`, () => kube(['get', 'job', job, '-o', 'jsonpath={.status.succeeded}']).trim() === '1', 120);
+      // silicon's Logto app has a NEW id after the wipe: refresh its ExternalSecret now (it would only do so every 5 minutes) and wait until it has, THEN restart
+      const refreshed = () => kube(['get', 'externalsecret', 'silicon', '-o', 'jsonpath={.status.refreshTime}']).trim();
+      const refreshedBefore = refreshed(); // the cluster's own clock: wait until it CHANGES (no clock of this computer involved)
+      io.kubectl(['annotate', 'externalsecret', 'silicon', `force-sync=${(io.now ?? (() => new Date().toISOString()))()}`, '--overwrite']);
+      await poll('the ExternalSecret silicon to be refreshed', () => refreshed() !== refreshedBefore && kube(['get', 'externalsecret', 'silicon', '-o', 'jsonpath={.status.conditions[0].status}']).trim() === 'True', 60);
       io.kubectl(['rollout', 'restart', 'deployment/zinc-api', 'deployment/nitrite-argon', 'deployment/nitrite-silicon']); // Reloader does not watch nitrite-dev
       for (const d of ['zinc-api', 'nitrite-argon', 'nitrite-silicon']) io.kubectl(['rollout', 'status', `deployment/${d}`, '--timeout=300s']);
       io.out('Wiped and back: new Postgres, Sync of nitrite-dev-lithium, nitrite-dev-zinc and nitrite-dev-silicon taken and finished, provisioner Job done, zinc, argon and silicon restarted. Check: scripts/dev-env status --cluster');

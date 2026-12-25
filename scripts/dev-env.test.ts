@@ -70,12 +70,15 @@ describe('refusals', () => {
     const started: Record<string, number> = {};
     const busy: Record<string, number> = { 'nitrite-dev-lithium': opts.busyFor ?? 0, 'nitrite-dev-zinc': 0, 'nitrite-dev-silicon': 0 };
     let pvcGone = false;
+    let refresh = 0;
     const kubectl = (a: string[]) => {
       const s = a.join(' ');
       calls.push(s);
       if (s.startsWith('get pvc')) return pvcGone ? opts.pvcAfter ?? '' : opts.pvc ?? 'dev-maindb-1 uid-old\n';
       if (s.startsWith('delete cluster')) pvcGone = true;
       if (s.startsWith('get job')) return '1';
+      if (s.includes('refreshTime')) return String(++refresh);
+      if (s.includes('conditions[0].status')) return 'True';
       return '';
     };
     const argoGet = (app: string, jp: string) => {
@@ -96,6 +99,10 @@ describe('refusals', () => {
     expect(i('delete cluster')).toBeLessThan(i('wait --for=condition=Ready'));
     expect(i('wait --for=condition=Ready')).toBeLessThan(i('annotate externalsecret zinc force-sync=T0'));
     expect(i('get job lithium-provisioner')).toBeLessThan(i('rollout restart deployment/zinc-api deployment/nitrite-argon deployment/nitrite-silicon'));
+    // silicon's Secret is refreshed (annotated, and its refreshTime changed) BEFORE the restart, else the pod starts with the old Logto app id
+    expect(i('annotate externalsecret silicon force-sync=')).toBeGreaterThan(i('get job lithium-provisioner'));
+    expect(i('annotate externalsecret silicon force-sync=')).toBeLessThan(i('rollout restart deployment/zinc-api deployment/nitrite-argon deployment/nitrite-silicon'));
+    expect(c.calls.filter((x, n) => x.includes('refreshTime') && n < i('rollout restart')).length).toBeGreaterThanOrEqual(2);
     expect(c.calls.some((x) => x.includes('lithium-test-user'))).toBe(false); // the password test user is gone: the test account is the fork's fixed code
     expect(c.order).toEqual(['nitrite-dev-lithium', 'nitrite-dev-zinc', 'nitrite-dev-silicon']);
     expect(c.calls.filter((x) => x.startsWith('rollout status')).length).toBe(3);
