@@ -18,6 +18,7 @@ cronSettings: &appSettings
   auth: *auth
 
 scheduler:
+  enabled: false # off for the real-ticket test; by git, because Argo undoes a change by hand here
   image: *image
   appSettings: *appSettings
 
@@ -25,7 +26,7 @@ scheduler:
 # ended and paid back. Every KTMB train leaves at :00, :15, :30 or :45, so a run every 5 minutes starts in that minute;
 # the later ones catch a seat that was still being bought then, and trains with other times.
 refunder:
-  enabled: true
+  enabled: false # off for the real-ticket test (true otherwise); comes back with the revert
   schedule: '*/5 * * * *'
   concurrencyPolicy: Forbid
   activeDeadlineSeconds: 240 # a run that hangs must not block the next one

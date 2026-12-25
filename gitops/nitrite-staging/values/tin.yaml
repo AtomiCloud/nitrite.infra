@@ -1,3 +1,7 @@
+# REAL-TICKET TEST, only for the named days (REAL_TICKET_TEST_DAYS in gitops/environments.test.ts), then reverted: every KTMB address
+# is the guard, the buyer, terminator and recoverer are enabled at 0 pods. What stops money is the guard + the GO file; may-pay is set
+# by hand on the pod. Do NOT sync this app without a word from the one who runs the test.
+#
 # STAGING tin (namespace nitrite-staging, D19): overrides on gitops/nitrite/values/tin.yaml.
 # Layered AFTER the prod file (Argo valueFiles: base, then this). YAML anchors
 # in the base are already expanded there, so every setting is repeated for each
@@ -18,6 +22,15 @@ image: &image
   tag: 1.81.0 # image-tag:tin (scripts/set-image-tags --env staging)
 
 appSettings: &appSettings
+  enricher:
+    userDataKey: "e2e:userData" # real-ticket test, goes away with the revert
+    storeKey: "e2e:store" # real-ticket test, goes away with the revert
+    delay: 100 # real-ticket test, goes away with the revert
+  pool:
+    key: "race:ktmb:pool" # real-ticket test, goes away with the revert
+  cdc:
+    host: "e2e-gate" # real-ticket test, goes away with the revert
+    port: 8080 # real-ticket test, goes away with the revert
   auth:
     logto:
       tokenEndpoint: https://auth.staging.snatcherseal.com/oidc/token
@@ -25,6 +38,8 @@ appSettings: &appSettings
   # Multi-slot: claim bookings on any of their accepted times and fence KTMB Pay in zinc (staging only; the buyer
   # itself stays OFF in staging, this only makes the deployed code slot-aware). Prod: base default false.
   buyer:
+    host: "e2e-gate" # real-ticket test, goes away with the revert
+    port: 8080 # real-ticket test, goes away with the revert
     slotAware: true
     # Tells the reservers which held seats the buyer has. Must run one deploy before reserver.stopAfterWin.
     # Staging first; prod: base default false.
@@ -32,6 +47,9 @@ appSettings: &appSettings
   # Reserver: quicker TLS handshake with KTMB (P-256 and X25519 only; falls back by itself if KTMB refuses).
   # Staging first; prod: base default false.
   ktmb:
+    apiUrl: "http://e2e-ktmb-guard:8081" # real-ticket test, goes away with the revert
+    appUrl: "http://e2e-ktmb-guard:8082" # real-ticket test, goes away with the revert
+    loginKey: "race:login-session" # real-ticket test, goes away with the revert
     fastTls: true
   # OFF since 2026-12-24: the check calls an unclear payment "not paid" when KTMB's wallet number stayed the same. That
   # number can stay the same after a paid ticket too (seen 2026-12-24, in one login session), so a paid ticket could be
@@ -47,14 +65,16 @@ appSettings: &appSettings
     callPauseMs: 250
     callSeconds: 10
   poller:
+    minGenerationSeconds: 65 # real-ticket test, goes away with the revert
     # Owner, 2026-12-24: poller -> pollee, and the pollee is helium's Rust poller. Every minute tin starts one Job that
     # lives 125 s, so two always overlap; each watches every date of tin's list in LIVE Redis: near dates with one open
     # question, far dates (lightDelay) every 2 s. Staging first; prod: base defaults engine jobs, fullDelay 10.
-    engine: pollee
-    fullDelay: 10
+    engine: "jobs" # real-ticket test, goes away with the revert
+    fullDelay: 100 # real-ticket test, goes away with the revert
     pollee:
+      configRef: "e2e-helium-config" # real-ticket test, goes away with the revert
       namespace: nitrite-staging
-      image: ghcr.io/atomicloud/nitrite.helium/helium-poller # base: the Bun poller
+      image: "ghcr.io/atomicloud/nitrite.helium/nitrite-helium" # real-ticket test, goes away with the revert
       version: v1.29.0 # image-tag:helium (must equal values/helium.yaml image.tag)
       # Both for all pollees together. A fuse against a bug, not a speed limit; when KTMB says "too many calls" the
       # pollees pause and go on at half speed.
@@ -86,14 +106,20 @@ reserver:
   replicaCount: *ktmbLogin
 
 buyer:
+  replicaCount: 0 # real-ticket test, goes away with the revert
+  enabled: true # real-ticket test, goes away with the revert
   image: *image
   appSettings: *appSettings
 
 terminator:
+  replicaCount: 0 # real-ticket test, goes away with the revert
+  enabled: true # real-ticket test, goes away with the revert
   image: *image
   appSettings: *appSettings
 
 recoverer:
+  replicaCount: 0 # real-ticket test, goes away with the revert
+  enabled: true # real-ticket test, goes away with the revert
   image: *image
   appSettings: *appSettings
 
