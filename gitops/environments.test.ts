@@ -54,6 +54,16 @@ test('guarantee: FAQ preview and paid sales are on in staging only', () => {
   expect(prodZinc.appSettings.Guarantee?.MultiTime ?? 'Off').toBe('Off');
 });
 
+// A Sync of tin starts whatever has pods in git, and those call KTMB: a person reads the diff and presses it. Every file of every
+// cluster is read, so a second app or an ApplicationSet with tin's chart cannot do it by itself either.
+test('nothing syncs tin or the Rust reserver by itself: no automated block, in any app of any cluster', () => {
+  const files = [...new Bun.Glob('gitops/{clusters,bootstrap}/**/*.yaml').scanSync({ cwd: root })];
+  const all = files.flatMap((x) => docsOf(read(x)));
+  const holds = all.filter((d) => ['Application', 'ApplicationSet'].includes(d?.kind) && /gitops\/charts\/(nitrite-tin|reserver)\b|nitrite\.tin\b/.test(JSON.stringify(d.spec)));
+  expect(holds.map((d) => d.metadata.name)).toEqual(expect.arrayContaining(['nitrite-tin', 'nitrite-staging-tin', 'nitrite-staging-reserver']));
+  for (const d of holds) expect({ app: d.metadata.name, kind: d.kind, automated: d.spec.syncPolicy?.automated }).toEqual({ app: d.metadata.name, kind: 'Application', automated: undefined });
+});
+
 describe('Argo apps: staging mirrors prod', () => {
   test('same apps, same waves, same sync mode (tin manual in both)', () => {
     expect(staging.map((a) => suffix(a.metadata.name))).toEqual(prod.map((a) => suffix(a.metadata.name)));
@@ -408,28 +418,39 @@ describe.skipIf(!process.env.RENDER_DIR)('refund job: on in staging, off in prod
     expect(job.spec.jobTemplate.spec.activeDeadlineSeconds).toBeLessThan(300);
   });
 
-  test('prod has no refund job, and nobody has the reverter (it could sell a paid seat twice)', () => {
-    expect(cronJobs('prod').map((d) => d.metadata.name)).toEqual(['helium-scheduler']);
+  test('prod runs no job of helium: the scheduler reads KTMB (owner, 25 Dec 2026), the refunder waits for one word; nobody has the reverter (it could sell a paid seat twice)', () => {
+    expect(cronJobs('prod').map((d) => d.metadata.name)).toEqual([]);
+    const base = Bun.YAML.parse(read('gitops/nitrite/values/helium.yaml')) as any;
+    expect([base.scheduler.enabled, base.refunder.enabled, base.reverter.enabled]).toEqual([false, false, false]);
     expect(cronJobs('staging').map((d) => d.metadata.name).sort()).toEqual(['helium-refunder', 'helium-scheduler']);
   });
 });
 
-describe('Rust pollee: only on staging, with a fuse', () => {
+describe('Rust pollee: both envs, with a fuse', () => {
   const values = (env: string, svc: string) => Bun.YAML.parse(read(`gitops/${env}/values/${svc}.yaml`)) as any;
-  const prod = values('nitrite', 'tin').appSettings.poller;
-  const staging = values('nitrite-staging', 'tin').appSettings.poller;
 
-  test('prod keeps the Jobs of the Bun poller', () => {
-    expect(prod.engine ?? 'jobs').toBe('jobs');
-    expect(prod.pollee.image).toBe('ghcr.io/atomicloud/nitrite.helium/nitrite-helium');
+  test.each(BOTH)('%s: the engine, its image and the fuse go together', (env) => {
+    const p = effective(env, 'tin').appSettings.poller;
+    expect(p.engine).toBe('pollee');
+    expect(p.pollee.image).toBe('ghcr.io/atomicloud/nitrite.helium/helium-poller');
+    expect(p.pollee.namespace).toBe(env === 'prod' ? PROD_NS : STAGING_NS);
+    expect(p.pollee.callsPerSecond).toBeGreaterThan(0);
+    expect(p.pollee.callsPerSecond).toBeLessThanOrEqual(1300);
+    expect(p.pollee.callsPerDate).toBeLessThanOrEqual(26);
   });
 
-  test('staging: the engine, its image and the fuse go together', () => {
-    expect(staging.engine).toBe('pollee');
-    expect(staging.pollee.image).toBe('ghcr.io/atomicloud/nitrite.helium/helium-poller');
-    expect(staging.pollee.callsPerSecond).toBeGreaterThan(0);
-    expect(staging.pollee.callsPerSecond).toBeLessThanOrEqual(1300);
-    expect(staging.pollee.callsPerDate).toBeLessThanOrEqual(26);
+  test.each(BOTH)('%s: the reserver has its own ktmb block and loses none of the common one (YAML merges are not deep)', (env) => {
+    const t = effective(env, 'tin');
+    expect(t.reserver.appSettings.ktmb).toMatchObject(t.appSettings.ktmb);
+    expect(t.reserver.appSettings.reserver).toEqual(t.appSettings.reserver);
+  });
+
+  test('how tin works is set once, for both envs: staging adds only its names', () => {
+    const { auth, poller, ...rest } = (Bun.YAML.parse(read('gitops/nitrite-staging/values/tin.yaml')) as any).appSettings;
+    expect(rest).toEqual({});
+    expect(Object.keys(poller.pollee).sort()).toEqual(['namespace', 'version']);
+    expect(Object.keys(poller)).toEqual(['pollee']);
+    expect(Object.keys(auth.logto).sort()).toEqual(['resource', 'tokenEndpoint']);
   });
 
   test('no long-running Rust poller next to it', () => {
@@ -908,8 +929,7 @@ describe.skipIf(!R || !existsSync(join(R ?? '', 'staging')))('rendered envs', ()
   test('tin buyer.slotAware: true in both envs; the buyer itself stays OFF and payEnabled stays false', () => {
     const stg = Bun.YAML.parse(read('gitops/nitrite-staging/values/tin.yaml')) as any;
     const base = Bun.YAML.parse(read('gitops/nitrite/values/tin.yaml')) as any;
-    expect(stg.appSettings.buyer.slotAware).toBe(true);
-    expect(base.appSettings.buyer.slotAware).toBe(true);
+    for (const env of BOTH) expect({ env, slotAware: effective(env, 'tin').appSettings.buyer.slotAware }).toEqual({ env, slotAware: true });
     expect(base.buyer.enabled).toBe(false);
     expect(base.appSettings.buyer.payEnabled).toBe(false);
     expect(JSON.stringify(stg)).not.toContain('payEnabled');
@@ -1210,7 +1230,7 @@ describe.skipIf(!R || !existsSync(join(R ?? '', 'staging')))('rendered envs', ()
       );
     const p = ids('prod');
     const s = ids('staging');
-    // helium-refunder: pays back bookings without a ticket; production waits for the owner's yes
+    // helium-refunder: pays back bookings without a ticket; production waits for one word. helium-scheduler: reads KTMB, off in production
     // quote: the internal quote service (its app, its read-only DB role password, its private model store and the
     // retrain CronJobs), staging only
     // helium-reserver: the reserver in Rust, 0 pods, staging only
@@ -1218,9 +1238,11 @@ describe.skipIf(!R || !existsSync(join(R ?? '', 'staging')))('rendered envs', ()
     expect([...s].filter((x) => !p.has(x)).sort()).toEqual([
       'Cluster/quote-store',
       'ConfigMap/helium-refunder-config',
+      'ConfigMap/helium-scheduler-config',
       'ConfigMap/lithium-silicon-app',
       'ConfigMap/quote-known-hosts',
       'CronJob/helium-refunder',
+      'CronJob/helium-scheduler',
       'CronJob/quote-retrain-nightly',
       'CronJob/quote-retrain-requests',
       'Deployment/helium-reserver',

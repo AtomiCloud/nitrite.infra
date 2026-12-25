@@ -1,7 +1,0 @@
-apiVersion: v2
-appVersion: 0.1.0
-description: Helm chart to deploy SecretStore that use secret of secrets pattern to
-  get project specific secrets
-name: sulfoxide-bromine
-type: application
-version: 1.8.0
