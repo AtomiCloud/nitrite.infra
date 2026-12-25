@@ -62,19 +62,8 @@ configs:
       hs.message = "Waiting for cluster"
       return hs
   repositories:
-    # Public chart sources (no credentials). The nitrite.* service repos are public.
-    nitrite-zinc:
-      type: git
-      url: https://github.com/AtomiCloud/nitrite.zinc.git
-    nitrite-tin:
-      type: git
-      url: https://github.com/AtomiCloud/nitrite.tin.git
-    nitrite-helium:
-      type: git
-      url: https://github.com/AtomiCloud/nitrite.helium.git
-    nitrite-argon:
-      type: git
-      url: https://github.com/AtomiCloud/nitrite.argon.git
+    # The git repos Argo reads (this infra repo, zinc, tin, helium) are PRIVATE and read over ssh with a read-only key each: the
+    # Secrets are made by terraform/platform (Argo starts before the secrets operator), not listed here. Argon is not read by Argo.
     # OCI registries the service charts pull dependencies from.
     ghcr-oci:
       type: helm

@@ -32,29 +32,42 @@ resource "helm_release" "argocd" {
   timeout = 900 # first pods wait for an Auto Mode node
 }
 
-# Argo CD's READ-ONLY key for THIS repo (it is private). It has to be here, not in gitops: Argo CD starts BEFORE the
-# secrets operator, and the root Application below already needs the key. The key is made by terraform/cluster
-# (ssm.tf, argocd/REPO_KEY) and lives in SSM; a rotation = rerun cluster, then this stack. Argo CD finds the Secret by
-# its label and URL. The URL here MUST be the one in gitops/bootstrap/root.yaml and every Application (a test checks).
+# Argo CD's READ-ONLY keys, one per repo it reads (they become private; a GitHub deploy key is per repo): this infra repo, and
+# zinc, tin and helium (their charts are read by git path at the release tag). They have to be here, not in gitops: Argo CD starts
+# BEFORE the secrets operator, and the root Application below already needs the infra key. Each key is made by terraform/cluster
+# (ssm.tf, argocd/REPO_KEY*) and lives in SSM; a rotation = rerun cluster, then this stack. Argo CD finds each Secret by its label and
+# URL. The infra URL here MUST be the one in gitops/bootstrap/root.yaml and every Application, and the service URLs the ones in the
+# Applications' chart sources (a test checks). Argon is not read by Argo CD (its chart is inside this repo): no key.
+locals {
+  argocd_repos = {
+    infra  = { url = local.infra_repo, ssm = "REPO_KEY" }
+    zinc   = { url = "git@github.com:AtomiCloud/nitrite.zinc.git", ssm = "REPO_KEY_ZINC" }
+    tin    = { url = "git@github.com:AtomiCloud/nitrite.tin.git", ssm = "REPO_KEY_TIN" }
+    helium = { url = "git@github.com:AtomiCloud/nitrite.helium.git", ssm = "REPO_KEY_HELIUM" }
+  }
+}
+
 data "aws_ssm_parameter" "argocd_repo_key" {
-  name            = "/${var.platform}/${var.landscape}/argocd/REPO_KEY"
+  for_each        = local.argocd_repos
+  name            = "/${var.platform}/${var.landscape}/argocd/${each.value.ssm}"
   with_decryption = true
 }
 
-resource "kubernetes_secret_v1" "argocd_repo_infra" {
+resource "kubernetes_secret_v1" "argocd_repo" {
+  for_each = local.argocd_repos
   metadata {
-    name      = "argocd-repo-nitrite-infra"
+    name      = "argocd-repo-nitrite-${each.key}"
     namespace = "argocd"
     labels    = { "argocd.argoproj.io/secret-type" = "repository" }
   }
   type = "Opaque"
   data = {
     type          = "git"
-    url           = local.infra_repo
-    sshPrivateKey = data.aws_ssm_parameter.argocd_repo_key.value
+    url           = each.value.url
+    sshPrivateKey = data.aws_ssm_parameter.argocd_repo_key[each.key].value
   }
 
-  depends_on = [helm_release.argocd, kubernetes_secret_v1.argocd_repo_infra]
+  depends_on = [helm_release.argocd]
 }
 
 # The root Application, from the SAME file a human would kubectl-apply.
@@ -75,5 +88,5 @@ resource "helm_release" "root" {
     }
   })]
 
-  depends_on = [helm_release.argocd]
+  depends_on = [helm_release.argocd, kubernetes_secret_v1.argocd_repo]
 }

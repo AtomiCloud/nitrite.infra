@@ -50,7 +50,22 @@ describe('Argo CD reads the private repos with a key', () => {
     expect(read('gitops/bootstrap/argocd-values.yaml')).not.toMatch(/knownHosts|ssh:\s*\n\s*knownHosts/);
     const tf = read('terraform/platform/main.tf');
     expect(tf).toContain('"argocd.argoproj.io/secret-type" = "repository"');
-    expect(tf).toContain('sshPrivateKey = data.aws_ssm_parameter.argocd_repo_key.value');
-    expect(tf).toMatch(/depends_on\s*=\s*\[helm_release\.argocd, kubernetes_secret_v1\.argocd_repo_infra\]/);
+    expect(tf).toContain('sshPrivateKey = data.aws_ssm_parameter.argocd_repo_key[each.key].value');
+    // the Secrets exist before Argo CD is asked to read anything, and the root Application waits for them
+    expect(tf).toMatch(/resource "kubernetes_secret_v1" "argocd_repo"[\s\S]*?depends_on = \[helm_release\.argocd\]\n\}/);
+    expect(tf).toMatch(/resource "helm_release" "root"[\s\S]*?depends_on = \[helm_release\.argocd, kubernetes_secret_v1\.argocd_repo\]/);
+  });
+
+  test('terraform/platform makes one Secret per repo Argo reads (infra, zinc, tin, helium; not argon), each with its own key from SSM', () => {
+    const tf = read('terraform/platform/main.tf');
+    const repos = [...tf.matchAll(/^\s+(\w+)\s+= \{ url = ([^,]+), ssm = "([A-Z_]+)" \}/gm)].map((m) => ({ k: m[1], url: m[2], ssm: m[3] }));
+    expect(repos.map((r) => r.k)).toEqual(['infra', 'zinc', 'tin', 'helium']);
+    expect(repos.map((r) => r.ssm)).toEqual(['REPO_KEY', 'REPO_KEY_ZINC', 'REPO_KEY_TIN', 'REPO_KEY_HELIUM']);
+    expect(tf).not.toMatch(/nitrite\.argon/);
+    // each key is made by the cluster stack, in the prod tree
+    const ssm = read('terraform/cluster/ssm.tf');
+    for (const r of repos) expect(ssm).toContain(`"argocd/${r.ssm}"`);
+    // and Argo CD's own repository list names none of them (the Secrets are the only way in)
+    expect(read('gitops/bootstrap/argocd-values.yaml')).not.toMatch(/github\.com\/AtomiCloud\/nitrite\.(zinc|tin|helium|argon)/);
   });
 });
