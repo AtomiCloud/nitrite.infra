@@ -4,25 +4,10 @@
 # module that copied it. gitops/environments.test.ts renders BOTH envs and fails
 # if a prod host, prod namespace or prod bucket leaks into staging.
 image: &image
-  tag: v1.25.1 # image-tag:helium (scripts/set-image-tags --env staging)
+  tag: v1.29.0 # image-tag:helium (scripts/set-image-tags --env staging)
 
-# Top level = ConfigMap helium-pollee-config (tin poller configRef, and the Rust poller below).
+# Top level = ConfigMap helium-pollee-config (tin poller configRef; the Rust pollee reads it too).
 appSettings:
-  app:
-    searcher:
-      spoofIp: true # the default, like the other pollers; written down because the speed tests need it
-    # tin's pollers (the Rust poller has its own settings below): two poller sets of a date overlap, so they take turns
-    # (8% fewer calls to KTMB) and publish a list of seats only when it changes, or every 400 ms (12 times fewer messages,
-    # 56% less reserver CPU). Checked on 10 real releases of a seat: it is seen at the same moment as before. Staging
-    # first; prod: base defaults false and 0.
-    poller:
-      takeTurns: true
-      repeatUnchangedMs: 400
-      # The Rust poller's speed test. In this file until the chart of its next release has them as `poller.settings`.
-      service:
-        callsPerDate: 26 # so that 25 really arrive
-        callsAtOnce: 2 # calls for one date that may wait for an answer together, like two pollers that overlap
-        logRates: true # one line per second with the lists per date, answer times and CPU time
   auth: &auth
     logto:
       tokenEndpoint: https://auth.staging.snatcherseal.com/oidc/token
@@ -31,24 +16,6 @@ appSettings:
 # The CronJobs: only what they use.
 cronSettings: &appSettings
   auth: *auth
-
-# The Rust poller, for the owner's speed tests: four pods on two servers, of which the test uses one or two at a time, and the first refusal ends it for all.
-# Together they have one budget. The build is the test branch, which can switch pods, open calls and connections while running.
-# It asks nothing until somebody writes a list to `ktmb:poller:targets` in LIVE Redis (a list that is there already
-# counts at once): tin's poller is off here and its engine stays `jobs`. The prefix keeps its messages away from the reserver.
-# gitops/environments.test.ts refuses a higher speed or more pods.
-poller:
-  enabled: false # the speed tests of 24 December are over
-  serviceTree: { landscape: raichu }
-  replicaCount: 4 # a server has 3 free CPUs, so the fourth pod brings the second server
-  image: { tag: 139ebd-test-poller-matrix } # only for this test, never merged in nitrite.helium
-  settings:
-    callsPerSecond: 1500 # the test holds 400 to 700
-    stopAtRefusal: true
-    channelPrefix: 'rust-small:'
-  nodeSelector: { durian.cloud/pinned: 'true' }
-  tolerations:
-    - { key: durian.cloud/pinned, operator: Exists, effect: NoSchedule }
 
 scheduler:
   image: *image
