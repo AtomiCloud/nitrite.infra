@@ -3,7 +3,7 @@
 # To let it call KTMB, in this order (RUNBOOK "Two reservers"):
 #   1. tin-reserver must read the key: tin values reserver.engineKey "reserver:engine"
 #   2. enabled: true here; it starts, takes the accounts and only watches
-#   3. on STATE: SET reserver:engine rust. Back: SET reserver:engine go (one minute at most)
+#   3. on STATE: SET reserver:engine off, every tin-reserver pod must log it, then SET reserver:engine rust. Back: SET reserver:engine go (one minute at most)
 enabled: false
 image:
   tag: v1.30.0 # first release with the image: set it together with enabled

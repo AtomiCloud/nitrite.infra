@@ -948,7 +948,7 @@ Its cookie secret is its own (SSM `/nitrite-staging/raichu/silicon/LOGTO_COOKIE_
 ### Two reservers (STAGING ONLY): tin-reserver in Go, helium-reserver in Rust
 
 Only one of them calls KTMB. The key `reserver:engine` on STATE says which: no key or `go` = tin-reserver, `rust` =
-helium-reserver, `off` = nobody. Both read it every second; the one that takes over waits 2 more seconds.
+helium-reserver, `off` = nobody. Both read it every second; the one that takes over waits 3 more seconds.
 helium-reserver has 0 pods until `gitops/nitrite-staging/values/reserver.yaml` says `enabled: true`.
 
 Switch over, in this order:
@@ -958,9 +958,10 @@ Switch over, in this order:
 2. `values/reserver.yaml`: the image tag, every account by loginKey in the order of tin, `maxReplicas` = their number,
    `enabled: true`. The pod only watches.
 3. Dashboard "Reserving": "KTMB accounts without a reserver" is 0.
-4. On STATE: `SET reserver:engine rust`.
+4. On STATE: `SET reserver:engine off`. Wait until EVERY pod of tin-reserver has logged `this reserver only watches`: one
+   that cannot read the key goes on calling. Then `SET reserver:engine rust`.
 
-Back: `SET reserver:engine go`. The pod of tin-reserver is still there and warm, it calls again after about 3 seconds.
+Back: `SET reserver:engine go`. The pod of tin-reserver is still there and warm, it calls again after about 4 seconds.
 
 Never delete `ktmb:lease:*` by hand while pods run, and keep STATE at one copy without eviction: a lost lease can give one
 account to two pods for 2 seconds.
