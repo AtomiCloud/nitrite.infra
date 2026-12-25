@@ -368,6 +368,23 @@ describe('staging tin', () => {
   });
 });
 
+describe.skipIf(!process.env.RENDER_DIR)('refund job: on in staging, off in prod', () => {
+  const cronJobs = (env: 'prod' | 'staging') =>
+    rendered(env).flatMap(({ text }) => docsOf(text).filter((d) => d.kind === 'CronJob' && /^helium-/.test(d.metadata?.name)));
+
+  test('staging: right after every departure, never two at once, with a time limit', () => {
+    const job = cronJobs('staging').find((d) => d.metadata.name === 'helium-refunder');
+    expect(job.spec).toMatchObject({ schedule: '*/5 * * * *', concurrencyPolicy: 'Forbid' });
+    expect(job.spec.suspend ?? false).toBe(false);
+    expect(job.spec.jobTemplate.spec.activeDeadlineSeconds).toBeLessThan(300);
+  });
+
+  test('prod has no refund job, and nobody has the reverter (it could sell a paid seat twice)', () => {
+    expect(cronJobs('prod').map((d) => d.metadata.name)).toEqual(['helium-scheduler']);
+    expect(cronJobs('staging').map((d) => d.metadata.name).sort()).toEqual(['helium-refunder', 'helium-scheduler']);
+  });
+});
+
 describe('Rust poller: small and only on staging', () => {
   const base = Bun.YAML.parse(read('gitops/nitrite/values/helium.yaml')) as any;
   const stg = Bun.YAML.parse(read('gitops/nitrite-staging/values/helium.yaml')) as any;
@@ -1081,11 +1098,14 @@ describe.skipIf(!R || !existsSync(join(R ?? '', 'staging')))('rendered envs', ()
       );
     const p = ids('prod');
     const s = ids('staging');
+    // helium-refunder: pays back bookings without a ticket; production waits for the owner's yes
     // quote: the internal quote service (its app, its read-only DB role password, its private model store and the
     // retrain CronJobs), staging only
     expect([...s].filter((x) => !p.has(x)).sort()).toEqual([
       'Cluster/quote-store',
+      'ConfigMap/helium-refunder-config',
       'ConfigMap/quote-known-hosts',
+      'CronJob/helium-refunder',
       'CronJob/quote-retrain-nightly',
       'CronJob/quote-retrain-requests',
       'Deployment/quote',

@@ -3,8 +3,8 @@
 # ============ EFFECT FENCES (owner ruling 2026-12-15) ============
 #   ON   scheduler  real KTMB schedule READS (SnatcherSeal robot account context)
 #   ON   pollee     (rendered here as config only; tin's poller starts the Jobs)
-#   OFF  refunder   posts refunds to zinc (demo Airwallex). Turn on after the
-#                   first booking smoke test; it is demo money only.
+#   OFF  refunder   ends bookings whose last train left without a ticket and pays them back (zinc does the money).
+#                   ON in staging. Here only with the owner's yes, and before the first customer.
 #   OFF  reverter   STAYS OFF, on staging too, also after launch: it can put a booking
 #                   back on sale while KTMB may already be paid for it = the same seat
 #                   bought twice. tin's recoverer does this job. See RUNBOOK.md, step 7.
