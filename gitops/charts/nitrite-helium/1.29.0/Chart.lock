@@ -1,0 +1,15 @@
+dependencies:
+- name: bun-cron-chart
+  repository: file://../cron_chart
+  version: 0.1.0
+- name: bun-cron-chart
+  repository: file://../cron_chart
+  version: 0.1.0
+- name: bun-cron-chart
+  repository: file://../cron_chart
+  version: 0.1.0
+- name: poller-chart
+  repository: file://../poller_chart
+  version: 0.1.0
+digest: sha256:7bd16b4bd1e98cd8511f0637a885316de53a9497076a4af3c3d91dbc1ca613c3
+generated: "2026-12-24T02:47:45.30648257Z"

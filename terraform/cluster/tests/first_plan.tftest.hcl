@@ -50,8 +50,8 @@ run "first_build_plans" {
     error_message = "staging params go under /nitrite-staging/raichu, prod ones stay under /nitrite/raichu"
   }
   assert {
-    condition     = length(aws_ssm_parameter.generated) == 16 && aws_ssm_parameter.generated["staging:zinc/ATOMI_Encryption__Secret"].name == "/nitrite-staging/raichu/zinc/ATOMI_Encryption__Secret" && aws_ssm_parameter.generated["zinc/ATOMI_Encryption__Secret"].name == "/nitrite/raichu/zinc/ATOMI_Encryption__Secret"
-    error_message = "staging has its OWN 10 generated keys (incl. its multi-slot passport key, the 3 quote service keys and silicon's cookie secret), prod has 6 (incl. its own passport key); the prod keys keep their names (and addresses)"
+    condition     = length(aws_ssm_parameter.generated) == 18 && aws_ssm_parameter.generated["staging:zinc/ATOMI_Encryption__Secret"].name == "/nitrite-staging/raichu/zinc/ATOMI_Encryption__Secret" && aws_ssm_parameter.generated["zinc/ATOMI_Encryption__Secret"].name == "/nitrite/raichu/zinc/ATOMI_Encryption__Secret"
+    error_message = "staging has its OWN 10 generated keys (prod 8 with Argo CD's 2 read keys) (incl. its multi-slot passport key, the 3 quote service keys and silicon's cookie secret), prod has 8 (incl. its own passport key and the 2 Argo CD read keys); the prod keys keep their names (and addresses)"
   }
   assert {
     condition     = aws_acm_certificate.brand.domain_name == "snatcherseal.com" && toset(aws_acm_certificate.brand.subject_alternative_names) == toset(["www.snatcherseal.com", "auth.snatcherseal.com", "api.snatcherseal.com"])
@@ -125,6 +125,16 @@ run "first_build_plans" {
     error_message = "a staging database role reaches ONLY the staging backup bucket and only its own prefix; production's roles never name staging"
   }
   assert {
+    condition = (
+      aws_ssm_parameter.generated["argocd/REPO_KEY"].name == "/nitrite/raichu/argocd/REPO_KEY" &&
+      tls_private_key.generated["argocd/REPO_KEY"].algorithm == "ED25519" &&
+      aws_ssm_parameter.generated["argocd/REPO_KEY_ZINC"].name == "/nitrite/raichu/argocd/REPO_KEY_ZINC" &&
+      alltrue([for k in keys(aws_ssm_parameter.generated) : tls_private_key.generated[k].algorithm == "ED25519" if strcontains(k, "argocd/")]) &&
+      toset([for k in keys(aws_ssm_parameter.generated) : k if strcontains(k, "argocd/")]) == toset(["argocd/REPO_KEY", "argocd/REPO_KEY_ZINC"])
+    )
+    error_message = "Argo CD gets one ed25519 read key per repo it reads (infra, zinc; none for tin, helium, argon: their charts are copies in this repo), all in the PROD tree"
+  }
+  assert {
     condition     = aws_eks_pod_identity_association.pod["zinc_api_staging"].namespace == "nitrite-staging" && aws_s3_bucket.this["staging_store"].bucket == "snatcherseal-nitrite-raichu-staging-store"
     error_message = "staging zinc gets its own bucket and Pod Identity in nitrite-staging"
   }
@@ -185,6 +195,7 @@ run "rotation_of_one_key_plans" {
       staging_tin     = { encryptor_key = "g0000000000000000000000000000000" }
       staging_argon   = { logto_cookie_secret = "h00000000000000000000000000000000000000000000000" }
       staging_silicon = { logto_cookie_secret = "s00000000000000000000000000000000000000000000000" }
+      argocd          = { repo_key = "not-a-real-key", repo_key_zinc = "not-a-real-key" }
       staging_quote   = { quote_token = "t00000000000000000000000000000000000000000000000", db_password = "w000000000000000000000000000000000000000", deploy_key = "not-a-real-key" }
     }
   }
@@ -214,6 +225,7 @@ run "restore_with_derived_plans" {
       staging_tin     = { encryptor_key = "g0000000000000000000000000000000" }
       staging_argon   = { logto_cookie_secret = "h00000000000000000000000000000000000000000000000" }
       staging_silicon = { logto_cookie_secret = "s00000000000000000000000000000000000000000000000" }
+      argocd          = { repo_key = "not-a-real-key", repo_key_zinc = "not-a-real-key" }
       staging_quote   = { quote_token = "t00000000000000000000000000000000000000000000000", db_password = "w000000000000000000000000000000000000000", deploy_key = "not-a-real-key" }
     }
   }
@@ -362,6 +374,7 @@ run "adding_pii_reference_key_needs_the_explicit_flag" {
       staging_tin     = { encryptor_key = "g0000000000000000000000000000000" }
       staging_argon   = { logto_cookie_secret = "h00000000000000000000000000000000000000000000000" }
       staging_silicon = { logto_cookie_secret = "s00000000000000000000000000000000000000000000000" }
+      argocd          = { repo_key = "not-a-real-key", repo_key_zinc = "not-a-real-key" }
     }
   }
   override_data {
@@ -387,6 +400,7 @@ run "adding_pii_reference_key_with_the_flag_keeps_live_keys" {
       staging_tin     = { encryptor_key = "g0000000000000000000000000000000" }
       staging_argon   = { logto_cookie_secret = "h00000000000000000000000000000000000000000000000" }
       staging_silicon = { logto_cookie_secret = "s00000000000000000000000000000000000000000000000" }
+      argocd          = { repo_key = "not-a-real-key", repo_key_zinc = "not-a-real-key" }
     }
   }
   override_data {
@@ -616,6 +630,7 @@ run "adding_staging_passport_key_needs_the_explicit_flag" {
       staging_tin     = { encryptor_key = "g0000000000000000000000000000000" }
       staging_argon   = { logto_cookie_secret = "h00000000000000000000000000000000000000000000000" }
       staging_silicon = { logto_cookie_secret = "s00000000000000000000000000000000000000000000000" }
+      argocd          = { repo_key = "not-a-real-key", repo_key_zinc = "not-a-real-key" }
     }
   }
   override_data {
@@ -641,6 +656,7 @@ run "adding_staging_passport_key_with_the_flag_keeps_live_keys" {
       staging_tin     = { encryptor_key = "g0000000000000000000000000000000" }
       staging_argon   = { logto_cookie_secret = "h00000000000000000000000000000000000000000000000" }
       staging_silicon = { logto_cookie_secret = "s00000000000000000000000000000000000000000000000" }
+      argocd          = { repo_key = "not-a-real-key", repo_key_zinc = "not-a-real-key" }
     }
   }
   override_data {
@@ -678,6 +694,7 @@ run "adding_staging_quote_keys_needs_the_explicit_flag" {
       staging_tin     = { encryptor_key = "g0000000000000000000000000000000" }
       staging_argon   = { logto_cookie_secret = "h00000000000000000000000000000000000000000000000" }
       staging_silicon = { logto_cookie_secret = "s00000000000000000000000000000000000000000000000" }
+      argocd          = { repo_key = "not-a-real-key", repo_key_zinc = "not-a-real-key" }
     }
   }
   override_data {
@@ -703,6 +720,7 @@ run "adding_staging_quote_keys_with_the_flag_keeps_live_keys" {
       staging_tin     = { encryptor_key = "g0000000000000000000000000000000" }
       staging_argon   = { logto_cookie_secret = "h00000000000000000000000000000000000000000000000" }
       staging_silicon = { logto_cookie_secret = "s00000000000000000000000000000000000000000000000" }
+      argocd          = { repo_key = "not-a-real-key", repo_key_zinc = "not-a-real-key" }
     }
   }
   override_data {
@@ -747,6 +765,7 @@ run "live_quote_deploy_key_missing_from_derived_fails" {
       staging_tin     = { encryptor_key = "g0000000000000000000000000000000" }
       staging_argon   = { logto_cookie_secret = "h00000000000000000000000000000000000000000000000" }
       staging_silicon = { logto_cookie_secret = "s00000000000000000000000000000000000000000000000" }
+      argocd          = { repo_key = "not-a-real-key", repo_key_zinc = "not-a-real-key" }
       staging_quote   = { quote_token = "t00000000000000000000000000000000000000000000000", db_password = "w000000000000000000000000000000000000000" }
     }
   }
@@ -769,6 +788,7 @@ run "rotating_the_quote_deploy_key_takes_the_fresh_key" {
       staging_tin     = { encryptor_key = "g0000000000000000000000000000000" }
       staging_argon   = { logto_cookie_secret = "h00000000000000000000000000000000000000000000000" }
       staging_silicon = { logto_cookie_secret = "s00000000000000000000000000000000000000000000000" }
+      argocd          = { repo_key = "not-a-real-key", repo_key_zinc = "not-a-real-key" }
       staging_quote   = { quote_token = "t00000000000000000000000000000000000000000000000", db_password = "w000000000000000000000000000000000000000", deploy_key = "old-key-from-derived" }
     }
   }

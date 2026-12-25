@@ -21,8 +21,8 @@ for (const [env, dfs] of Object.entries(envs)) {
   });
 }
 
-test('staging: every cache and its helper containers run v2.2.1; only tin-livecache asks for 250m', () => {
-  for (const d of envs.staging) {
+for (const [env, dfs] of Object.entries(envs)) test(`${env}: every cache and its helper containers run v2.2.1; only tin-livecache asks for 250m`, () => {
+  for (const d of dfs) {
     expect(d.spec.image).toBe('docker.dragonflydb.io/dragonflydb/dragonfly:v2.2.1');
     for (const c of helpers(d)) expect(c.image).toBe(d.spec.image);
     expect(d.spec.resources.requests.cpu).toBe(d.metadata.name === 'tin-livecache' ? '250m' : '50m');

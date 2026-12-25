@@ -1,0 +1,92 @@
+serviceTree: &serviceTree
+  landscape: &landscape
+
+tags: &tags
+  atomi.cloud/landscape: *landscape
+
+# This sets the container image more information can be found here: https://kubernetes.io/docs/concepts/containers/images/
+image:
+  repository: ghcr.io/atomicloud/aldehyde.logto
+  pullPolicy: IfNotPresent
+  tag: '1.46.0'
+
+imagePullSecrets: [ ]
+nameOverride: ''
+fullnameOverride: 'lithium-authapi'
+
+bromine:
+  enable: false
+
+# This block is for setting up the ingress for more information can be found here: https://kubernetes.io/docs/concepts/services-networking/ingress/
+ingress:
+  enabled: false
+  className: traefik
+  hosts:
+    - host: api.lithium.aldehyde.lapras.lvh.me
+      paths:
+        - path: /
+          pathType: ImplementationSpecific
+  tls: [ ]
+
+# Optional separate ingress for the admin portal
+adminIngress:
+  enabled: false
+  className: traefik
+  hosts:
+    - host: admin.lithium.aldehyde.lapras.lvh.me
+      paths:
+        - path: /
+          pathType: ImplementationSpecific
+  tls: [ ]
+
+resources:
+  limits:
+    cpu: 1
+    memory: 1Gi
+  requests:
+    cpu: 100m
+    memory: 64Mi
+
+# This section is for setting up autoscaling more information can be found here: https://kubernetes.io/docs/concepts/workloads/autoscaling/
+replicaCount: 1
+
+## No additional volumes or mounts required
+
+nodeSelector: { }
+
+tolerations: [ ]
+
+affinity: { }
+
+maincache:
+  fullnameOverride: 'lithium-maincache'
+  resources:
+    requests:
+      memory: 256Mi
+      cpu: 100m
+    limits:
+      memory: 512Mi
+      cpu: 250m
+
+app:
+  # Public endpoints
+  endpoint: "https://api.atomi.dev/"        # e.g., https://auth.example.com
+  adminEndpoint: "https://admin.atomi.dev/"   # e.g., https://admin-auth.example.com
+
+# Local/transient: run an in-cluster Postgres instead of an external (Neon) DB.
+maindb:
+  enable: true
+  fullnameOverride: 'lithium-maindb'
+
+secrets:
+  create: true
+  nameOverride: ''
+  data:
+    # Points at the bundled maindb above (same credentials).
+    DB_URL: 'postgres://logto:supersecret@lithium-maindb:5432/logto'
+
+# OIDC key rotation (DB-managed keys)
+oidc:
+  rotate:
+    cookieKeys: false
+    enabled: false

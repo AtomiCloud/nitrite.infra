@@ -22,10 +22,10 @@ spec:
       helm:
         releaseName: grafana-operator
         valueFiles: [$values/gitops/monitoring/values/operator.yaml]
-    - repoURL: https://github.com/AtomiCloud/nitrite.infra.git
+    - repoURL: git@github.com:AtomiCloud/nitrite.infra.git
       targetRevision: main
       ref: values
-    - repoURL: https://github.com/AtomiCloud/nitrite.infra.git
+    - repoURL: git@github.com:AtomiCloud/nitrite.infra.git
       targetRevision: main
       path: gitops/charts/monitoring
       helm:

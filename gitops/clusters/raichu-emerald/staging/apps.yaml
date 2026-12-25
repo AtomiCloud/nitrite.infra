@@ -23,7 +23,7 @@ metadata:
 spec:
   project: default
   source:
-    repoURL: https://github.com/AtomiCloud/nitrite.infra.git
+    repoURL: git@github.com:AtomiCloud/nitrite.infra.git
     targetRevision: main
     path: gitops/nitrite-staging/data
   destination:
@@ -48,13 +48,14 @@ metadata:
 spec:
   project: default
   sources:
-    - repoURL: ghcr.io/atomicloud/aldehyde.lithium
-      chart: aldehyde-lithium
-      targetRevision: v1.9.0 # STAGING first, two pods: needs chart v1.9.0 (spread, PDB, pre-stop sleep, DB pool size). Prod stays v1.6.0
+    # The sign-in chart is kept IN this repo (gitops/charts/aldehyde-lithium/v1.9.0, scripts/vendor-chart lithium <version>, checked by checksums), not read from a package.
+    - repoURL: git@github.com:AtomiCloud/nitrite.infra.git
+      targetRevision: main
+      path: gitops/charts/aldehyde-lithium/v1.9.0 # STAGING first, two pods: needs chart v1.9.0 (spread, PDB, pre-stop sleep, DB pool size). Prod stays v1.6.0
       helm:
         releaseName: lithium
         valueFiles: [$values/gitops/nitrite/values/lithium.yaml, $values/gitops/nitrite-staging/values/lithium.yaml]
-    - repoURL: https://github.com/AtomiCloud/nitrite.infra.git
+    - repoURL: git@github.com:AtomiCloud/nitrite.infra.git
       targetRevision: main
       ref: values
     # kustomize dir: the Logto DB CONNECT grant (Sync hook, wave 5), the
@@ -62,7 +63,7 @@ spec:
     # lithium-provisioner (PostSync: API resource, roles, apps, JWT claims,
     # sign-in experience; then the creds into that Secret).
     # From-scratch builds need no hand step (RUNBOOK 6).
-    - repoURL: https://github.com/AtomiCloud/nitrite.infra.git
+    - repoURL: git@github.com:AtomiCloud/nitrite.infra.git
       targetRevision: main
       path: gitops/nitrite-staging/lithium
   destination:
@@ -93,17 +94,17 @@ metadata:
 spec:
   project: default
   sources:
-    - repoURL: https://github.com/AtomiCloud/nitrite.zinc.git
+    - repoURL: git@github.com:AtomiCloud/nitrite.zinc.git
       targetRevision: main
       path: infra/root_chart
       helm:
         releaseName: zinc
         valueFiles: [$values/gitops/nitrite/values/zinc.yaml, $values/gitops/nitrite-staging/values/zinc.yaml]
-    - repoURL: https://github.com/AtomiCloud/nitrite.infra.git
+    - repoURL: git@github.com:AtomiCloud/nitrite.infra.git
       targetRevision: main
       ref: values
     # Its env Secret (ExternalSecret, wave -1), kept with its consumer.
-    - repoURL: https://github.com/AtomiCloud/nitrite.infra.git
+    - repoURL: git@github.com:AtomiCloud/nitrite.infra.git
       targetRevision: main
       path: gitops/nitrite-staging/secrets/zinc
   destination:
@@ -135,18 +136,18 @@ metadata:
 spec:
   project: default
   sources:
-    # Published chart (public OCI, anonymous pull). Bump with the image tag.
-    - repoURL: ghcr.io/atomicloud/nitrite.helium
-      chart: root-chart
-      targetRevision: 1.29.0 # chart-version:helium (staging pin) (= image tag without a leading "v")
+    # The chart is a checked copy in this repo (scripts/vendor-chart helium <version>, dependencies built clean, checksums): the service repo is private and Argo CD never reads it for the chart. set-image-tags moves it with the image tag.
+    - repoURL: git@github.com:AtomiCloud/nitrite.infra.git
+      targetRevision: main
+      path: gitops/charts/nitrite-helium/1.29.0
       helm:
         releaseName: helium
         valueFiles: [$values/gitops/nitrite/values/helium.yaml, $values/gitops/nitrite-staging/values/helium.yaml]
-    - repoURL: https://github.com/AtomiCloud/nitrite.infra.git
+    - repoURL: git@github.com:AtomiCloud/nitrite.infra.git
       targetRevision: main
       ref: values
     # Its env Secret (ExternalSecret, wave -1), kept with its consumer.
-    - repoURL: https://github.com/AtomiCloud/nitrite.infra.git
+    - repoURL: git@github.com:AtomiCloud/nitrite.infra.git
       targetRevision: main
       path: gitops/nitrite-staging/secrets/helium
   destination:
@@ -170,21 +171,18 @@ metadata:
 spec:
   project: default
   sources:
-    # Published chart (public OCI, anonymous pull). Bump with the image tag
-    # (tin.yaml image.tag; tin tags have NO "v": chart 1.60.0, image 1.60.0).
-    # 1.60.0 predates G13 (tin PR 24): with empty Logto creds it refuses to
-    # start, which is fine while tin is synced by hand after RUNBOOK 6.
-    - repoURL: ghcr.io/atomicloud/nitrite.tin
-      chart: root-chart
-      targetRevision: 1.81.0 # chart-version:tin (staging pin) (= image tag without a leading "v")
+    # The chart is a checked copy in this repo (scripts/vendor-chart tin <version>, dependencies built clean, checksums): the service repo is private and Argo CD never reads it for the chart. set-image-tags moves it with the image tag.
+    - repoURL: git@github.com:AtomiCloud/nitrite.infra.git
+      targetRevision: main
+      path: gitops/charts/nitrite-tin/1.81.0
       helm:
         releaseName: tin
         valueFiles: [$values/gitops/nitrite/values/tin.yaml, $values/gitops/nitrite-staging/values/tin.yaml]
-    - repoURL: https://github.com/AtomiCloud/nitrite.infra.git
+    - repoURL: git@github.com:AtomiCloud/nitrite.infra.git
       targetRevision: main
       ref: values
     # Its env Secret (ExternalSecret, wave -1), kept with its consumer.
-    - repoURL: https://github.com/AtomiCloud/nitrite.infra.git
+    - repoURL: git@github.com:AtomiCloud/nitrite.infra.git
       targetRevision: main
       path: gitops/nitrite-staging/secrets/tin
   destination:
@@ -210,17 +208,17 @@ metadata:
 spec:
   project: default
   sources:
-    - repoURL: https://github.com/AtomiCloud/nitrite.infra.git
+    - repoURL: git@github.com:AtomiCloud/nitrite.infra.git
       targetRevision: main
       path: gitops/charts/argon
       helm:
         releaseName: argon
         valueFiles: [$values/gitops/nitrite/values/argon.yaml, $values/gitops/nitrite-staging/values/argon.yaml]
-    - repoURL: https://github.com/AtomiCloud/nitrite.infra.git
+    - repoURL: git@github.com:AtomiCloud/nitrite.infra.git
       targetRevision: main
       ref: values
     # Its env Secret (ExternalSecret, wave -1), kept with its consumer.
-    - repoURL: https://github.com/AtomiCloud/nitrite.infra.git
+    - repoURL: git@github.com:AtomiCloud/nitrite.infra.git
       targetRevision: main
       path: gitops/nitrite-staging/secrets/argon
   destination:
@@ -260,17 +258,17 @@ metadata:
 spec:
   project: default
   sources:
-    - repoURL: https://github.com/AtomiCloud/nitrite.infra.git
+    - repoURL: git@github.com:AtomiCloud/nitrite.infra.git
       targetRevision: main
       path: gitops/charts/argon
       helm:
         releaseName: silicon
         valueFiles: [$values/gitops/nitrite-staging/values/silicon.yaml] # its OWN values file only
-    - repoURL: https://github.com/AtomiCloud/nitrite.infra.git
+    - repoURL: git@github.com:AtomiCloud/nitrite.infra.git
       targetRevision: main
       ref: values
     # Its sign-in Job (Sync hook, wave -2) and its env Secret (ExternalSecret, wave -1), kept with it.
-    - repoURL: https://github.com/AtomiCloud/nitrite.infra.git
+    - repoURL: git@github.com:AtomiCloud/nitrite.infra.git
       targetRevision: main
       path: gitops/nitrite-staging/lithium/silicon # its sign-in Job (Sync hook, wave -2) + its ExternalSecret (wave -1)
   destination:
@@ -308,17 +306,17 @@ metadata:
 spec:
   project: default
   sources:
-    - repoURL: https://github.com/AtomiCloud/nitrite.infra.git
+    - repoURL: git@github.com:AtomiCloud/nitrite.infra.git
       targetRevision: main
       path: gitops/charts/quote
       helm:
         releaseName: quote
         valueFiles: [$values/gitops/nitrite-staging/values/quote.yaml]
-    - repoURL: https://github.com/AtomiCloud/nitrite.infra.git
+    - repoURL: git@github.com:AtomiCloud/nitrite.infra.git
       targetRevision: main
       ref: values
     # Its env Secret + deploy key (ExternalSecrets, wave -1), kept with their consumer.
-    - repoURL: https://github.com/AtomiCloud/nitrite.infra.git
+    - repoURL: git@github.com:AtomiCloud/nitrite.infra.git
       targetRevision: main
       path: gitops/nitrite-staging/secrets/quote
   destination:

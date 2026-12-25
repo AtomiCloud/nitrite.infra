@@ -4,7 +4,7 @@
 # Differences from prod:
 #   - the SAME setup as prod: two copies of each database, a daily backup, WAL archiving and a PDB. Its own
 #     backup bucket, kept 3 days (prod: 30). Only the numbers differ.
-#   - Not in prod yet (STAGING ONLY): the quote_ro role, max_connections 200, lighter Dragonfly asks.
+#   - Not in prod yet (STAGING ONLY): the quote_ro and monitoring_ro database roles.
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 namespace: nitrite-staging
@@ -26,40 +26,6 @@ patches:
       - op: replace
         path: /spec/retentionPolicy
         value: 3d
-  # Dragonfly v2.2.1 in staging first (the base, so prod, follows in a prod batch:
-  # nitrite-data syncs by itself). It fixes a cache-mode bug (unreachable keys;
-  # zinc-maincache uses that mode). It is not faster (measured, docs/CACHE-LATENCY.md).
-  - target: { group: dragonflydb.io, kind: Dragonfly }
-    patch: |-
-      - op: add
-        path: /spec/image
-        value: docker.dragonflydb.io/dragonflydb/dragonfly:v2.2.1
-  - target: { group: dragonflydb.io, kind: Dragonfly, name: (tin-livecache|tin-statecache|zinc-streamcache) }
-    patch: |-
-      - op: replace
-        path: /spec/additionalContainers/0/image
-        value: docker.dragonflydb.io/dragonflydb/dragonfly:v2.2.1
-  - target: { group: dragonflydb.io, kind: Dragonfly, name: tin-statecache }
-    patch: |-
-      - op: replace
-        path: /spec/initContainers/0/image
-        value: docker.dragonflydb.io/dragonflydb/dragonfly:v2.2.1
-  # Ask only for what a cache uses: 5-17 MB each, measured 2026-12-23 during a race
-  # (the base asks 320Mi). The limit (448Mi) and --maxmemory (300mb) stay, so a cache
-  # may still grow; only the room kept free for it shrinks.
-  - target: { group: dragonflydb.io, kind: Dragonfly }
-    patch: |-
-      - op: replace
-        path: /spec/resources/requests/memory
-        value: 64Mi
-  # The poller -> reserver messages go through tin-livecache. When its node is busy,
-  # 250m keeps the slowest 5% near 0.5 ms for a receiver on another node (50m: ~1.5 ms). No CPU limit on purpose: a limit
-  # pauses the cache in the middle of a burst.
-  - target: { group: dragonflydb.io, kind: Dragonfly, name: tin-livecache }
-    patch: |-
-      - op: replace
-        path: /spec/resources/requests/cpu
-        value: 250m
   # STAGING ONLY: the internal quote service reads zinc's database through its own
   # READ-ONLY role. CNPG creates and keeps it (managed role; password from the Secret
   # made by quote-role.yaml). pg_read_all_data = SELECT on every table, no write
@@ -103,14 +69,3 @@ patches:
               bypassrls: false
               connectionLimit: 10
               passwordSecret: { name: monitoring-maindb-role }
-  # Two zinc pods (Npgsql default pool: 100 per pod) and two Logto pods (20 per pool, several pools) can ask for more
-  # than Postgres' default 100 connections in total: 200 for both. A change NEEDS A RESTART of each database (CNPG:
-  # the second copy first, then a switchover = some seconds of "database down"); say so before the sync. Logto's own pool is also cut
-  # (DATABASE_POOL_SIZE 10, with the lithium chart v1.9.0).
-  - target: { group: postgresql.cnpg.io, kind: Cluster, name: (zinc-maindb|lithium-maindb) }
-    patch: |-
-      - op: add
-        path: /spec/postgresql
-        value:
-          parameters:
-            max_connections: "200"

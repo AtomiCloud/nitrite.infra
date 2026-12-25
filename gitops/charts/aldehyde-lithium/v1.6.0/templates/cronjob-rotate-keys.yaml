@@ -1,0 +1,43 @@
+{{- if .Values.oidc.rotate.enabled }}
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: {{ include "aldehyde-lithium.fullname-with-suffix" (dict "root" . "arg" "rotate-keys") }}
+  labels:
+    {{- include "aldehyde-lithium.labels" . | nindent 4 }}
+  annotations: {{- include "aldehyde-lithium.annotations" . | nindent 4 }}
+    argocd.argoproj.io/sync-wave: "{{ .Values.syncWaves.migrationJob | default "5" }}"
+spec:
+  schedule: {{ .Values.oidc.rotate.schedule | default "0 0 * * *" | quote }}
+  jobTemplate:
+    spec:
+      backoffLimit: {{ .Values.oidc.rotate.backoffLimit | default 0 }}
+      template:
+        metadata:
+          annotations: {{- include "aldehyde-lithium.annotations" . | nindent 12 }}
+          labels:
+            {{- include "aldehyde-lithium.labels" . | nindent 12 }}
+        spec:
+          restartPolicy: OnFailure
+          {{- with .Values.imagePullSecrets }}
+          imagePullSecrets:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          serviceAccountName: {{ include "aldehyde-lithium.serviceAccountName" . }}
+          containers:
+            - name: rotate
+              image: "{{ .Values.image.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}"
+              imagePullPolicy: {{ .Values.image.pullPolicy }}
+              command: ["sh", "-lc"]
+              args:
+                - >-
+                  npm run cli db config rotate oidc.privateKeys -- --type {{ .Values.oidc.rotate.type | default "ec" }}
+                  {{- if .Values.oidc.rotate.cookieKeys }} && npm run cli db config rotate oidc.cookieKeys {{- end }}
+              envFrom:
+                - configMapRef:
+                    name: {{ include "aldehyde-lithium.fullname" . }}-app
+                - secretRef:
+                    name: {{ default (printf "%s-app" (include "aldehyde-lithium.fullname" .)) .Values.secrets.nameOverride }}
+                - secretRef:
+                    name: {{ include "aldehyde-lithium.fullname-with-suffix" (dict "root" . "arg" "redis") }}
+{{- end }}

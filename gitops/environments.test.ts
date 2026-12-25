@@ -118,8 +118,9 @@ describe('image pins are per env', () => {
         const tags = readdirSync(join(root, dir)).flatMap((f) => tagIn(`${dir}/${f}`, svc));
         expect(tags.length).toBeGreaterThan(0);
         expect(new Set(tags).size).toBe(1); // e.g. helium image == tin's pollee version
-        const chart = read(apps).match(new RegExp(`targetRevision: (\\S+) # chart-version:${svc}\\b`))?.[1];
-        if (chart) expect(chart).toBe(tags[0]!.replace(/^v/, ''));
+        // helium and tin: the chart is a copy in this repo whose directory is the chart version (release X.Y.Z, or 0.0.0-<tag> for a build); zinc's prod chart has its own test below
+        const chartDir = svc === 'tin' || svc === 'helium' ? read(apps).match(new RegExp(`path: gitops/charts/nitrite-${svc}/(\\S+)`))?.[1] : undefined;
+        if (chartDir) expect(chartDir).toBe(/^\d+\.\d+\.\d+$/.test(tags[0]!.replace(/^v/, '')) ? tags[0]!.replace(/^v/, '') : `0.0.0-${tags[0]}`);
       }
     });
   }
@@ -132,7 +133,7 @@ describe('image pins are per env', () => {
       expect(apps.length).toBeGreaterThan(0);
       for (const a of apps)
         for (const s of a.spec.sources ?? [a.spec.source])
-          if (s.repoURL !== 'https://github.com/AtomiCloud/nitrite.infra.git') expect(`${a.metadata.name} ${s.targetRevision}`).toMatch(/ v?\d+\.\d+\.\d+$/);
+          if (s.repoURL !== 'git@github.com:AtomiCloud/nitrite.infra.git') expect(`${a.metadata.name} ${s.targetRevision}`).toMatch(/ v?\d+\.\d+\.\d+$/);
     }
   });
 
@@ -596,7 +597,7 @@ describe('two pods or more (staging first, owner 2026-12-24)', () => {
     expect(l.terminationGracePeriodSeconds).toBeGreaterThanOrEqual(l.preStopSleepSeconds + 15);
     expect(l.rollingUpdate).toEqual({ maxSurge: 2, maxUnavailable: 0 });
     expect(l.app.databasePoolSize).toBe(10);
-    const rev = (env: string, f: string) => read(f).match(/chart: aldehyde-lithium\n\s+targetRevision: (v[\d.]+)/)?.[1];
+    const rev = (env: string, f: string) => read(f).match(/path: gitops\/charts\/aldehyde-lithium\/(v[\d.]+)/)?.[1]; // the chart is a copy in this repo: the directory is the version
     expect(rev('staging', 'gitops/clusters/raichu-emerald/staging/apps.yaml')).toBe('v1.9.0');
     expect(rev('prod', 'gitops/clusters/raichu-emerald/nitrite.yaml')).toBe('v1.6.0'); // prod follows by its own PR
   });
@@ -608,8 +609,10 @@ describe('two pods or more (staging first, owner 2026-12-24)', () => {
     // Logto: up to 3 pools x pool size per pod, up to 5 pods (3 + a rollout of 2); a SEPARATE database, not added to zinc's
     expect(3 * sv('lithium').app.databasePoolSize * (sv('lithium').autoscaling.maxReplicas + sv('lithium').rollingUpdate.maxSurge)).toBeLessThanOrEqual(200);
   });
-  test('staging databases: max_connections 200 for zinc-maindb and lithium-maindb', () => {
-    expect(read('gitops/nitrite-staging/data/kustomization.yaml')).toContain('max_connections: "200"');
+  test('both databases of both environments: max_connections 200, set once in the shared file', () => {
+    const dbs = docs('gitops/nitrite/data/postgres.yaml').filter((d) => d.kind === 'Cluster');
+    expect(dbs.map((d) => [d.metadata.name, d.spec.postgresql.parameters.max_connections])).toEqual([['zinc-maindb', '200'], ['lithium-maindb', '200']]);
+    expect(read('gitops/nitrite-staging/data/kustomization.yaml')).not.toContain('max_connections:');
   });
 });
 
@@ -957,7 +960,7 @@ describe.skipIf(!R || !existsSync(join(R ?? '', 'staging')))('rendered envs', ()
     for (const env of ['prod', 'staging'] as const) expect({ env, live: zincFlags(env).allowLive.some(truthy) }).toEqual({ env, live: false });
   });
 
-  test('zinc email: ON over SES from noreply@snatcherseal.com in both envs (ES env agrees)', () => {
+  test('zinc email over SES from noreply@snatcherseal.com: ON in staging, OFF in prod for the production day (the ES env wins)', () => {
     const docs = (env: 'prod' | 'staging') => rendered(env).filter((r) => r.app.endsWith('-zinc.yaml')).flatMap((r) => docsOf(r.text));
     const es = (env: 'prod' | 'staging') => docs(env).find((d: any) => d?.kind === 'ExternalSecret' && d.metadata.name === 'zinc');
     const api = (env: 'prod' | 'staging') =>
@@ -966,7 +969,7 @@ describe.skipIf(!R || !existsSync(join(R ?? '', 'staging')))('rendered envs', ()
         .flatMap((d: any) => Object.values(d.data ?? {}).map((v) => Bun.YAML.parse(String(v)) as any))
         .filter((s: any) => s?.Notification);
     for (const env of ['prod', 'staging'] as const) {
-      expect({ env, on: es(env).spec.target.template.data.ATOMI_Notification__Enabled }).toEqual({ env, on: 'true' });
+      expect({ env, on: es(env).spec.target.template.data.ATOMI_Notification__Enabled }).toEqual({ env, on: env === 'prod' ? 'false' : 'true' });
       // zinc rejects every recipient when AllowAnyRecipient is false (empty allowlists)
       expect({ env, any: es(env).spec.target.template.data.ATOMI_Notification__AllowAnyRecipient }).toEqual({ env, any: 'true' });
     }
@@ -1502,13 +1505,13 @@ test('every rendered Application source uses only fields render-envs reproduces 
         expect({ env, app: a.metadata.name, unsupported: unsupportedSourceFields(s) }).toEqual({ env, app: a.metadata.name, unsupported: [] });
   expect(unsupportedSourceFields({ repoURL: 'x', helm: { valueFiles: [], valuesObject: { Guarantee: { Mode: 'Shadow' } } } })).toEqual(['helm.valuesObject']);
   expect(unsupportedSourceFields({ repoURL: 'x', helm: { parameters: [], values: '' }, kustomize: {} })).toEqual(['kustomize', 'helm.parameters', 'helm.values']);
-  expect(unsupportedSourceFields({ repoURL: 'https://github.com/AtomiCloud/nitrite.infra.git', targetRevision: 'v1.2.3', ref: 'values' })).toEqual(['targetRevision v1.2.3 (this repo must be main)']);
+  expect(unsupportedSourceFields({ repoURL: 'git@github.com:AtomiCloud/nitrite.infra.git', targetRevision: 'v1.2.3', ref: 'values' })).toEqual(['targetRevision v1.2.3 (this repo must be main)']);
   expect(unsupportedSourceFields({ repoURL: 'https://github.com/AtomiCloud/other.git', targetRevision: 'main', ref: 'values' })).toEqual(['ref values from another repo']);
-  expect(unsupportedSourceFields({ repoURL: 'https://github.com/AtomiCloud/nitrite.infra.git', targetRevision: 'main', ref: 'values' })).toEqual([]);
+  expect(unsupportedSourceFields({ repoURL: 'git@github.com:AtomiCloud/nitrite.infra.git', targetRevision: 'main', ref: 'values' })).toEqual([]);
   // Argo CD's per-app override files in this repo's source directories (the renderer refuses them in fetched charts too)
   for (const env of ['prod', 'staging'] as const)
     for (const a of appsOf(env))
-      for (const s of (a.spec.sources ?? [a.spec.source]).filter((s: any) => s.repoURL === 'https://github.com/AtomiCloud/nitrite.infra.git' && s.path))
+      for (const s of (a.spec.sources ?? [a.spec.source]).filter((s: any) => s.repoURL === 'git@github.com:AtomiCloud/nitrite.infra.git' && s.path))
         expect({ app: a.metadata.name, overrides: argocdSourceOverrides(join(root, s.path)) }).toEqual({ app: a.metadata.name, overrides: [] });
   const tmp = mkdtempSync(join(tmpdir(), 'argocd-src-'));
   writeFileSync(join(tmp, '.argocd-source-nitrite-zinc.yaml'), 'helm: {}\n');

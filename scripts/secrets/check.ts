@@ -28,6 +28,15 @@ const ENC_COMMENT = /^ENC\[AES256_GCM,data:[A-Za-z0-9+\/=]*,iv:[A-Za-z0-9+\/=]+,
 // Built from parts so this file does not match itself.
 const AGE_PRIV = new RegExp(['AGE', 'SECRET', 'KEY', '1[0-9A-Z]{20,}'].join('-'));
 const PEM_PRIV = new RegExp(`-----BEGIN [A-Z ]*${'PRIVATE'} KEY-----`);
+/**
+ * A PEM private key in a file. ONE exception: the documentation example of an upstream chart (the vendored sign-in chart's
+ * dragonfly values), recognised by its shape: a COMMENTED header and, within the next 3 lines, a COMMENTED elision line "# ...".
+ * A key with a body (or a header that is not commented) is always found.
+ */
+export function hasPemPrivateKey(text: string): boolean {
+  const lines = text.split('\n');
+  return lines.some((l, i) => PEM_PRIV.test(l) && !(/^\s*#/.test(l) && lines.slice(i + 1, i + 4).some((n) => /^\s*#\s*\.\.\.\s*$/.test(n))));
+}
 const AGE_BLOCK = /^-----BEGIN AGE ENCRYPTED FILE-----\n[A-Za-z0-9+/=\n]+-----END AGE ENCRYPTED FILE-----\n?$/;
 // <name>.sops.yaml, but not the .sops.yaml config itself.
 const SOPS_FILE = /(^|\/)[^./][^/]*\.sops\.ya?ml$/;
@@ -167,7 +176,7 @@ export function check(
     if (buf.length > 2_000_000 || buf.includes(0)) continue;
     const s = buf.toString('utf8');
     if (AGE_PRIV.test(s)) errors.push(`${t}: contains an age PRIVATE key`);
-    if (PEM_PRIV.test(s)) errors.push(`${t}: contains a PEM private key`);
+    if (hasPemPrivateKey(s)) errors.push(`${t}: contains a PEM private key`);
   }
 
   // 3. .sops.yaml rules

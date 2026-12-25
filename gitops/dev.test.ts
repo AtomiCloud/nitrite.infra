@@ -21,7 +21,7 @@ const nodes = file('gitops/platform/nodes/dev.yaml');
 const project = get(main, 'AppProject', 'nitrite-dev');
 const apps = kids.filter((d) => d.kind === 'Application');
 const parent = get(main, 'Application', 'nitrite-dev');
-const THIS = 'https://github.com/AtomiCloud/nitrite.infra.git';
+const THIS = 'git@github.com:AtomiCloud/nitrite.infra.git';
 
 describe('the Argo CD project', () => {
   test('writes only to nitrite-dev, nothing cluster-wide, three sources, and a WHITELIST of namespaced kinds', () => {
@@ -29,7 +29,7 @@ describe('the Argo CD project', () => {
     expect(project.spec.clusterResourceWhitelist).toEqual([]);
     expect(project.spec.clusterResourceBlacklist).toBeUndefined();
     expect(project.spec.namespaceResourceBlacklist).toBeUndefined(); // a whitelist, not a blacklist
-    expect(project.spec.sourceRepos).toEqual([THIS, 'https://github.com/AtomiCloud/nitrite.zinc.git', 'ghcr.io/atomicloud/aldehyde.lithium']);
+    expect(project.spec.sourceRepos).toEqual([THIS, 'git@github.com:AtomiCloud/nitrite.zinc.git']);
     const listed = project.spec.namespaceResourceWhitelist.map((r: any) => `${r.group}/${r.kind}`).sort();
     for (const never of ['SecretStore', 'ClusterSecretStore', 'PushSecret', 'Ingress', 'TargetGroupBinding', 'ResourceQuota', 'LimitRange', 'NetworkPolicy', 'PodDisruptionBudget'])
       expect(listed.filter((k: string) => k.endsWith('/' + never))).toEqual([]);

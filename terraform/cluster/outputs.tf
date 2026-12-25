@@ -102,7 +102,7 @@ output "derived_secrets" {
 }
 
 output "generated_ssh_public_keys" {
-  description = "PUBLIC halves of the generated SSH keys (not secret), by key. staging:quote/DEPLOY_KEY: add it as a READ-ONLY deploy key on the private quote service repo."
+  description = "PUBLIC halves of the generated SSH keys (not secret), by key. staging:quote/DEPLOY_KEY: add it as a READ-ONLY deploy key on the private quote service repo. argocd/REPO_KEY: add it as a READ-ONLY deploy key on the infra repo (AtomiCloud/nitrite.infra)."
   value       = { for k, d in data.tls_public_key.generated : k => trimspace(d.public_key_openssh) }
 }
 

@@ -23,7 +23,7 @@ metadata:
 spec:
   project: default
   source:
-    repoURL: https://github.com/AtomiCloud/nitrite.infra.git
+    repoURL: git@github.com:AtomiCloud/nitrite.infra.git
     targetRevision: main
     path: gitops/nitrite/data
   destination:
@@ -47,13 +47,14 @@ metadata:
 spec:
   project: default
   sources:
-    - repoURL: ghcr.io/atomicloud/aldehyde.lithium
-      chart: aldehyde-lithium
-      targetRevision: v1.6.0 # owner prod batch 2026-12-21 (= staging)
+    # The sign-in chart is kept IN this repo (gitops/charts/aldehyde-lithium/v1.6.0, scripts/vendor-chart lithium <version>, checked by checksums), not read from a package.
+    - repoURL: git@github.com:AtomiCloud/nitrite.infra.git
+      targetRevision: main
+      path: gitops/charts/aldehyde-lithium/v1.6.0 # owner prod batch 2026-12-21 (= staging)
       helm:
         releaseName: lithium
         valueFiles: [$values/gitops/nitrite/values/lithium.yaml]
-    - repoURL: https://github.com/AtomiCloud/nitrite.infra.git
+    - repoURL: git@github.com:AtomiCloud/nitrite.infra.git
       targetRevision: main
       ref: values
     # kustomize dir: the Logto DB CONNECT grant (Sync hook, wave 5), the
@@ -61,7 +62,7 @@ spec:
     # lithium-provisioner (PostSync: API resource, roles, apps, JWT claims,
     # sign-in experience; then the creds into that Secret).
     # From-scratch builds need no hand step (RUNBOOK 6).
-    - repoURL: https://github.com/AtomiCloud/nitrite.infra.git
+    - repoURL: git@github.com:AtomiCloud/nitrite.infra.git
       targetRevision: main
       path: gitops/nitrite/lithium
   destination:
@@ -95,17 +96,17 @@ spec:
     # nitrite.zinc would go live in prod by itself (and restart zinc-api) with the old image. set-image-tags --env prod
     # moves it together with the image. Never older than the image, and not older than v1.115.0 without a look at the
     # diff: earlier charts have no startupProbe and no minReadySeconds.
-    - repoURL: https://github.com/AtomiCloud/nitrite.zinc.git
+    - repoURL: git@github.com:AtomiCloud/nitrite.zinc.git
       targetRevision: v1.115.0 # chart-ref:zinc (a release tag of nitrite.zinc, with "v")
       path: infra/root_chart
       helm:
         releaseName: zinc
         valueFiles: [$values/gitops/nitrite/values/zinc.yaml]
-    - repoURL: https://github.com/AtomiCloud/nitrite.infra.git
+    - repoURL: git@github.com:AtomiCloud/nitrite.infra.git
       targetRevision: main
       ref: values
     # Its env Secret (ExternalSecret, wave -1), kept with its consumer.
-    - repoURL: https://github.com/AtomiCloud/nitrite.infra.git
+    - repoURL: git@github.com:AtomiCloud/nitrite.infra.git
       targetRevision: main
       path: gitops/nitrite/secrets/zinc
   destination:
@@ -136,18 +137,18 @@ metadata:
 spec:
   project: default
   sources:
-    # Published chart (public OCI, anonymous pull). Bump with the image tag.
-    - repoURL: ghcr.io/atomicloud/nitrite.helium
-      chart: root-chart
-      targetRevision: 1.22.1 # chart-version:helium (= image tag without a leading "v")
+    # The chart is a checked copy in this repo (scripts/vendor-chart helium <version>, dependencies built clean, checksums): the service repo is private and Argo CD never reads it for the chart. set-image-tags moves it with the image tag.
+    - repoURL: git@github.com:AtomiCloud/nitrite.infra.git
+      targetRevision: main
+      path: gitops/charts/nitrite-helium/1.22.1
       helm:
         releaseName: helium
         valueFiles: [$values/gitops/nitrite/values/helium.yaml]
-    - repoURL: https://github.com/AtomiCloud/nitrite.infra.git
+    - repoURL: git@github.com:AtomiCloud/nitrite.infra.git
       targetRevision: main
       ref: values
     # Its env Secret (ExternalSecret, wave -1), kept with its consumer.
-    - repoURL: https://github.com/AtomiCloud/nitrite.infra.git
+    - repoURL: git@github.com:AtomiCloud/nitrite.infra.git
       targetRevision: main
       path: gitops/nitrite/secrets/helium
   destination:
@@ -170,21 +171,18 @@ metadata:
 spec:
   project: default
   sources:
-    # Published chart (public OCI, anonymous pull). Bump with the image tag
-    # (tin.yaml image.tag; tin tags have NO "v": chart 1.60.0, image 1.60.0).
-    # 1.60.0 predates G13 (tin PR 24): with empty Logto creds it refuses to
-    # start, which is fine while tin is synced by hand after RUNBOOK 6.
-    - repoURL: ghcr.io/atomicloud/nitrite.tin
-      chart: root-chart
-      targetRevision: 1.66.0 # chart-version:tin (= image tag without a leading "v")
+    # The chart is a checked copy in this repo (scripts/vendor-chart tin <version>, dependencies built clean, checksums): the service repo is private and Argo CD never reads it for the chart. set-image-tags moves it with the image tag.
+    - repoURL: git@github.com:AtomiCloud/nitrite.infra.git
+      targetRevision: main
+      path: gitops/charts/nitrite-tin/1.66.0
       helm:
         releaseName: tin
         valueFiles: [$values/gitops/nitrite/values/tin.yaml]
-    - repoURL: https://github.com/AtomiCloud/nitrite.infra.git
+    - repoURL: git@github.com:AtomiCloud/nitrite.infra.git
       targetRevision: main
       ref: values
     # Its env Secret (ExternalSecret, wave -1), kept with its consumer.
-    - repoURL: https://github.com/AtomiCloud/nitrite.infra.git
+    - repoURL: git@github.com:AtomiCloud/nitrite.infra.git
       targetRevision: main
       path: gitops/nitrite/secrets/tin
   destination:
@@ -209,17 +207,17 @@ metadata:
 spec:
   project: default
   sources:
-    - repoURL: https://github.com/AtomiCloud/nitrite.infra.git
+    - repoURL: git@github.com:AtomiCloud/nitrite.infra.git
       targetRevision: main
       path: gitops/charts/argon
       helm:
         releaseName: argon
         valueFiles: [$values/gitops/nitrite/values/argon.yaml]
-    - repoURL: https://github.com/AtomiCloud/nitrite.infra.git
+    - repoURL: git@github.com:AtomiCloud/nitrite.infra.git
       targetRevision: main
       ref: values
     # Its env Secret (ExternalSecret, wave -1), kept with its consumer.
-    - repoURL: https://github.com/AtomiCloud/nitrite.infra.git
+    - repoURL: git@github.com:AtomiCloud/nitrite.infra.git
       targetRevision: main
       path: gitops/nitrite/secrets/argon
   destination:

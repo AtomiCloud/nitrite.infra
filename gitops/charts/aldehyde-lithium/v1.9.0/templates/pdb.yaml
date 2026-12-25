@@ -1,0 +1,16 @@
+{{- if .Values.podDisruptionBudget.enabled }}
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ include "aldehyde-lithium.fullname" . }}
+  labels:
+    {{- include "aldehyde-lithium.labels" . | nindent 4 }}
+  annotations: {{- include "aldehyde-lithium.annotations" . | nindent 4 }}
+    argocd.argoproj.io/sync-wave: "{{ .Values.syncWaves.deployment | default "6" }}"
+spec:
+  maxUnavailable: {{ .Values.podDisruptionBudget.maxUnavailable }}
+  selector:
+    matchLabels:
+      {{- include "aldehyde-lithium.selectorLabels" . | nindent 6 }}
+      atomi.cloud/module: 'api'
+{{- end }}

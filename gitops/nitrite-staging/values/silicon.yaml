@@ -11,7 +11,7 @@ serviceTree:
 image:
   repository: ghcr.io/atomicloud/nitrite.silicon/nitrite-silicon
   # The package must be PUBLIC: we have no pull secret, a private one = ImagePullBackOff and a red root.
-  tag: v1.11.0
+  tag: v1.12.0 # image-tag:silicon (scripts/set-image-tags --env staging)
 # Its own Secret (ExternalSecret silicon): LOGTO_APP_ID, LOGTO_APP_SECRET, and its OWN LOGTO_COOKIE_SECRET (never argon's:
 # a customer-site cookie must not open the backoffice).
 envFromSecret: silicon
