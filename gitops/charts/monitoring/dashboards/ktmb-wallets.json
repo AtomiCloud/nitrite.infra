@@ -223,7 +223,7 @@
           "type": "value",
           "options": {
            "0": {
-            "text": "no alarm: switched off"
+            "text": "no alarm: off, or no limit set"
            }
           }
          }

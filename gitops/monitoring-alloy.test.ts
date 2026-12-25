@@ -322,6 +322,39 @@ describe.skipIf(!run)('real Alloy, rendered rules', () => {
   });
 });
 
+test.skipIf(!run)('a limit that is taken away is written as 0: the store would go on using the old one', async () => {
+  const files = docsOf(readFileSync(rendered, 'utf8')).find((d) => d.kind === 'ConfigMap' && d.metadata.name === 'alloy').data;
+  const image = docsOf(readFileSync(rendered, 'utf8')).find((d) => d.kind === 'StatefulSet' && d.metadata.name === 'alloy').spec.template.spec.containers[0].image;
+  const work = mkdtempSync(join(tmpdir(), 'monitoring-limits-'));
+  chmodSync(work, 0o755);
+  writeFileSync(join(work, 'counters.alloy'), files['counters.alloy']);
+  writeFileSync(join(work, 'tin.log'), ['1', '2', '3'].map((account) => `${tin('KTMB login', { account, result: 'ok', walletBalance: 7 })}\n`).join(''));
+  writeFileSync(join(work, 'ends.alloy'), 'loki.source.file "in" {\n\ttargets = [{"__path__" = "/work/tin.log", "namespace" = "nitrite-staging", "service" = "tin"}]\n\tforward_to = [loki.process.wallets.receiver]\n\ttail_from_end = false\n}\n');
+  const limits = async (value?: string) => {
+    const box = `${name}-limits`;
+    try {
+      const p = docker('run', '-d', '--name', box, ...(value === undefined ? [] : ['-e', `KTMB_WALLET_LIMIT=${value}`]), '-v', `${work}:/work:ro`, '-p', '127.0.0.1::12345', image, 'run', '/work', '--storage.path=/tmp/alloy', '--server.http.listen-addr=0.0.0.0:12345', '--disable-reporting');
+      if (p.exitCode !== 0) throw new Error(`docker run: ${p.stderr}`);
+      const port = docker('port', box, '12345/tcp').stdout.toString().trim().split('\n')[0]!.split(':').pop();
+      for (let i = 0; i < 80; i++) {
+        await Bun.sleep(500);
+        const page = await fetch(`http://127.0.0.1:${port}/metrics`).then((r) => r.text(), () => '');
+        const got = Object.fromEntries([...page.matchAll(/^snatcherseal_ktmb_wallet_limit_ringgit\{[^}]*?account="(\d)"[^}]*\} (\S+)$/gm)].map((m) => [m[1], Number(m[2])]));
+        if (Object.keys(got).length === 3) return got;
+      }
+      return 'not written';
+    } finally {
+      docker('rm', '-f', '-v', box);
+    }
+  };
+  try {
+    expect(await limits('1=1000,3=off')).toEqual({ 1: 1000, 2: 0, 3: 0 });
+    expect(await limits()).toEqual({ 1: 0, 2: 0, 3: 0 }); // the value is not there at all
+  } finally {
+    rmSync(work, { recursive: true, force: true });
+  }
+}, 120_000);
+
 describe.skipIf(!run)('the whole configuration, exactly as rendered', () => {
   const chart = join(import.meta.dir, 'charts/monitoring');
   const later = () => Bun.spawnSync(['helm', 'template', 'monitoring', chart, '--namespace', 'monitoring', '--set', 'collect.nitrite.enabled=true'], { stdout: 'pipe', stderr: 'pipe' }).stdout.toString();

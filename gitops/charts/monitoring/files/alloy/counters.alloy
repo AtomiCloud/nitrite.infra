@@ -469,7 +469,7 @@ loki.process "counters" {
 //   10     for every account, but it counts only for one that bought in the last 7 days (the alarm asks that)
 //   1=20   account 1 has a limit of its own, and it always counts
 //   3=off  no alarm for account 3
-// A piece that is not a number is passed over.
+// A piece that is not a number is passed over. No number for every account = no alarm for those without their own.
 // They are written next to the money, so a new limit holds from the account's next line on.
 loki.process "wallets" {
 	forward_to = []
@@ -527,9 +527,9 @@ loki.process "wallets" {
 			template = string.format(`{{ $own := "" }}{{ range splitList "," %q }}{{ $p := splitList "=" . }}{{ if and (eq (len $p) 2) (eq (trim (first $p)) $.account) }}{{ $v := trim (last $p) }}{{ if eq $v "off" }}{{ $own = "0" }}{{ else if regexMatch "^[0-9]+([.][0-9]+)?$" $v }}{{ $own = $v }}{{ end }}{{ end }}{{ end }}{{ $own }}`, coalesce(sys.env("KTMB_WALLET_LIMIT"), "none"))
 		}
 
-		stage.template { // else the one for every account; none = this number is not written
+		stage.template { // else the one for every account; there is none = 0, else the old number would go on counting for 14 days
 			source   = "limit"
-			template = string.format(`{{ $limit := .own }}{{ if not $limit }}{{ $limit = "none" }}{{ range splitList "," %q }}{{ if regexMatch "^[0-9]+([.][0-9]+)?$" (trim .) }}{{ $limit = trim . }}{{ end }}{{ end }}{{ end }}{{ $limit }}`, coalesce(sys.env("KTMB_WALLET_LIMIT"), "none"))
+			template = string.format(`{{ $limit := .own }}{{ if not $limit }}{{ $limit = "0" }}{{ range splitList "," %q }}{{ if regexMatch "^[0-9]+([.][0-9]+)?$" (trim .) }}{{ $limit = trim . }}{{ end }}{{ end }}{{ end }}{{ $limit }}`, coalesce(sys.env("KTMB_WALLET_LIMIT"), "none"))
 		}
 
 		stage.template {
@@ -563,7 +563,7 @@ loki.process "wallets" {
 			metric.gauge {
 				name              = "ktmb_wallet_limit_ringgit"
 				prefix            = "snatcherseal_"
-				description       = "Under this the wallet counts as low; 0 = switched off"
+				description       = "Under this the wallet counts as low; 0 = off, or there is no limit"
 				source            = "limit"
 				action            = "set"
 				max_idle_duration = "720h"
