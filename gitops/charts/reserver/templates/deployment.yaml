@@ -1,6 +1,9 @@
-{{- $max := int .Values.autoscaling.maxReplicas }}
-{{- if ne $max (len .Values.accounts) }}{{ fail "autoscaling.maxReplicas must be the number of accounts" }}{{ end }}
-{{- if gt (int .Values.autoscaling.minReplicas) $max }}{{ fail "autoscaling.minReplicas is above maxReplicas" }}{{ end }}
+{{- $max := int .Values.several.maxPods }}
+{{- $accounts := len .Values.accounts }}
+{{- if or (lt $max 1) (gt $max $accounts) }}{{ fail "several.maxPods must be from 1 to the number of accounts" }}{{ end }}
+{{- if and (or (gt $max 1) (gt $accounts 1)) (not .Values.several.stopAfterWin) }}{{ fail "several accounts or pods need several.stopAfterWin" }}{{ end }}
+{{- if gt (int .Values.autoscaling.minReplicas) $max }}{{ fail "autoscaling.minReplicas is above several.maxPods" }}{{ end }}
+{{- range list "ACCOUNTS" "STOP_AFTER_WIN" "MAX_PODS" }}{{ if hasKey $.Values.settings (print "ATOMI_RESERVER__" .) }}{{ fail (print "ATOMI_RESERVER__" . " comes from accounts and several, not from settings") }}{{ end }}{{ end }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -55,6 +58,7 @@ spec:
             - { name: ATOMI_KTMB__APP_URL, value: {{ .Values.ktmbUrl | quote }} }
             - { name: ATOMI_RESERVER__ACCOUNTS, value: {{ .Values.accounts | toJson | quote }} }
             - { name: ATOMI_RESERVER__MAX_PODS, value: {{ $max | quote }} }
+            - { name: ATOMI_RESERVER__STOP_AFTER_WIN, value: {{ .Values.several.stopAfterWin | quote }} }
             - name: ATOMI_KTMB__REQUEST_SIGNATURE
               valueFrom: { secretKeyRef: { name: {{ .Values.secret }}, key: ATOMI_KTMB__REQUESTSIGNATURE } }
             - name: ATOMI_ENCRYPTOR__KEY

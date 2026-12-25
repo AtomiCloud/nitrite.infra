@@ -955,13 +955,21 @@ Switch over, in this order:
 
 1. tin values: `reserver.engineKey: "reserver:engine"` (needs a tin that knows it). Without it tin-reserver goes on
    calling, whatever the key says. Check its log for `Reserver engine` after step 4.
-2. `values/reserver.yaml`: the image tag, every account by loginKey in the order of tin, `maxReplicas` = their number,
-   `enabled: true`. The pod only watches.
+2. `values/reserver.yaml`: the image tag, every account by loginKey in the order of tin, `enabled: true`. The pod only
+   watches. The first account is `ktmb.loginKey` of tin (`login-session`). The others are what this prints, in the same
+   order (names only, no mail, no password):
+   `scripts/ss kubectl -n nitrite-staging get secret tin -o json | jq -r '.data["ATOMI_KTMB__MORE_ACCOUNTS"] // "W10=" | @base64d | fromjson | .[].loginKey'`
+   Several accounts or pods need the block `several`: `stopAfterWin: true`, then `maxPods` up to the number of accounts.
 3. Dashboard "Reserving": "KTMB accounts without a reserver" is 0.
 4. On STATE: `SET reserver:engine off`. Wait until EVERY pod of tin-reserver has logged `this reserver only watches`: one
    that cannot read the key goes on calling. Then `SET reserver:engine rust`.
 
 Back: `SET reserver:engine go`. The pod of tin-reserver is still there and warm, it calls again after about 4 seconds.
+
+The list of accounts: add at the end only and never change the order. The place decides which login is read (the first
+one uses `ktmb:userData` and `ktmb:store`), so another order means the lease of one account with the login of another.
+Never two rollouts of helium-reserver at once: with three different lists that overlap in a ring (ab, bc, ca) an account
+can stay without a pod for as long as they differ.
 
 Never delete `ktmb:lease:*` by hand while pods run, and keep STATE at one copy without eviction: a lost lease can give one
 account to two pods for 2 seconds.

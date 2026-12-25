@@ -7,8 +7,15 @@
 enabled: false
 image:
   tag: v1.30.0 # first release with the image: set it together with enabled
-# loginKeys in the order of tin (ktmb.loginKey, then ktmb.moreAccounts). No mail, no password.
+# loginKeys in the order of tin: ktmb.loginKey, then ktmb.moreAccounts (a Secret: RUNBOOK "Two reservers" compares them).
+# The place in the list decides where a login is read: the first one uses the plain keys ktmb:userData and ktmb:store.
+# In another order a pod holds the lease of one account and calls with the login of another. So add at the end only, never
+# change the order, and never start a second rollout before the first one is through. No mail, no password.
 accounts:
   - { loginKey: login-session, number: "1" }
-autoscaling:
-  maxReplicas: 1 # = the number of accounts (the chart refuses anything else)
+# Together: more accounts or pods only with stopAfterWin, and that only with buyer.reportHolds in values/tin.yaml
+several:
+  stopAfterWin: false
+  maxPods: 1
+settings:
+  ATOMI_RESERVER__STOP_ON_BLOCK: "false" # on only in tests, races and first tries somebody watches, until the owner says yes

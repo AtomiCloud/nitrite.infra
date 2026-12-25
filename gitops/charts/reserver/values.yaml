@@ -15,13 +15,17 @@ enabled: false
 # The KTMB accounts by loginKey, in the order of tin (account 1 first). Never a mail or a password: it does not log in.
 # Each account belongs to one pod at a time, by a lease on STATE.
 accounts: []
+# Everything that several accounts or several pods need, in one place. The chart refuses a mix: more than one account or
+# pod only with stopAfterWin, and that only while tin-buyer reports its holds (tin values buyer.reportHolds).
+several:
+  stopAfterWin: false
+  maxPods: 1 # at most the number of accounts: a pod more would have nothing to do. Also the most the HPA may start
 autoscaling:
   minReplicas: 1
-  maxReplicas: 1 # must be the number of accounts: a pod more would have nothing to do
   # One pod serves all accounts with about 1 % of a CPU, so this hardly ever starts a second one. A second pod is for a
   # server that dies: minReplicas 2.
   targetCPUUtilizationPercentage: 70
-settings: {} # ATOMI_* variables beside those of the template
+settings: {} # ATOMI_* variables beside those of the template and of `several`
 caches: # host:port on this namespace
   main: zinc-maincache:6379
   state: tin-statecache:6379
