@@ -202,19 +202,47 @@ describe.skipIf(!run)('rendered', () => {
     expect(get('GrafanaAlertRuleGroup', 'alarms').spec.folderRef).toBe('snatcherseal');
   });
 
-  test('one webhook for all alarms, its address only in the Secret; again after 4 hours', () => {
+  test('a webhook that calls and a quiet one, their addresses only in the Secret; again after 4 hours', () => {
     const points = docs.filter((d) => d.kind === 'GrafanaContactPoint');
     expect(points.map((p) => [p.metadata.name, p.spec.receivers.map((r: any) => [r.type, r.settings.url, r.valuesFrom])])).toEqual([
       ['alarms', [['webhook', undefined, [{ targetPath: 'url', valueFrom: { secretKeyRef: { name: 'alarms', key: 'WEBHOOK_URL' } } }]]]],
+      ['messages', [['webhook', undefined, [{ targetPath: 'url', valueFrom: { secretKeyRef: { name: 'alarms', key: 'MESSAGE_URL' } } }]]]],
       ['sign-of-life', [['webhook', undefined, [{ targetPath: 'url', valueFrom: { secretKeyRef: { name: 'alarms', key: 'SIGN_OF_LIFE_URL' } } }]]]],
     ]);
     const route = get('GrafanaNotificationPolicy', 'alarms').spec.route;
-    expect([route.receiver, route.repeat_interval, route.routes]).toEqual(['alarms', '4h', undefined]);
+    expect([route.receiver, route.repeat_interval]).toEqual(['alarms', '4h']);
+    const remote = Object.fromEntries(get('ExternalSecret', 'alarms').spec.data.map((d: any) => [d.secretKey, d.remoteRef.key]));
+    expect(remote).toEqual({ WEBHOOK_URL: 'ALARM_WEBHOOK_URL', MESSAGE_URL: 'ALARM_MESSAGE_URL', SIGN_OF_LIFE_URL: 'ALARM_SIGN_OF_LIFE_URL', KTMB_WALLET_LIMIT: 'KTMB_WALLET_LIMIT' });
   });
 
-  test('8, sign of life: every 5 minutes, only while Alloy, the store and Grafana work, and it never says "resolved"', () => {
+  test('only a message goes the quiet way; a page, and an alarm without a level or with an unknown one, calls', () => {
+    const { route } = get('GrafanaNotificationPolicy', 'alarms').spec;
+    // one single way out of the root, for one exact word, and it stops there: nothing goes to both, nothing else is quiet
+    expect(route.routes).toEqual([{ receiver: 'messages', object_matchers: [['level', '=', 'message']] }]);
+    const goes = (level?: string) => route.routes.find((r: any) => r.object_matchers.every(([l, , v]: string[]) => (l === 'level' ? (level ?? '') : '') === v))?.receiver ?? route.receiver;
+    expect([goes('page'), goes('message'), goes(undefined), goes('Message'), goes('pgae')]).toEqual(['alarms', 'messages', 'alarms', 'alarms', 'alarms']);
+    const settings = (n: string) => get('GrafanaContactPoint', n).spec.receivers[0];
+    for (const n of ['alarms', 'messages']) expect([n, settings(n).disableResolveMessage, settings(n).settings.title.startsWith('{{ if eq .Status "firing" }}{{ if eq .CommonLabels.level "message" }}MESSAGE{{ else }}PAGE{{ end }}')]).toEqual([n, false, true]);
+  });
+
+  test('a second case of a page alarm calls again: the labels that tell two cases apart make a group of their own', () => {
+    const { group_by } = get('GrafanaNotificationPolicy', 'alarms').spec.route;
+    const cases = [...CASES.flatMap((c) => c.fires), ...LOG_CASES.flatMap((c) => c.fires.map((labels) => ({ alarm: c.alarm, labels })))];
+    const pages = cases.filter((c) => written.find((a) => a.name === c.alarm).page);
+    const apart = new Set(pages.flatMap((c) => Object.keys(c.labels)).filter((l) => l !== 'why')); // why = the same trouble, said better
+    expect([...apart].filter((l) => !group_by.includes(l))).toEqual([]);
+    expect([...group_by].sort()).toEqual(['account', 'alertname', 'case', 'kind', 'level', 'namespace', 'site']);
+  });
+
+  test('the old number of a case that grew is not called OVER', () => {
+    const { title, message } = get('GrafanaContactPoint', 'alarms').spec.receivers[0].settings;
+    expect(title).toContain('OVER{{ if .CommonLabels.case }} OR REPLACED{{ end }}');
+    expect(message).toContain('{{ range .Alerts.Resolved }}{{ if .Labels.case }}Over, or a newer message goes on from here: {{ else }}Over: {{ end }}{{ .Annotations.summary }}');
+  });
+
+  test('8, sign of life: every 2 to 3 minutes, so that one or two can get lost within 10, only while Alloy, the store and Grafana work, and it never says "resolved"', () => {
     const [r] = get('GrafanaAlertRuleGroup', 'sign-of-life').spec.rules;
-    expect([r.for, r.noDataState, r.execErrState, r.notificationSettings.receiver, r.notificationSettings.repeat_interval]).toEqual(['0s', 'OK', 'OK', 'sign-of-life', '5m']);
+    expect([r.for, r.noDataState, r.execErrState, r.notificationSettings.receiver, r.notificationSettings.repeat_interval]).toEqual(['0s', 'OK', 'OK', 'sign-of-life', '2m']);
     expect(r.data[0].model.expr).toBe('min(up{job="alloy"}) > 0');
     expect(get('GrafanaContactPoint', 'sign-of-life').spec.receivers[0].disableResolveMessage).toBe(true);
   });
