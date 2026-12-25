@@ -1,0 +1,14 @@
+# STAGING: the reserver in Rust beside tin-reserver. OFF: 0 pods.
+#
+# To let it call KTMB, in this order (RUNBOOK "Two reservers"):
+#   1. tin-reserver must read the key: tin values reserver.engineKey "reserver:engine"
+#   2. enabled: true here; it starts, takes the accounts and only watches
+#   3. on STATE: SET reserver:engine rust. Back: SET reserver:engine go (one minute at most)
+enabled: false
+image:
+  tag: v1.30.0 # first release with the image: set it together with enabled
+# loginKeys in the order of tin (ktmb.loginKey, then ktmb.moreAccounts). No mail, no password.
+accounts:
+  - { loginKey: login-session, number: "1" }
+autoscaling:
+  maxReplicas: 1 # = the number of accounts (the chart refuses anything else)

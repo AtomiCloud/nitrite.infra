@@ -145,9 +145,45 @@ loki.process "counters" {
 		}
 	}
 
-	// ------------------------------------------------------------ reserving (tin-reserver)
+	// ------------------------------------------------------------ reserving (tin-reserver; helium-reserver writes `msg`)
+	stage.match { // helium-reserver says every 30 s, and at every change, which KTMB accounts it calls with
+		selector = `{service="helium"} |= "\"msg\":\"Accounts of this pod\""`
+
+		stage.label_keep {
+			values = ["namespace"]
+		}
+
+		stage.json {
+			expressions = {reserver = "pod", have = "", without = ""}
+		}
+
+		stage.labels {
+			values = {reserver = ""}
+		}
+
+		stage.metrics {
+			metric.gauge {
+				name              = "reserver_accounts"
+				prefix            = "snatcherseal_"
+				description       = "KTMB accounts this reserver calls with"
+				source            = "have"
+				action            = "set"
+				max_idle_duration = "2m"
+			}
+
+			metric.gauge {
+				name              = "reserver_accounts_without"
+				prefix            = "snatcherseal_"
+				description       = "KTMB accounts no reserver calls with, as this one sees it"
+				source            = "without"
+				action            = "set"
+				max_idle_duration = "2m"
+			}
+		}
+	}
+
 	stage.match { // only a number that went UP: "Delta":3, not -3 and not 0
-		selector = `{service="tin"} |= "\"message\":\"Diff received\"" |~ "\"Delta\":[1-9]"`
+		selector = `{service=~"tin|helium"} |~ "\"(message|msg)\":\"Diff received\"" |~ "\"Delta\":[1-9]"`
 
 		stage.label_keep {
 			values = ["namespace"]
@@ -170,7 +206,7 @@ loki.process "counters" {
 	}
 
 	stage.match {
-		selector = `{service="tin"} |= "\"message\":\"Successfully booked\""`
+		selector = `{service=~"tin|helium"} |~ "\"(message|msg)\":\"Successfully booked\""`
 
 		stage.label_keep {
 			values = ["namespace"]
@@ -274,7 +310,7 @@ loki.process "counters" {
 	}
 
 	stage.match {
-		selector = `{service="tin"} |~ "\"message\":\"(Held seat released \\(KTMB confirmed\\)|Seat not needed, given back at once)\""`
+		selector = `{service=~"tin|helium"} |~ "\"(message|msg)\":\"(Held seat released \\(KTMB confirmed\\)|Seat not needed, given back at once)\""`
 
 		stage.label_keep {
 			values = ["namespace"]

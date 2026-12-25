@@ -1,0 +1,84 @@
+{{- $max := int .Values.autoscaling.maxReplicas }}
+{{- if ne $max (len .Values.accounts) }}{{ fail "autoscaling.maxReplicas must be the number of accounts" }}{{ end }}
+{{- if gt (int .Values.autoscaling.minReplicas) $max }}{{ fail "autoscaling.minReplicas is above maxReplicas" }}{{ end }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ .Values.fullname }}
+  labels: {{- include "reserver.labels" . | nindent 4 }}
+spec:
+  {{- if not .Values.enabled }}
+  replicas: 0
+  {{- end }}
+  strategy:
+    # the new pod has its accounts before the old one stops
+    rollingUpdate: { maxSurge: 1, maxUnavailable: 0 }
+  minReadySeconds: 10
+  selector:
+    matchLabels: {{- include "reserver.selectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "reserver.labels" . | nindent 8 }}
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      terminationGracePeriodSeconds: {{ .Values.terminationGracePeriodSeconds }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile: { type: RuntimeDefault }
+      # Two pods never share a server: the second one is there for the day a server dies. More pods than servers share evenly.
+      topologySpreadConstraints:
+        - maxSkew: 1
+          minDomains: 2
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: DoNotSchedule
+          nodeTaintsPolicy: Honor
+          labelSelector:
+            matchLabels: {{- include "reserver.selectorLabels" . | nindent 14 }}
+          matchLabelKeys: [pod-template-hash] # a rollout does not count the old pods
+      containers:
+        - name: reserver
+          image: "{{ .Values.image.repository }}:{{ required "image.tag is required" .Values.image.tag }}"
+          imagePullPolicy: IfNotPresent
+          args: [run, {{ .Values.line | quote }}]
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: [ALL] }
+          env:
+            - { name: LANDSCAPE, value: {{ .Values.serviceTree.landscape | quote }} }
+            - { name: HELIUM_READY_FILE, value: /ready/ready }
+            - { name: ATOMI_APP__LANDSCAPE, value: {{ .Values.serviceTree.landscape | quote }} }
+            - { name: ATOMI_KTMB__APP_URL, value: {{ .Values.ktmbUrl | quote }} }
+            - { name: ATOMI_RESERVER__ACCOUNTS, value: {{ .Values.accounts | toJson | quote }} }
+            - { name: ATOMI_RESERVER__MAX_PODS, value: {{ $max | quote }} }
+            - name: ATOMI_KTMB__REQUEST_SIGNATURE
+              valueFrom: { secretKeyRef: { name: {{ .Values.secret }}, key: ATOMI_KTMB__REQUESTSIGNATURE } }
+            - name: ATOMI_ENCRYPTOR__KEY
+              valueFrom: { secretKeyRef: { name: {{ .Values.secret }}, key: ATOMI_ENCRYPTOR__KEY } }
+            {{- range $name, $at := .Values.caches }}
+            - { name: ATOMI_KV__{{ upper $name }}__ENDPOINTS__0, value: {{ $at | quote }} }
+            - name: ATOMI_KV__{{ upper $name }}__PASSWORD
+              valueFrom: { secretKeyRef: { name: {{ $.Values.secret }}, key: ATOMI_CACHE__{{ upper $name }}__PASSWORD } }
+            {{- end }}
+            {{- range $k, $v := .Values.settings }}
+            - { name: {{ $k }}, value: {{ $v | quote }} }
+            {{- end }}
+          readinessProbe:
+            exec: { command: [/helium-reserver, ready] }
+            periodSeconds: 5
+            timeoutSeconds: 2
+          # the same file is written again every second: an old one means the process hangs
+          livenessProbe:
+            exec: { command: [/helium-reserver, ready] }
+            initialDelaySeconds: 20
+            periodSeconds: 10
+            timeoutSeconds: 5
+          volumeMounts:
+            - { name: ready, mountPath: /ready }
+          resources: {{- toYaml .Values.resources | nindent 12 }}
+      volumes:
+        - { name: ready, emptyDir: { sizeLimit: 1Mi } }

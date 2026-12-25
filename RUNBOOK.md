@@ -945,6 +945,26 @@ Its cookie secret is its own (SSM `/nitrite-staging/raichu/silicon/LOGTO_COOKIE_
   and a removed one with a live rule breaks the shared load balancer); (3) the Logto app by hand last. Its sign-in step is a Sync
   hook of the same app (`gitops/nitrite-staging/lithium/silicon`); the sign-in app `nitrite-staging-lithium` is not involved.
 
+### Two reservers (STAGING ONLY): tin-reserver in Go, helium-reserver in Rust
+
+Only one of them calls KTMB. The key `reserver:engine` on STATE says which: no key or `go` = tin-reserver, `rust` =
+helium-reserver, `off` = nobody. Both read it every second; the one that takes over waits 2 more seconds.
+helium-reserver has 0 pods until `gitops/nitrite-staging/values/reserver.yaml` says `enabled: true`.
+
+Switch over, in this order:
+
+1. tin values: `reserver.engineKey: "reserver:engine"` (needs a tin that knows it). Without it tin-reserver goes on
+   calling, whatever the key says. Check its log for `Reserver engine` after step 4.
+2. `values/reserver.yaml`: the image tag, every account by loginKey in the order of tin, `maxReplicas` = their number,
+   `enabled: true`. The pod only watches.
+3. Dashboard "Reserving": "KTMB accounts without a reserver" is 0.
+4. On STATE: `SET reserver:engine rust`.
+
+Back: `SET reserver:engine go`. The pod of tin-reserver is still there and warm, it calls again after about 3 seconds.
+
+Never delete `ktmb:lease:*` by hand while pods run, and keep STATE at one copy without eviction: a lost lease can give one
+account to two pods for 2 seconds.
+
 ### Quote service (STAGING ONLY): the internal quote service zinc calls
 
 zinc (`Guarantee:Mode`, staging `Shadow`) calls an internal quote service at

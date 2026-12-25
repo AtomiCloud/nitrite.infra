@@ -27,6 +27,7 @@ export function samples(namespace: string): Sample[] {
   c('polls_failed_total', 900);
   for (const [status, n] of [['429', 0.2], ['403', 1.4]] as const) c('ktmb_refused_total', n, { status });
   c('new_days_found_total', 0.1);
+  for (const [reserver, have] of [['helium-reserver-a.1', 3], ['helium-reserver-b.2', 2]] as const) { s('reserver_accounts', have, { reserver }); s('reserver_accounts_without', 0, { reserver }); }
   c('seats_seen_total', 14); c('seats_held_total', 6); c('seats_given_back_total', 1.5);
   for (const [why, n] of [['taken', 5], ['refused', 2], ['too_many_calls', 0.3], ['ktmb_down', 0.4], ['network', 0.6]] as const) c('seats_not_held_total', n, { why });
   histogram('seen_to_held_seconds', 6, [0.25, 0.5, 0.75, 1, 1.5, 2, 3, 5, 10, 30], 1.1);
