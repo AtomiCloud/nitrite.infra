@@ -88,6 +88,7 @@ rules:
       - nitrite-logto-apps
       - ets-buyers # keys OWNER, STAFF_TEST: the Logto user ids that may order real ETS tickets on dev (made by hand; no id in git)
       - silicon-generated # silicon's own cookie secret (made in gitops/nitrite-dev/data/secrets.yaml, never argon's)
+      - zinc-booking-key # zinc's key for the passport guard of bookings with several times (made in dev's data/secrets.yaml; its OWN Secret: a change of zinc-generated would make zinc's encryption key new)
     verbs: [get, list, watch]
   - apiGroups: [authorization.k8s.io]
     resources: [selfsubjectrulesreviews]
