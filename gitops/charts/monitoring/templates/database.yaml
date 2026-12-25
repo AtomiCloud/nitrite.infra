@@ -1,0 +1,167 @@
+# Alloy's own reader of zinc's database (one per collected namespace that has `database` in values.yaml).
+# - the user `{{ .Values.database.role }}` is made by CloudNativePG (a managed role of the Cluster, see values.yaml); its password is made
+#   ONCE inside the namespace of the database (CreatedOnce: a new one would lock the reader out) and copied into
+#   `monitoring` as a ready connection string.
+# - the Job gives it SELECT on single COLUMNS (files/database/grants/<group>.sql, only the groups of that namespace),
+#   after taking back everything it had. A table or column that is not named there cannot be read.
+{{- $role := .Values.database.role }}
+{{- range $ns, $c := .Values.collect }}
+{{- if and $c.enabled $c.database }}
+---
+apiVersion: generators.external-secrets.io/v1alpha1
+kind: Password
+metadata:
+  name: monitoring-db-login
+  namespace: {{ $ns }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-6"
+spec:
+  length: 48
+  digits: 10
+  symbols: 0
+  noUpper: false
+  allowRepeat: true
+---
+# basic-auth + the reload label: CNPG sets the role's password from it and follows a change
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: {{ $.Values.database.secret }}
+  namespace: {{ $ns }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-5"
+  labels: {{- include "monitoring.labels" "database" | nindent 4 }}
+spec:
+  refreshPolicy: CreatedOnce
+  target:
+    name: {{ $.Values.database.secret }}
+    creationPolicy: Owner
+    template:
+      type: kubernetes.io/basic-auth
+      metadata:
+        labels:
+          cnpg.io/reload: "true"
+      data:
+        username: {{ $role }}
+        password: "{{ "{{ .password }}" }}"
+  dataFrom:
+    - sourceRef:
+        generatorRef: { apiVersion: generators.external-secrets.io/v1alpha1, kind: Password, name: monitoring-db-login }
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: monitoring-db-grants
+  namespace: {{ $ns }}
+  labels: {{- include "monitoring.labels" "database" | nindent 4 }}
+  annotations:
+    # BEFORE the hook that mounts it (wave -1): else the first install waits for a ConfigMap that comes later, and every
+    # later sync runs the Job with the OLD grants
+    argocd.argoproj.io/sync-wave: "-2"
+data:
+  grants.sql: |
+    -- everything first taken back, then exactly these columns: a column that leaves a list loses its right
+    REVOKE ALL ON ALL TABLES IN SCHEMA public FROM :"role";
+    GRANT USAGE ON SCHEMA public TO :"role";
+    {{- range $c.database.groups }}
+    -- {{ . }}
+    {{- required (printf "no grants for the group %s" .) ($.Files.Get (printf "files/database/grants/%s.sql" .)) | nindent 4 }}
+    {{- end }}
+---
+# A Sync hook, like quote's grant Job: as the database owner, waits for the managed role, then grants and checks.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: monitoring-db-grant
+  namespace: {{ $ns }}
+  labels: {{- include "monitoring.labels" "database" | nindent 4 }}
+  annotations:
+    argocd.argoproj.io/hook: Sync
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
+    argocd.argoproj.io/sync-wave: "-1"
+spec:
+  backoffLimit: 3
+  activeDeadlineSeconds: 900
+  ttlSecondsAfterFinished: 3600
+  template:
+    metadata:
+      labels: {{- include "monitoring.labels" "database" | nindent 8 }}
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      {{- include "monitoring.place" $ | nindent 6 }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 26 # postgres user in the CNPG images
+        runAsGroup: 26
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: grant
+          image: {{ $.Values.database.grantImage | quote }}
+          imagePullPolicy: IfNotPresent
+          env:
+            - { name: PGHOST, valueFrom: { secretKeyRef: { name: zinc-maindb-app, key: host } } }
+            - { name: PGPORT, valueFrom: { secretKeyRef: { name: zinc-maindb-app, key: port } } }
+            - { name: PGDATABASE, valueFrom: { secretKeyRef: { name: zinc-maindb-app, key: dbname } } }
+            - { name: PGUSER, valueFrom: { secretKeyRef: { name: zinc-maindb-app, key: user } } }
+            - { name: PGPASSWORD, valueFrom: { secretKeyRef: { name: zinc-maindb-app, key: password } } }
+            - { name: PGSSLMODE, value: require }
+            - { name: PGCONNECT_TIMEOUT, value: "10" }
+            - { name: ROLE, value: {{ $role | quote }} }
+            - { name: HOME, value: /tmp }
+          command: ["bash", "-c"]
+          args:
+            - |
+              set -euo pipefail
+              for i in $(seq 1 60); do
+                if [ "$(psql -XtAc "SELECT 1 FROM pg_roles WHERE rolname = '${ROLE}'" || true)" = 1 ]; then
+                  psql -X -v ON_ERROR_STOP=1 -c "GRANT CONNECT ON DATABASE \"${PGDATABASE}\" TO \"${ROLE}\""
+                  # ONE transaction: a column that zinc renamed makes the whole file fail and change NOTHING (else the first line has
+                  # already taken every right back)
+                  psql -X -v ON_ERROR_STOP=1 --single-transaction -v role="${ROLE}" -f /grants/grants.sql
+                  # the checks: it reads a column that is named, and not one that names a person
+                  psql -XtAc "SELECT has_column_privilege('${ROLE}', 'public.\"Bookings\"', 'Status', 'SELECT')" | grep -qx t
+                  psql -XtAc "SELECT has_column_privilege('${ROLE}', 'public.\"Bookings\"', 'UserId', 'SELECT')" | grep -qx f
+                  psql -XtAc "SELECT has_column_privilege('${ROLE}', 'public.\"Bookings\"', 'Passenger_FullName', 'SELECT')" | grep -qx f
+                  psql -XtAc "SELECT has_table_privilege('${ROLE}', 'public.\"Users\"', 'SELECT')" | grep -qx f
+                  echo "ok: ${ROLE} may read the named columns only"
+                  exit 0
+                fi
+                echo "waiting for role ${ROLE} (${i}/60)"
+                sleep 10
+              done
+              echo "role ${ROLE} never appeared (is the managed role in the data app synced?)" >&2
+              exit 1
+          securityContext: {{- include "monitoring.locked" $ | nindent 12 }}
+          resources:
+            requests: { cpu: 10m, memory: 32Mi }
+            limits: { memory: 64Mi }
+          volumeMounts:
+            - { name: tmp, mountPath: /tmp }
+            - { name: grants, mountPath: /grants, readOnly: true }
+      volumes:
+        - { name: tmp, emptyDir: { sizeLimit: 16Mi } }
+        - { name: grants, configMap: { name: monitoring-db-grants } }
+---
+# the ready connection string, in `monitoring`: only Alloy reads it. Read-only sessions, a time limit for every
+# statement, and a name that shows in pg_stat_activity. The password is letters and digits only.
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: zinc-db-{{ $ns }}
+  namespace: {{ $.Release.Namespace }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-4"
+spec:
+  refreshInterval: 1h
+  secretStoreRef: { kind: SecretStore, name: {{ $ns }} }
+  target:
+    name: zinc-db-{{ $ns }}
+    creationPolicy: Owner
+    template:
+      data:
+        DSN: "postgresql://{{ $role }}:{{ "{{ .password }}" }}@{{ $c.database.host }}.{{ $ns }}.svc.cluster.local:5432/{{ $c.database.name }}?sslmode=require&connect_timeout=5&application_name=alloy-monitoring&statement_timeout={{ $.Values.database.statementTimeoutMs }}&default_transaction_read_only=on&idle_in_transaction_session_timeout=10000&lock_timeout=2000"
+  data:
+    - { secretKey: password, remoteRef: { key: {{ $.Values.database.secret }}, property: password } }
+{{- end }}
+{{- end }}

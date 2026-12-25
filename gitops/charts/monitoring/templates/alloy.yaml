@@ -63,6 +63,16 @@ data:
     {{- end }}
   {{- end }}
   {{- end }}
+  {{- /* the queries of each namespace: the common file and the files of its groups, as ONE file for the one reader */}}
+  {{- range $ns := $on }}
+  {{- with (index $.Values.collect $ns).database }}
+  zinc-{{ $ns }}.yaml: |
+    {{- $.Files.Get "files/database/common.yaml" | nindent 4 }}
+    {{- range .groups }}
+    {{- required (printf "no queries for the group %s" .) ($.Files.Get (printf "files/database/%s.yaml" .)) | nindent 4 }}
+    {{- end }}
+  {{- end }}
+  {{- end }}
 ---
 apiVersion: v1
 kind: Service
@@ -107,6 +117,11 @@ spec:
             - { name: ALLOY_PASSWORD, valueFrom: { secretKeyRef: { name: monitoring-logins, key: ALLOY_PASSWORD } } }
             - { name: VICTORIA_METRICS_PASSWORD, valueFrom: { secretKeyRef: { name: monitoring-logins, key: VICTORIA_METRICS_PASSWORD } } }
             - { name: VICTORIA_LOGS_PASSWORD, valueFrom: { secretKeyRef: { name: monitoring-logins, key: VICTORIA_LOGS_PASSWORD } } }
+            {{- range $ns := $on }}
+            {{- if (index $.Values.collect $ns).database }}
+            - { name: ZINC_DB_{{ $ns | snakecase | upper | replace "-" "_" }}, valueFrom: { secretKeyRef: { name: zinc-db-{{ $ns }}, key: DSN } } }
+            {{- end }}
+            {{- end }}
             {{- range $on }}
             - { name: CACHE_STATE_{{ . | snakecase | upper | replace "-" "_" }}, valueFrom: { secretKeyRef: { name: caches-{{ . }}, key: STATE } } }
             - { name: CACHE_STREAM_{{ . | snakecase | upper | replace "-" "_" }}, valueFrom: { secretKeyRef: { name: caches-{{ . }}, key: STREAM } } }

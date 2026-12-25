@@ -1,0 +1,23 @@
+# PRODUCTION'S monitoring reader, NOT WIRED IN. Switched on together with `collect.nitrite.enabled: true` in
+# gitops/charts/monitoring/values.yaml (gitops/monitoring-database.test.ts fails when one is on and the other is not):
+# add this file to `patches:` of kustomization.yaml in this folder, like
+#   - path: monitoring-role.patch.yaml
+#     target: { group: postgresql.cnpg.io, kind: Cluster, name: zinc-maindb }
+# It adds the managed role; the password and the grants come from the monitoring chart. Production has no other
+# managed role on this Cluster (lithium-maindb has its own), so a plain list is right.
+- op: add
+  path: /spec/managed
+  value:
+    roles:
+      - name: monitoring_ro
+        comment: SnatcherSeal monitoring, reads single columns only
+        ensure: present
+        login: true
+        inherit: false
+        superuser: false
+        createdb: false
+        createrole: false
+        replication: false
+        bypassrls: false
+        connectionLimit: 10
+        passwordSecret: { name: monitoring-maindb-role }

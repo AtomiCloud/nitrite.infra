@@ -1,0 +1,15 @@
+snatcherseal_sql_withdrawals:
+  query: |
+    SELECT s.name AS status, COALESCE(w.n, 0)::float8 AS withdrawals
+    FROM (VALUES (0,'pending'),(4,'processing'),(5,'manual')) s(id,name)
+    LEFT JOIN (SELECT "Status", count(*) n FROM "Withdrawals" WHERE "Status" IN (0,4,5) GROUP BY 1) w ON w."Status" = s.id
+  metrics:
+    - status: { usage: LABEL, description: "pending, processing or manual (needs a person)" }
+    - withdrawals: { usage: GAUGE, description: "Withdrawals waiting in that status" }
+
+snatcherseal_sql_needswithdrawals:
+  query: |
+    SELECT 'withdrawal_manual' AS kind, count(*)::float8 AS needs_person FROM "Withdrawals" WHERE "Status" = 5
+  metrics:
+    - kind: { usage: LABEL, description: "What waits for a person" }
+    - needs_person: { usage: GAUGE, description: "How many" }

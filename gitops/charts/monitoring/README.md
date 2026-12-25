@@ -28,6 +28,42 @@ the servers still hold: ignore production's counters of that hour.
 | a dashboard (PR C) | `dashboards/<name>.json`. Data sources: uid `numbers` and `logs` |
 | alarms, contact point (PR C) | `alarms/<name>.yaml`, objects of the Grafana operator as they are, with `instanceSelector: { matchLabels: { grafana: snatcherseal } }`. The contact point is a plain webhook; its address is one key of one Secret, so the on-call tool can change without touching an alarm |
 
+## The numbers from zinc's database (PR B)
+
+Alloy reads zinc's database itself, with its own user `monitoring_ro`. One reader per collected namespace, one query every
+minute for each number (the slowest of 26 takes 24 ms on 100,000 bookings).
+
+| What | Where |
+|---|---|
+| the queries, in groups | `files/database/<group>.yaml` (`common` always; `bookings`, `groups`, `paynow`, `withdrawals`, `cards`). A namespace takes the groups of `collect.<ns>.database.groups` |
+| the rights, in the same groups | `files/database/grants/<group>.sql`: `SELECT` on single columns, after taking back everything (a column that leaves a list loses its right) |
+| the reader | `files/alloy/database.tpl.alloy`; the column of a query IS the metric name (`snatcherseal_sql_<query>_` is cut off) |
+| the user | a managed role of CloudNativePG: staging in `gitops/nitrite-staging/data/kustomization.yaml`; production `gitops/nitrite/data/monitoring-role.patch.yaml`, **not wired in** until `collect.nitrite.enabled` is `true` (a test fails if one is on and the other is not) |
+| the password | made once inside the namespace of the database (`templates/database.yaml`), copied into `monitoring` as a ready connection string. Never in git |
+| the rights are given by | the Job `monitoring-db-grant` (a Sync hook, as the database owner), like quote's |
+
+**Never a silent 0.** A count that is really 0 is a row with 0 (all 12 booking statuses, all 15 kinds of `needs_person`, ...). A query that
+fails (a table or column is gone after a zinc release) gives **no series**, and `snatcherseal_database_scrape_error` is 1; a reader that
+cannot connect gives `snatcherseal_database_up` 0 and nothing else. `snatcherseal_database_read_seconds` is the database's clock at the
+last read ("how old" = `time()` minus it). So panels and alarms must **not** add `or vector(0)` to these numbers: "no data" is the honest answer.
+Production has no `cards` group until zinc is upgraded there: its `card_*`, `payment_recovery` rows are then missing, not 0.
+
+Sums that end in `_total` (`tickets_bought_total`, `money_in_sgd_total`, `money_out_sgd_total`) are read from the tables each minute and **can fall**
+(zinc moves a PayNow refund from "paid" back to "by hand" when the bank returns it): use `delta_prometheus()`, not `increase()` and not plain `delta()` (that one counts from 0 after a gap or at a new installation).
+
+Rights and the order of a sync:
+- The grants run as ONE transaction (`psql --single-transaction`). If a zinc release renames or drops a column that a grants file names, the
+  Job fails, **nothing is taken back** (the numbers stay), and the sync of the monitoring app is red until the grants file is right.
+  The same release breaks the query that names that column: only that query's numbers go missing (`database_scrape_error` = 1).
+- The ConfigMap of the grants has wave -2, the Job (hook) wave -1: a test checks that whatever a hook mounts comes earlier.
+- If a zinc migration drops a table and makes it again, its rights are gone, and nothing gives them back until the monitoring app syncs
+  again (sync it by hand after such a release; the numbers of that table are missing meanwhile, never 0).
+- A reader query must not hold a lock longer than zinc's migrations wait (5 s): its own limit is 3 s (`statementTimeoutMs`).
+
+Proof: `bun test gitops/monitoring-database.test.ts gitops/monitoring-database-alloy.test.ts` (docker + helm; a throw-away PostgreSQL 17 with
+zinc's real tables in `gitops/monitoring-database/zinc-schema.sql`, made-up rows only; then the real Alloy and VictoriaMetrics images).
+After a zinc release that changes one of these tables: make the schema file again (its header says how) and run both tests.
+
 ## Good to know
 
 - `snatcherseal_job_last_good_run_seconds` holds the TIME of the last good run: "how long ago" is `time() - x`.

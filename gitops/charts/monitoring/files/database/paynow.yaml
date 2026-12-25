@@ -1,0 +1,37 @@
+snatcherseal_sql_paynow:
+  query: |
+    SELECT count(*) FILTER (WHERE "Status" = 0)::float8 AS paynow_orders_waiting,
+      count(*) FILTER (WHERE "Status" = 0 AND "ExpiresAt" < now() - interval '10 minutes')::float8 AS paynow_orders_overdue
+    FROM "PayNowOrders" WHERE "Status" = 0
+  metrics:
+    - paynow_orders_waiting: { usage: GAUGE, description: "PayNow codes not paid yet" }
+    - paynow_orders_overdue: { usage: GAUGE, description: "Codes that expired more than 10 minutes ago and are still not closed" }
+
+snatcherseal_sql_paynowin:
+  query: |
+    SELECT 'paynow' AS via, COALESCE(sum("PaidAmount"), 0)::float8 AS money_in_sgd_total FROM "PayNowOrders" WHERE "PaidAt" IS NOT NULL
+  metrics:
+    - via: { usage: LABEL, description: "paynow" }
+    - money_in_sgd_total: { usage: GAUGE, description: "PayNow money received, S$ (demo money while Airwallex is the demo). A sum that can fall (a refund the bank returns): use delta_prometheus(), not increase()" }
+
+snatcherseal_sql_paynowout:
+  query: |
+    SELECT 'paynow' AS via, COALESCE(sum("Amount"), 0)::float8 AS money_out_sgd_total FROM "PayNowRefunds" WHERE "Status" IN (2,5)
+  metrics:
+    - via: { usage: LABEL, description: "paynow" }
+    - money_out_sgd_total: { usage: GAUGE, description: "PayNow refunds paid, also by hand, S$" }
+
+snatcherseal_sql_paynowwait:
+  query: |
+    SELECT 'paynow' AS via, count(*)::float8 AS refunds_waiting FROM "PayNowRefunds" WHERE "Status" IN (0,1,6)
+  metrics:
+    - via: { usage: LABEL, description: "paynow" }
+    - refunds_waiting: { usage: GAUGE, description: "Refunds owed and not finished" }
+
+snatcherseal_sql_needspaynow:
+  query: |
+    SELECT 'paynow_order_manual' AS kind, count(*)::float8 AS needs_person FROM "PayNowOrders" WHERE "Status" = 5
+    UNION ALL SELECT 'paynow_refund_manual', count(*)::float8 FROM "PayNowRefunds" WHERE "Status" IN (3,4,7)
+  metrics:
+    - kind: { usage: LABEL, description: "What waits for a person" }
+    - needs_person: { usage: GAUGE, description: "How many" }
