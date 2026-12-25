@@ -229,14 +229,14 @@ export const DASHBOARDS: Record<string, { title: string; about: string; panels: 
   'ktmb-wallets': {
     title: '6 KTMB wallets', about: 'The accounts we buy with',
     panels: [
-      note("**An old number is no proof.** tin reads the wallet at a login and after a purchase, never in between: for a quiet account it can be days old. KTMB's own number can also stand still. Look at \"read\" next to the money.", 2),
+      note("**This is the money at the last login, not now.** KTMB's number stands still until the next login, also after a purchase, even when \"read\" is new. The sure sign of an empty wallet is \"KTMB refused to pay\".", 2),
       table('The accounts', 'account', [
-        { title: 'in the wallet', unit: 'prefix:RM ', decimals: 2, none: 'no number yet', query: `max(${lately('ktmb_wallet_ringgit')}) by (account)` },
+        { title: 'money at the last login', unit: 'prefix:RM ', decimals: 2, none: 'no number yet', query: `max(${lately('ktmb_wallet_ringgit')}) by (account)` },
         { title: 'read', unit: AGO, none: 'never', query: `max(${lately('ktmb_wallet_read_seconds')}) by (account) * 1000` },
         // only a limit that counts: as the alarm ktmb-wallet-under-limit asks it
         { title: 'limit', unit: 'prefix:RM ', none: 'no alarm: it only logs in', mappings: [{ type: 'value', options: { 0: { text: 'no alarm: off, or no limit set' } } }], query: `max(${lately('ktmb_wallet_limit_ringgit')}) by (account) and on (account) ((max(${lately('ktmb_wallet_limit_own')}) by (account) > 0) or on (account) (max(${lately('ktmb_wallet_bought_seconds')}) by (account) > time() - 7 * 86400))` },
         { title: 'last payment refused', unit: AGO, none: 'not in 14 days', query: `max(${lately('ktmb_wallet_refused_seconds')}) by (account) * 1000` },
-      ], 'One row for each account we have at KTMB, 1 = the main one. Read = how old the money is. Limit = below it the alarm comes. Refused = KTMB did not let us pay, because the wallet was empty.', 8),
+      ], 'One row for each account we have at KTMB, 1 = the main one. Read = when tin last saw this number: at a login or after a purchase. Limit = below it the alarm comes. Refused = KTMB did not let us pay, because the wallet was empty.', 8),
       lines('Wallets', 'prefix:RM ', [[`max(${n('ktmb_wallet_ringgit')}) by (account)`, 'account {{account}}']], 'One line for each account.', { w: 24, decimals: 2, colours: ACCOUNTS }),
       table('Logins, last 7 days', 'account', ([['worked', 'ok'], ['refused', 'refused'], ['no answer', 'failed'], ['SESSION LOST', 'lost']] as const).map(([title, result]) => ({ title, unit: 'suffix: times', decimals: 0, none: 'none', query: `${grew('ktmb_login', '7d', 'account', `result="${result}"`)} > 0` })), '"SESSION LOST" = KTMB has a session open that we do not know any more: the next login will be refused.', 8, 16),
       stat('KTMB refused to pay', 'suffix: times', grew('ktmb_wallet_low', '7d'), 'How often the wallet was empty in the last 7 days. The sure sign, unlike the number above.', { w: 8, h: 8, redFrom: 1 }),

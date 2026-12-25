@@ -62,7 +62,8 @@ test('names beside a bar are short: Grafana cuts them after about 25 characters'
 });
 
 test('KTMB wallets: an account is a name, not money, and each of the five has its own colour', () => {
-  const [accounts] = panels.filter((p) => p.type === 'table');
+  const [accounts, logins] = panels.filter((p) => p.type === 'table');
+  expect(logins.targets.map((x: any) => [x.legendFormat, x.expr.match(/result="(\w+)"/)[1]])).toEqual([['worked', 'ok'], ['refused', 'refused'], ['no answer', 'failed'], ['SESSION LOST', 'lost']]);
   expect(accounts.fieldConfig.defaults.unit).toBe('string'); // the column of the names has no unit of its own and takes this one
   expect(accounts.fieldConfig.overrides.map((o: any) => o.properties.find((x: any) => x.id === 'unit').value)).toEqual(['prefix:RM ', 'dateTimeFromNow', 'prefix:RM ', 'dateTimeFromNow']);
   const colours = panels.find((p) => p.title === 'Wallets').fieldConfig.overrides.map((o: any) => [o.matcher.options, o.properties[0].value.fixedColor]);

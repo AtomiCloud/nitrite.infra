@@ -462,7 +462,8 @@ loki.process "counters" {
 
 // ---------------------------------------------------------------- the money in KTMB's wallets, one line for each account
 // Its own reader of the same lines: a login that also tells the money is counted above AND read here.
-// tin reads the wallet at a login and after a purchase, never in between, and a quiet account logs in once in days.
+// tin reads the wallet at a login and after a purchase, and a quiet account logs in once in days. KTMB's number stands still
+// from one login to the next, also after a purchase.
 // 0 = KTMB said the wallet is empty; a line without the money = KTMB did not say it, then the last number stays.
 //
 // The limits are not in git, they come from the Secret `alarms`, KTMB_WALLET_LIMIT, all in one: "10,1=20,3=off"

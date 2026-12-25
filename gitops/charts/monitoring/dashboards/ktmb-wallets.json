@@ -75,7 +75,7 @@
    },
    "options": {
     "mode": "markdown",
-    "content": "**An old number is no proof.** tin reads the wallet at a login and after a purchase, never in between: for a quiet account it can be days old. KTMB's own number can also stand still. Look at \"read\" next to the money."
+    "content": "**This is the money at the last login, not now.** KTMB's number stands still until the next login, also after a purchase, even when \"read\" is new. The sure sign of an empty wallet is \"KTMB refused to pay\"."
    },
    "transparent": true
   },
@@ -83,7 +83,7 @@
    "id": 2,
    "type": "table",
    "title": "The accounts",
-   "description": "One row for each account we have at KTMB, 1 = the main one. Read = how old the money is. Limit = below it the alarm comes. Refused = KTMB did not let us pay, because the wallet was empty.",
+   "description": "One row for each account we have at KTMB, 1 = the main one. Read = when tin last saw this number: at a login or after a purchase. Limit = below it the alarm comes. Refused = KTMB did not let us pay, because the wallet was empty.",
    "gridPos": {
     "x": 0,
     "y": 2,
@@ -102,7 +102,7 @@
       "uid": "numbers"
      },
      "expr": "max(last_over_time(snatcherseal_ktmb_wallet_ringgit{namespace=\"$namespace\"}[14d])) by (account)",
-     "legendFormat": "in the wallet",
+     "legendFormat": "money at the last login",
      "instant": true,
      "range": false,
      "format": "table"
@@ -162,7 +162,7 @@
       "properties": [
        {
         "id": "displayName",
-        "value": "in the wallet"
+        "value": "money at the last login"
        },
        {
         "id": "unit",
