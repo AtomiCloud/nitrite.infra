@@ -65,15 +65,15 @@ describe('the zinc read key in the GitHub workflow', () => {
   });
 
   // run the step's script with stubs
-  const runStep = (key: string, ssh: string) => {
+  const runStep = (key: string, ssh: string, bunExit = '0') => {
     const t = mkdtempSync(join(tmpdir(), 'zk-'));
     const bin = join(t, 'bin'), rt = join(t, 'rt'), work = join(t, 'work');
     for (const d of [bin, rt, work, join(work, 'scripts')]) mkdirSync(d);
     writeFileSync(join(bin, 'ssh'), `#!/usr/bin/env bash\necho "$*" >> "${t}/ssh-args"\nstat -c %a "$2" > "${t}/key-mode"\ncp "$2" "${t}/key-copy"\n${ssh}\n`);
-    writeFileSync(join(bin, 'bun'), `#!/usr/bin/env bash\necho "$GIT_SSH_COMMAND|$RENDER_SSH_ONLY|$ZINC_READ_KEY" > "${t}/bun-env"\n`);
+    writeFileSync(join(bin, 'bun'), `#!/usr/bin/env bash\necho "$GIT_SSH_COMMAND|$RENDER_SSH_ONLY|$ZINC_READ_KEY" > "${t}/bun-env"\nc=.render/.charts/g_nitrite_zinc_git@main; mkdir -p $c/infra/root_chart $c/App $c/.git; echo y > $c/infra/root_chart/Chart.yaml; echo x > $c/App/Secret.cs; echo z > $c/.git/config\nc2=.render/.charts/g_other_git@main; mkdir -p $c2; echo o > $c2/keep\nexit "${'$'}{BUN_EXIT:-0}"\n`);
     chmodSync(join(bin, 'ssh'), 0o755); chmodSync(join(bin, 'bun'), 0o755);
     const script = steps('gitops').find((s) => s.name === STEP).run as string;
-    const p = Bun.spawnSync(['bash', '-c', script], { cwd: work, env: { PATH: `${bin}:${process.env.PATH}`, RUNNER_TEMP: rt, ZINC_READ_KEY: key, HOME: t }, stdout: 'pipe', stderr: 'pipe' });
+    const p = Bun.spawnSync(['bash', '-c', script], { cwd: work, env: { PATH: `${bin}:${process.env.PATH}`, RUNNER_TEMP: rt, ZINC_READ_KEY: key, HOME: t, BUN_EXIT: bunExit }, stdout: 'pipe', stderr: 'pipe' });
     return { p, t, rt, out: p.stdout.toString() + p.stderr.toString() };
   };
   test('with the key: 600 file, ssh -i it with IdentitiesOnly, GitHub must name nitrite.zinc, ssh-only render, files removed, key not in the log', () => {
@@ -90,6 +90,19 @@ describe('the zinc read key in the GitHub workflow', () => {
     expect(r.out).not.toContain('FAKE-KEY-BODY');
     expect(existsSync(join(r.rt, 'zinc_read_key'))).toBe(false); // removed
     expect(existsSync(join(r.rt, 'zinc_known_hosts'))).toBe(false);
+  });
+  test('when the step ends, ONLY zinc\'s chart is left of its clone, also when the render fails; other clones stay', () => {
+    for (const [key, exit] of [['K', '0'], ['K', '3'], ['', '0'], ['', '3']] as const) {
+      const r = runStep(key, 'echo "Hi AtomiCloud/nitrite.zinc! ok" >&2; exit 1', exit);
+      expect(r.p.exitCode, `${key}/${exit}`).toBe(exit === '0' ? 0 : 3);
+      const c = join(r.t, 'work/.render/.charts/g_nitrite_zinc_git@main');
+      expect(readFileSync(join(c, 'infra/root_chart/Chart.yaml'), 'utf8')).toBe('y\n');
+      expect(existsSync(join(c, 'App'))).toBe(false);
+      expect(existsSync(join(c, '.git'))).toBe(false);
+      expect(existsSync(c + '.keep')).toBe(false);
+      expect(existsSync(join(r.t, 'work/.render/.charts/g_other_git@main/keep'))).toBe(true);
+      expect(existsSync(join(r.rt, 'zinc_read_key'))).toBe(false);
+    }
   });
   test('with a key that GitHub does not tie to nitrite.zinc (wrong repo, no access): the step fails and nothing renders', () => {
     const r = runStep('K', `echo "Hi AtomiCloud/other! You've successfully authenticated" >&2; exit 1`);

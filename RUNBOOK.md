@@ -863,7 +863,7 @@ the publish step's appVersion rewrite; proven to render identical to the publish
 
 A THIRD key pair: read-only, registered on **nitrite.zinc only**, used by one step ("Render both environments" of the job `gitops` in `.github/workflows/secrets.yaml`) through the Actions secret `ZINC_READ_KEY` of THIS repo. It is not in terraform or SSM and not Argo's keys. The step: the secret is that step's `env` only (never the job, never an action),
 a file of mode 600 under `RUNNER_TEMP`, `GIT_SSH_COMMAND` with `IdentitiesOnly=yes` and the pinned github.com host key, removed when the step ends, never printed; before the render it asks GitHub who the key is ("Hi AtomiCloud/nitrite.zinc!") and fails on any other answer, and the render has no https way back (`RENDER_SSH_ONLY=1`).
-The tests step after it downloads nothing (it reads the clone the render made, `.render/.charts`). Never `pull_request_target`. (`gitops/ci-zinc-key.test.ts` checks all of it.)
+The tests step after it downloads nothing (it reads the clone the render made, `.render/.charts`). When the render step ends (also when it fails) everything of zinc's clone except its chart (`infra/root_chart`) is deleted, because infra is PUBLIC and the clone holds zinc's whole source; the workflow has no upload-artifact and no cache (tested). Never `pull_request_target`. (`gitops/ci-zinc-key.test.ts` checks all of it.)
 
 **Make it** (a repo admin; on this machine, nothing is typed into chat). **Order inside: the deploy key on zinc FIRST, check the list, THEN the secret.** Deploy keys may still be off for the organisation (step 0): a refused key must stop here, because a secret without a working key makes `gitops` red on every PR once this branch is on main, production's too.
 ```
