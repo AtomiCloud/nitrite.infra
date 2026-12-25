@@ -107,8 +107,8 @@ Dev's own copy of the staff site, like staging's (PR 343). Same chart as argon (
 `silicon-generated`, never argon's; Logto app id and secret from `nitrite-logto-apps` `SILICON_APP_ID/_SECRET`), and its own sign-in step (`lithium/silicon`: staging's folder `gitops/nitrite-staging/lithium/silicon`
 used as a kustomize base, so the script is not copied; dev changes only the namespace, Logto and back-office address, the 900 s deadline and the hook). The dev switch covers it: `scripts/dev-env on|off` sets its
 replicas, its Secret and its hook (`Skip` while OFF). `reset-db` also syncs and restarts it. Apps, Ingress, rights and quota are on MAIN (`nitrite-dev-silicon`, `gitops/nitrite-dev-ingress/silicon.yaml`).
-- **What silicon does not have:** no `noindex` header switch or test banner (its pages are always `noindex, nofollow` by a meta tag, so dev's back office is out of search anyway), and no `ETS_PAGES` setting in its code today
-  (the value is set so the one place exists). A banner would be a change in silicon.
+- **What silicon does not have:** no `noindex` header switch or test banner (its pages are always `noindex, nofollow` by a meta tag, so dev's back office is out of search anyway). A banner would be a change in silicon.
+  Its ETS staff pages (`/ets-orders` with Stop / Start buying, `/ets-timetable`) exist only where `ETS_PAGES` is exactly `true` (set here). Stop and Start answer only while zinc's own buying switch is on.
 - **zinc's buyers:** `ATOMI_Ets__Buying__UserIds__0/1` come from the Secret `ets-buyers` (keys `OWNER`, `STAFF_TEST`; made by hand, never in git) through zinc's ExternalSecret. Without that Secret zinc's env Secret waits.
 - **Taken along from main:** `gitops/charts/argon` (the `name:` option, #343) and the silicon sign-in files under `gitops/nitrite-staging/` are copied here byte for byte (commit "take along"), so merging main
   later adds nothing there; if #343 changed those files after that commit, take main's version of them (`git checkout origin/main -- <path>`).
