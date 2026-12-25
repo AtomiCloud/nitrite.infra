@@ -10,7 +10,7 @@ const read = (p: string) => readFileSync(join(root, p), 'utf8');
 const walk = (d: string): string[] => readdirSync(join(root, d)).flatMap((f) => (statSync(join(root, d, f)).isDirectory() ? walk(join(d, f)) : [join(d, f)]));
 
 /** Repos that are (or become) private: Argo CD may only read them with a key (ssh address). Add a repo here when it goes private. */
-const PRIVATE_REPOS = ['nitrite.infra', 'nitrite.zinc', 'nitrite.tin', 'nitrite.helium'];
+const PRIVATE_REPOS = ['nitrite.infra', 'nitrite.zinc'];
 const SSH = 'git@github.com:AtomiCloud/nitrite.infra.git';
 const sourcesOf = (app: any): any[] => app.spec?.sources ?? (app.spec?.source ? [app.spec.source] : []);
 const apps = () =>
@@ -33,13 +33,6 @@ describe('Argo CD reads the private repos with a key', () => {
     for (const { d } of apps()) for (const s of sourcesOf(d)) for (const r of PRIVATE_REPOS) if (String(s.repoURL).includes(r)) seen.add(String(s.repoURL));
     expect([...seen].sort()).toEqual(PRIVATE_REPOS.map((r) => `git@github.com:AtomiCloud/${r}.git`).sort());
     for (const url of seen) expect(tf).toContain(`"${url}"`.replace('git@github.com:AtomiCloud/nitrite.infra.git', 'git@github.com:AtomiCloud/nitrite.infra.git'));
-  });
-
-  test('no Application reads one of our own charts from a published package on ghcr (the packages can go): only third parties and the lithium chart are packages', () => {
-    for (const { d } of apps()) for (const s of sourcesOf(d)) expect({ app: d.metadata.name, repo: String(s.repoURL) }).not.toEqual({ app: d.metadata.name, repo: expect.stringMatching(/^ghcr\.io\/atomicloud\/nitrite\./) });
-    // tin and helium: a git path at a release tag "v<image tag>" (the marker set-image-tags moves)
-    for (const f of ['gitops/clusters/raichu-emerald/nitrite.yaml', 'gitops/clusters/raichu-emerald/staging/apps.yaml'])
-      for (const svc of ['tin', 'helium']) expect(read(f)).toMatch(new RegExp(`repoURL: git@github\\.com:AtomiCloud/nitrite\\.${svc}\\.git\\n\\s+targetRevision: v\\d+\\.\\d+\\.\\d+ # chart-ref:${svc}\\b[^\\n]*\\n\\s+path: infra/root_chart`));
   });
 
   test('every source of this repo, the root Application and terraform/platform use the very same ssh address', () => {
@@ -71,11 +64,11 @@ describe('Argo CD reads the private repos with a key', () => {
     expect(tf).toMatch(/resource "helm_release" "root"[\s\S]*?depends_on = \[helm_release\.argocd, kubernetes_secret_v1\.argocd_repo\]/);
   });
 
-  test('terraform/platform makes one Secret per repo Argo reads (infra, zinc, tin, helium; not argon), each with its own key from SSM', () => {
+  test('terraform/platform makes one Secret per repo Argo reads (infra, zinc; not tin, helium, lithium or argon: their charts are copies in this repo), each with its own key from SSM', () => {
     const tf = read('terraform/platform/main.tf');
     const repos = [...tf.matchAll(/^\s+(\w+)\s+= \{ url = ([^,]+), ssm = "([A-Z_]+)" \}/gm)].map((m) => ({ k: m[1], url: m[2], ssm: m[3] }));
-    expect(repos.map((r) => r.k)).toEqual(['infra', 'zinc', 'tin', 'helium']);
-    expect(repos.map((r) => r.ssm)).toEqual(['REPO_KEY', 'REPO_KEY_ZINC', 'REPO_KEY_TIN', 'REPO_KEY_HELIUM']);
+    expect(repos.map((r) => r.k)).toEqual(['infra', 'zinc']);
+    expect(repos.map((r) => r.ssm)).toEqual(['REPO_KEY', 'REPO_KEY_ZINC']);
     expect(tf).not.toMatch(/nitrite\.argon/);
     // each key is made by the cluster stack, in the prod tree
     const ssm = read('terraform/cluster/ssm.tf');

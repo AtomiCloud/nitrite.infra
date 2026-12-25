@@ -33,17 +33,15 @@ resource "helm_release" "argocd" {
 }
 
 # Argo CD's READ-ONLY keys, one per repo it reads (they become private; a GitHub deploy key is per repo): this infra repo, and
-# zinc, tin and helium (their charts are read by git path at the release tag). They have to be here, not in gitops: Argo CD starts
+# zinc (its chart is read by git path at the release tag; the charts of tin, helium and the sign-in are copies in this repo). They have to be here, not in gitops: Argo CD starts
 # BEFORE the secrets operator, and the root Application below already needs the infra key. Each key is made by terraform/cluster
 # (ssm.tf, argocd/REPO_KEY*) and lives in SSM; a rotation = rerun cluster, then this stack. Argo CD finds each Secret by its label and
 # URL. The infra URL here MUST be the one in gitops/bootstrap/root.yaml and every Application, and the service URLs the ones in the
-# Applications' chart sources (a test checks). Argon is not read by Argo CD (its chart is inside this repo): no key.
+# Applications' chart sources (a test checks). Argon, tin, helium and the sign-in chart are not read from their repos by Argo CD: no key.
 locals {
   argocd_repos = {
-    infra  = { url = local.infra_repo, ssm = "REPO_KEY" }
-    zinc   = { url = "git@github.com:AtomiCloud/nitrite.zinc.git", ssm = "REPO_KEY_ZINC" }
-    tin    = { url = "git@github.com:AtomiCloud/nitrite.tin.git", ssm = "REPO_KEY_TIN" }
-    helium = { url = "git@github.com:AtomiCloud/nitrite.helium.git", ssm = "REPO_KEY_HELIUM" }
+    infra = { url = local.infra_repo, ssm = "REPO_KEY" }
+    zinc  = { url = "git@github.com:AtomiCloud/nitrite.zinc.git", ssm = "REPO_KEY_ZINC" }
   }
 }
 

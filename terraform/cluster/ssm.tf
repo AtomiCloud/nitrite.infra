@@ -81,16 +81,15 @@ locals {
   # commit at start). Register the public half (output generated_ssh_public_keys) on that repo,
   # read-only. STAGING ONLY for now.
   # argocd: the READ-ONLY keys Argo CD reads the repos it reads with (they become private): REPO_KEY = this infra repo,
-  # REPO_KEY_ZINC / _TIN / _HELIUM = the service repos whose chart Argo reads by git path (a GitHub deploy key is per repo,
-  # so one key each; argon and the sign-in chart are not read by Argo). PROD tree, for the whole cluster (one Argo CD serves
+  # REPO_KEY_ZINC = zinc, whose chart Argo reads by git path (a GitHub deploy key is per repo, so one key each; the charts of tin,
+  # helium and the sign-in are copies in this repo, and argon is not read by Argo, so they need no key). The same key is the CI
+  # secret that lets the render clone zinc (RUNBOOK "Make the repos private"). PROD tree, for the whole cluster (one Argo CD serves
   # prod and staging). Register each public half (output generated_ssh_public_keys) as a read-only DEPLOY key on ITS repo. terraform/platform puts the private half into the cluster (Argo
   # CD starts before the secrets operator, so this key cannot come through it).
   generated_ssh = {
     "staging:quote/DEPLOY_KEY" = { derived = ["staging_quote", "deploy_key"] }
     "argocd/REPO_KEY"          = { derived = ["argocd", "repo_key"] }
     "argocd/REPO_KEY_ZINC"     = { derived = ["argocd", "repo_key_zinc"] }
-    "argocd/REPO_KEY_TIN"      = { derived = ["argocd", "repo_key_tin"] }
-    "argocd/REPO_KEY_HELIUM"   = { derived = ["argocd", "repo_key_helium"] }
   }
 
   # Every generated key (random + SSH) -> its derived.sops.yaml [namespace, key].
