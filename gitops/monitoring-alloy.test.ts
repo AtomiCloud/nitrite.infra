@@ -4,9 +4,11 @@
 //   2. each counter made from a log line counts what tin, helium and zinc-api really write
 // Only the two ends are replaced: samples come from files, "stored" lines go to Alloy's own output.
 //   bun scripts/render-envs.ts .render && RENDER_DIR=.render bun test gitops/monitoring-alloy.test.ts
+//   3. the WHOLE configuration starts, exactly as rendered: every other test here looks at parts of it, and
+//      `alloy validate` does not see a value that a part refuses only when it starts
 // Needs docker; skipped without it, but never in CI.
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
-import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { docsOf } from '../scripts/render-envs';
@@ -71,6 +73,14 @@ const PRIVATE = [
   { kind: 'password between \\u0022', line: 'case10 {"raw":"{\\u0022password\\u0022:\\u0022CODEDPW1\\u0022}"}', secret: 'CODEDPW1', keep: 'case10' },
   { kind: 'name between \\u0022 in JSON inside a text', line: '{"msg":"case11 {\\\\u0022passenger_name\\\\u0022:\\\\u0022CODEDNAME bin X\\\\u0022}"}', secret: 'CODEDNAME', keep: 'case11' },
   { kind: 'token after \\u0026', line: 'case12 http://x/y?a=1\\u0026token=CODEDTOKEN', secret: 'CODEDTOKEN', keep: 'case12' },
+  // a line break inside a JSON text is written as backslash + n
+  { kind: 'card at the start of a line', line: '{"msg":"case13 a\\n4917610000000000 x"}', secret: '4917610000000000', keep: 'case13' },
+  { kind: 'card in an odd grouping at the start of a line', line: '{"msg":"case14 a\\n6011 00099013 9424 x"}', secret: '00099013', keep: 'case14' },
+  { kind: 'phone at the start of a line', line: '{"msg":"case15 a\\n6593344556 x"}', secret: '93344556', keep: 'case15' },
+  { kind: 'two phones, each at the start of a line', line: '{"msg":"case16 a\\r\\n0137778899\\n0168887766\\nx"}', secret: '0168887766', keep: 'case16' },
+  { kind: 'passport at the start of a line', line: '{"msg":"case17 a\\nH76543210 x"}', secret: 'H76543210', keep: 'case17' },
+  { kind: 'cookies at the start of a line', line: '{"msg":"case18 a\\nCookie: a=FIRSTPART; b=SECONDPART"}', secret: 'SECONDPART', keep: 'case18' },
+  { kind: 'authorization at the start of a line', line: '{"msg":"case19 a\\nAuthorization: Bearer LINETOKEN99"}', secret: 'LINETOKEN99', keep: 'case19' },
   { kind: 'card as a JSON number', line: '{"x":4111111111111111,"msg":"case03"}', secret: '4111111111111111', keep: 'case03' },
 ];
 // ordinary lines stay whole, helium's clock (13 digits) too
@@ -92,7 +102,8 @@ const STAGING: Record<string, string[]> = {
     summary('2026-12-28', 700, 2),
     summary('2026-12-28', 300, 1),
     summary('2026-12-29', 50, 0),
-    helium('multi-watch total summary', { count: 2, totalPolls: 1050, totalFails: 3 }),
+    helium('multi-watch total summary', { count: 2, totalPolls: 1050, totalFails: 3, answerMs: [320.4, 900.5, 2100], refused: { 429: 2 } }),
+    helium('multi-watch total summary', { count: 0, totalPolls: 0, totalFails: 0, answerMs: [0, 0, 0], refused: {} }), // no answer is not 0 ms
     helium('KTMB refused a call', { status: 429, headers: ['a: b'], body: 'no', login: 1 }),
     helium('KTMB refused a call', { status: 429, headers: [], body: '' }),
     helium('KTMB refused a call', { status: 403, headers: [], body: '' }),
@@ -102,8 +113,8 @@ const STAGING: Record<string, string[]> = {
   tin: [
     tin('Diff received', { diff: { Direction: 'JToW', Date: '28-12-2026', Time: '05:00', Delta: { Count: 5, Prev: 2, Delta: 3 } } }),
     tin('Diff received', { diff: { Direction: 'JToW', Date: '28-12-2026', Time: '05:00', Delta: { Count: 0, Prev: 5, Delta: -5 } } }),
-    tin('Successfully booked', { ...train, call: 1 }),
-    tin('Successfully booked', { ...train, attempt: 0, replica: 1 }),
+    tin('Successfully booked', { ...train, call: 1, sinceSeenMs: 900, sinceRiseMs: 800, reserveMs: 700 }),
+    tin('Successfully booked', { ...train, attempt: 0, replica: 1, reserveMs: 650 }), // not started by a free seat
     // one failed try = two lines
     tin('Failed to reserve', { ...words('719d90ca'), ...train }),
     tin('Failed to reserve', { error: 'failed to reserve', ...train, call: 2 }),
@@ -126,9 +137,18 @@ const STAGING: Record<string, string[]> = {
     tin('Failed to report completed ticket to zinc, parking booking for recovery', { error: 'Post "http://zinc-api/api/v1/Booking/complete?bookingNo=NO1&ticketNo=NO2": context deadline exceeded' }),
     tin('failed to buy', { error: 'x', ...train }),
     tin('KTMB wallet is low: holding bookings (no Duplicate refunds) until it can pay again', { hold: 3600000 }),
-    tin('KTMB refused the login', { errors: ['len=1 sha256=22222222'], reason: 'session_in_use' }),
-    tin('KTMB refused the login', { errors: ['len=1 sha256=22222222'], reason: 'rejected' }),
-    tin('KTMB SESSION LOST: it is open, its token is not stored, and KTMB did not end it. The next login will be refused'),
+    tin('KTMB refused the login', { errors: ['len=1 sha256=22222222'], reason: 'session_in_use' }), // an older tin: no account, no result
+    tin('KTMB refused the login', { account: 'two', result: 'refused', errors: ['len=1 sha256=22222222'], reason: 'rejected' }),
+    tin('KTMB login', { account: 'one', result: 'ok' }),
+    tin('KTMB login failed: no answer from KTMB', { account: 'one', result: 'failed' }),
+    tin('KTMB login failed: KTMB accepted the login but sent no session', { account: 'one', result: 'failed' }),
+    tin('Ended the new KTMB session again, because its token could not be stored', { account: 'one', result: 'failed' }),
+    tin('Passenger Set. Sleeping to prevent overloading...', { walletBalance: 200.5, paymentAmount: 25.5, sleepDuration: 100 }),
+    tin('KTMB wallet read after the purchase', { account: 'one', walletBalance: 175 }),
+    tin('KTMB wallet read after the purchase', { account: 'two', walletBalance: null }),
+    tin('Buy finished', { result: 'ok', durationMs: 12500, ...train }),
+    tin('Buy finished', { result: 'unclear', durationMs: 7500, ...train }),
+    tin('KTMB SESSION LOST: it is open, its token is not stored, and KTMB did not end it. The next login will be refused', { account: 'one', result: 'lost' }),
     tin('Added account to pool', { email: 'robot@example.com' }),
   ],
   zinc: [
@@ -165,7 +185,22 @@ const COUNTED: Record<string, number> = {
     ['bought', 'sent_back', 'duplicate_passenger', 'ticket_missing', 'failed_before_payment', 'payment_unclear', 'not_reported', 'failed'].map((r) => [`buy_result_total{namespace="nitrite-staging",result="${r}"}`, 1]),
   ),
   'ktmb_wallet_low{namespace="nitrite-staging"}': 1,
-  ...Object.fromEntries(['session_in_use', 'rejected', 'session_lost', 'logged_in'].map((r) => [`ktmb_login{namespace="nitrite-staging",result="${r}"}`, 1])),
+  'ktmb_login{namespace="nitrite-staging",result="refused"}': 1,
+  'ktmb_login{account="two",namespace="nitrite-staging",result="refused"}': 1,
+  'ktmb_login{account="one",namespace="nitrite-staging",result="ok"}': 1,
+  'ktmb_login{account="one",namespace="nitrite-staging",result="lost"}': 1,
+  'ktmb_login{account="one",namespace="nitrite-staging",result="failed"}': 3,
+  'ktmb_wallet_ringgit{account="one",namespace="nitrite-staging"}': 175,
+  'ktmb_wallet_limit_ringgit{namespace="nitrite-staging"}': 123,
+  'ktmb_wallet_read_seconds{account="one",namespace="nitrite-staging"}': 0, // the time of the test, checked below
+  'ktmb_answer_middle_ms{namespace="nitrite-staging"}': 320.4,
+  'ktmb_answer_slowest_tenth_ms{namespace="nitrite-staging"}': 900.5,
+  'seen_to_held_seconds_count{namespace="nitrite-staging"}': 1,
+  'seen_to_held_seconds_sum{namespace="nitrite-staging"}': 0.9,
+  'rise_to_held_seconds_count{namespace="nitrite-staging"}': 1,
+  'rise_to_held_seconds_sum{namespace="nitrite-staging"}': 0.8,
+  'buy_seconds_count{namespace="nitrite-staging"}': 2,
+  'buy_seconds_sum{namespace="nitrite-staging"}': 20,
   'payment_message_failed_total{namespace="nitrite-staging"}': 2,
 };
 
@@ -200,7 +235,7 @@ beforeAll(async () => {
   writeFileSync(join(dir, 'redact.alloy'), redact.replace('loki.write.store.receiver', 'loki.echo.out.receiver'));
   writeFileSync(join(dir, 'counters.alloy'), files['counters.alloy']);
   writeFileSync(join(dir, 'ends.alloy'), `loki.source.file "in" {\n\ttargets = [${inputs.join(', ')}]\n\tforward_to = [loki.process.redact.receiver]\n\ttail_from_end = false\n}\n\nloki.echo "out" { }\n`);
-  const p = docker('run', '-d', '--name', name, '-v', `${dir}:/work:ro`, '-p', '127.0.0.1::12345', image, 'run', '/work', '--storage.path=/tmp/alloy', '--server.http.listen-addr=0.0.0.0:12345', '--disable-reporting');
+  const p = docker('run', '-d', '--name', name, '-e', 'KTMB_WALLET_LIMIT=123', '-v', `${dir}:/work:ro`, '-p', '127.0.0.1::12345', image, 'run', '/work', '--storage.path=/tmp/alloy', '--server.http.listen-addr=0.0.0.0:12345', '--disable-reporting');
   if (p.exitCode !== 0) throw new Error(`docker run: ${p.stderr}`);
   const port = docker('port', name, '12345/tcp').stdout.toString().trim().split('\n')[0]!.split(':').pop();
   const keep = [...PRIVATE.map((x) => x.keep), 'confirmed in 120ms', 'acknowledging anyway', 'Added account to pool'];
@@ -252,7 +287,10 @@ describe.skipIf(!run)('real Alloy, rendered rules', () => {
   });
 
   test('every counter: exactly these numbers and labels, nothing else', () => {
-    const mine = Object.fromEntries(Object.entries(counted).filter(([k]) => !k.startsWith('seat_age_at_buy_seconds_bucket')));
+    const mine = Object.fromEntries(Object.entries(counted).filter(([k]) => !k.includes('_seconds_bucket')));
+    const read = 'ktmb_wallet_read_seconds{account="one",namespace="nitrite-staging"}';
+    expect(Math.abs(Date.now() / 1000 - mine[read]!)).toBeLessThan(120);
+    mine[read] = 0;
     expect(mine).toEqual(COUNTED);
   });
 
@@ -268,4 +306,63 @@ describe.skipIf(!run)('real Alloy, rendered rules', () => {
   test('no rule failed on the way', () => {
     expect(failures).toBe('');
   });
+});
+
+describe.skipIf(!run)('the whole configuration, exactly as rendered', () => {
+  const chart = join(import.meta.dir, 'charts/monitoring');
+  const later = () => Bun.spawnSync(['helm', 'template', 'monitoring', chart, '--namespace', 'monitoring', '--set', 'collect.nitrite.enabled=true'], { stdout: 'pipe', stderr: 'pipe' }).stdout.toString();
+  const SECRET = 'postgresql://made:up@127.0.0.1:1/up';
+  const made: [pod: string, home: string][] = [];
+  afterAll(() => {
+    for (const [pod, home] of made) {
+      docker('rm', '-f', '-v', pod);
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+
+  test.each([
+    ['as it stands in git', () => readFileSync(rendered, 'utf8')],
+    ['with production switched on too', later],
+  ])('Alloy starts with it and stays up: %s', async (_, text) => {
+    const docs = docsOf(text());
+    const pod = `monitoring-alloy-start-${process.pid}-${made.length}`;
+    const home = mkdtempSync(join(tmpdir(), 'alloy-start-'));
+    made.push([pod, home]);
+    const files = docs.find((d) => d.kind === 'ConfigMap' && d.metadata.name === 'alloy')!.data as Record<string, string>;
+    const { image, args, env } = docs.find((d) => d.kind === 'StatefulSet' && d.metadata.name === 'alloy')!.spec.template.spec.containers[0];
+    // a pod's own account, made up; nobody answers at the address of Kubernetes, which is no reason for Alloy to stop
+    const key = Bun.spawnSync(['openssl', 'req', '-x509', '-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:prime256v1', '-nodes', '-days', '2', '-subj', '/CN=made-up', '-keyout', '/dev/null'], { stdout: 'pipe', stderr: 'pipe' });
+    expect(key.exitCode).toBe(0);
+    for (const sub of ['config', 'account']) mkdirSync(join(home, sub));
+    for (const [file, text] of Object.entries(files)) writeFileSync(join(home, 'config', file), text);
+    for (const [file, text] of Object.entries({ token: 'made-up', namespace: 'monitoring', 'ca.crt': key.stdout.toString() })) writeFileSync(join(home, 'account', file), text);
+    for (const sub of ['.', 'config', 'account']) chmodSync(join(home, sub), 0o755);
+
+    const started = docker(
+      'run', '-d', '--name', pod, '--user', '473:473', '--tmpfs', '/data:uid=473', '--tmpfs', '/tmp', '-p', '127.0.0.1::12345',
+      '-v', `${home}/config:/etc/alloy:ro`, '-v', `${home}/account:/var/run/secrets/kubernetes.io/serviceaccount:ro`,
+      '-e', 'KUBERNETES_SERVICE_HOST=127.0.0.1', '-e', 'KUBERNETES_SERVICE_PORT=1',
+      // every value may be read as a password or as the address of a database: Alloy refuses one that is no address
+      ...(env as { name: string }[]).flatMap((e) => ['-e', `${e.name}=${SECRET}`]),
+      image, ...args,
+    );
+    expect(started.stderr.toString()).toBe('');
+    const port = docker('port', pod, '12345/tcp').stdout.toString().trim().split('\n')[0]!.split(':').pop();
+    const running = () => docker('inspect', '-f', '{{.State.Running}}', pod).stdout.toString().trim() === 'true';
+    let ready = false;
+    for (let i = 0; i < 60 && !ready && running(); i++) {
+      await Bun.sleep(500);
+      ready = await fetch(`http://127.0.0.1:${port}/-/ready`).then((r) => r.ok, () => false);
+    }
+    const log = docker('logs', pod);
+    // Alloy names the line and the reason, for example "scrape_timeout (10s) greater than scrape_interval (5s)"
+    const refused = `${log.stdout}${log.stderr}`.split('\n').filter((l) => /^Error: |failed to evaluate|could not perform the initial load/.test(l));
+    expect(refused).toEqual([]);
+    expect(ready).toBe(true);
+    expect(running()).toBe(true);
+    // every part is healthy
+    const parts = (await fetch(`http://127.0.0.1:${port}/api/v0/web/components`, { headers: { authorization: `Basic ${btoa(`monitoring:${SECRET}`)}` } }).then((r) => r.json())) as { localID: string; health: { state: string; message: string } }[];
+    expect(parts.length).toBeGreaterThan(20);
+    expect(parts.filter((p) => p.health.state !== 'healthy').map((p) => [p.localID, p.health.message])).toEqual([]);
+  }, 60_000);
 });

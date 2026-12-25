@@ -1,0 +1,228 @@
+# The alarms, one entry each. templates/alarms.yaml makes the Grafana rules of it.
+#   name     what the message is called
+#   page     true = PAGE (day and night) for the namespaces of values.yaml `alarms.pages`, a MESSAGE for all others.
+#            false = always a MESSAGE
+#   for      how long it must be true
+#   expr     true when it gives a number above 0, one alarm for each line of the answer. No line = all is well, so
+#            EVERY expression keeps the label `namespace`
+#   logs     the same for VictoriaLogs (LogsQL), in place of `expr`: where ONE event is enough. A counter can miss an event
+#            while Alloy restarts, a log line cannot
+#   means    the text of the message. {{ $labels.x }} and {{ $values.A.Value }} are filled in by Grafana
+#   do       what the person does
+#   no_data  what happens when the numbers behind it are missing. Never silence without a word: see 9 and 8
+# $EVERY_NAMESPACE = one line for each namespace that is collected.
+#
+# "Fires again when it grows": the label `case` counts how often the number went up in the last 4 hours. A new case is
+# a new label, so Grafana sends at once; the same case is repeated after 4 hours. In these alarms the waiting time stands
+# in the question ([3m:1m] = true for more than 2 minutes) and `for` is 0: with `for`, a second case would first say that
+# the first one is OVER, and fire minutes later.
+# last_over_time([15m]) round the numbers of 1, 2 and 3: when they are missing for some minutes, nothing is OVER.
+#
+# Tests: gitops/monitoring-alarms.test.ts, each one with made-up numbers, in the real rule engine of VictoriaMetrics.
+
+- no: 1
+  name: stuck-in-buying
+  page: true
+  for: 0s
+  expr: |
+    count_values("case", sum(ascent_over_time(snatcherseal_needs_person{kind="booking_buying_stuck"}[4h])) by (namespace)) by (namespace)
+      * on (namespace) group_left () (sum(last_over_time(snatcherseal_needs_person{kind="booking_buying_stuck"}[15m])) by (namespace) > 0)
+      and on (namespace) (min_over_time(sum(last_over_time(snatcherseal_needs_person{kind="booking_buying_stuck"}[15m])) by (namespace)[3m:1m]) > 0)
+  means: '{{ $values.A.Value }} booking(s) in Buying for more than 10 minutes'
+  do: >-
+    Look at KTMB: is there a ticket? Yes: complete it in admin (you need KTMB's booking number, ticket number and the
+    PDF). Surely no: send it back to waiting. UNSURE: do not send it back, it could be bought twice.
+  no_data: silent here; booking-numbers-missing (9) tells you
+
+- no: 2
+  name: booking-needs-person
+  page: true
+  for: 0s
+  expr: |
+    count_values("case", sum(ascent_over_time(snatcherseal_needs_person{kind=~"booking_manual|booking_recovering_overdue|ktmb_payment_unclear|ticket_file_missing|termination_unconfirmed"}[4h])) by (namespace, kind)) by (namespace, kind)
+      * on (namespace, kind) group_left () (sum(last_over_time(snatcherseal_needs_person{kind=~"booking_manual|booking_recovering_overdue|ktmb_payment_unclear|ticket_file_missing|termination_unconfirmed"}[15m])) by (namespace, kind) > 0)
+      and on (namespace, kind) (min_over_time(sum(last_over_time(snatcherseal_needs_person{kind=~"booking_manual|booking_recovering_overdue|ktmb_payment_unclear|ticket_file_missing|termination_unconfirmed"}[15m])) by (namespace, kind)[11m:1m]) > 0)
+  means: '{{ $values.A.Value }} booking(s) wait for a person: {{ $labels.kind }}'
+  do: Open admin, filter by status, nearest train first.
+  no_data: silent here; booking-numbers-missing (9) tells you
+
+- no: 2b
+  name: payment-unclear
+  page: true
+  for: 0s
+  logs: |
+    _time:30m {service="tin"} _msg:"Payment outcome uncertain, parking booking"* | stats by (namespace) count() events
+  means: 'KTMB did not say whether {{ $values.A.Value }} payment(s) went through'
+  do: >-
+    Look at KTMB: was the ticket bought? UNSURE: do not send the booking back, it could be bought twice. This alarm goes
+    out by itself after 30 minutes, that does not mean it is solved: booking-needs-person (2) follows when nobody did it.
+  no_data: normal, tin-buyer writes this line only when it happens
+
+- no: 3
+  name: money-needs-person
+  page: true
+  for: 0s
+  expr: |
+    count_values("case", sum(ascent_over_time(snatcherseal_needs_person{kind=~"payment_recovery|card_charge_unknown|card_refund_failed|card_refund_unknown_owner|card_hold_problem|paynow_order_manual|paynow_refund_manual|withdrawal_manual"}[4h])) by (namespace, kind)) by (namespace, kind)
+      * on (namespace, kind) group_left () (sum(last_over_time(snatcherseal_needs_person{kind=~"payment_recovery|card_charge_unknown|card_refund_failed|card_refund_unknown_owner|card_hold_problem|paynow_order_manual|paynow_refund_manual|withdrawal_manual"}[15m])) by (namespace, kind) > 0)
+      and on (namespace, kind) (min_over_time(sum(last_over_time(snatcherseal_needs_person{kind=~"payment_recovery|card_charge_unknown|card_refund_failed|card_refund_unknown_owner|card_hold_problem|paynow_order_manual|paynow_refund_manual|withdrawal_manual"}[15m])) by (namespace, kind)[16m:1m]) > 0)
+  means: '{{ $values.A.Value }} money case(s) wait for a person: {{ $labels.kind }}'
+  do: Open the admin page for it, compare with Airwallex, settle it there.
+  no_data: >-
+    silent here; booking-numbers-missing (9) tells you. A kind that this version of zinc-api does not have gives no
+    number at all, that is normal
+
+- no: 4
+  name: ktmb-login-lost
+  page: true
+  for: 0s
+  # a lost session counts at once, a refused login only the third time
+  logs: |
+    _time:30m {service="tin"} (_msg:"KTMB SESSION LOST"* or _msg:="KTMB refused the login") | stats by (namespace, account) count() if (_msg:"KTMB SESSION LOST"*) lost, count() if (_msg:="KTMB refused the login") refused | math (lost * 3 + refused) as events | filter events:>=3 | fields namespace, account, events
+  means: 'KTMB login of account {{ $labels.account }} is lost, or was refused 3 times in 30 minutes'
+  do: >-
+    Log that account out at KTMB, then let tin-loginer log in once. This alarm goes out by itself after 30 minutes, that
+    does not mean it is solved: look at the dashboard KTMB wallets.
+  no_data: normal, tin writes a line only when it logs in. If no line arrives at all, no-polls (6) follows
+
+- no: 5
+  name: ktmb-wallet-low
+  page: true
+  for: 0s
+  # tin-buyer holds all bookings for an hour and then tries again: 70 minutes keep the alarm on until it can pay
+  logs: |
+    _time:70m {service="tin"} _msg:"KTMB wallet is low: holding bookings"* | stats by (namespace) count() events
+  means: 'KTMB refused to pay from the wallet {{ $values.A.Value }} time(s): it is empty'
+  do: Top up that wallet. Nothing is bought until then.
+  no_data: >-
+    normal, tin sees the wallet only while buying. Nothing tells you about an empty wallet before the next purchase
+
+- no: 5b
+  name: ktmb-wallet-under-limit
+  page: true
+  for: 0s
+  # tin writes it only while buying, so the last number of 7 days counts. The answer is only 1: the webhook also carries
+  # the value of an alarm, and the wallet and its limit stay with us
+  expr: |
+    ((max(last_over_time(snatcherseal_ktmb_wallet_limit_ringgit[7d])) by (namespace) - on (namespace) group_right () max(last_over_time(snatcherseal_ktmb_wallet_ringgit[7d])) by (namespace, account)) > 0) > bool 0
+  means: 'The KTMB wallet of account {{ $labels.account }} was under the limit when tin read it last'
+  do: >-
+    Top up that wallet. The number can be old, tin reads it only while buying: after the top-up it stays until the next
+    purchase, so mute this alarm until then.
+  no_data: normal, see 5
+
+- no: 6
+  name: no-polls
+  page: true
+  # after a restart of Alloy the queue's numbers are there at once, the poller's only after its second line, and that can
+  # take 4 minutes (one line every 2 minutes)
+  for: 5m
+  # bookings wait AND a poller is switched on AND no poll that worked for 6 minutes (the line comes every 2 minutes) AND
+  # KTMB did not say "too many calls" in the last hour (then the pause is on purpose, and 11 told you)
+  expr: |
+    sum(snatcherseal_queue_bookings) by (namespace) > 0
+      and on (namespace) (sum(kube_deployment_spec_replicas{deployment=~"tin-poller|helium-poller"}) by (namespace) > 0)
+      unless on (namespace) (sum(increase(snatcherseal_polls_total[6m])) by (namespace) > 0)
+      unless on (namespace) (sum(increase(snatcherseal_ktmb_refused_total{status=~"429|200"}[1h])) by (namespace) > 0)
+  means: '{{ $values.A.Value }} booking(s) wait, but no poll of KTMB has worked for 6 minutes'
+  do: Look at the poller (tin-poller, helium-poller), then at the login (ktmb-login-lost).
+  no_data: no line from the poller COUNTS AS NO POLLS and fires. Without the queue's numbers 9 fires instead
+
+- no: 7
+  name: site-down
+  page: true
+  for: 3m
+  expr: |
+    (1 - max(snatcherseal_site_up) by (namespace, site)) > 0
+  means: 'The {{ $labels.site }} does not answer'
+  do: Look at the pods. Undo the last release if it began with it.
+  no_data: silent here; if Alloy does not ask any more, 8 and 9 tell you
+
+# 8 is monitoring-silent. It cannot live here: a Grafana that is gone sends nothing. templates/alarms.yaml sends a sign
+# of life every 5 minutes instead, and the on-call tool fires when none came for 10 minutes.
+
+- no: 9
+  name: booking-numbers-missing
+  page: true
+  for: 10m
+  expr: |
+    label_set($EVERY_NAMESPACE unless on (namespace) sum(snatcherseal_bookings) by (namespace), "why", "no numbers at all")
+      or label_set((1 - min(snatcherseal_database_up) by (namespace)) > 0, "why", "the database does not answer")
+      or label_set(max(snatcherseal_database_scrape_error) by (namespace) > 0, "why", "at least one query fails")
+  means: 'The numbers of the bookings are missing ({{ $labels.why }}): alarms 1, 2 and 3 are blind'
+  do: Is the database up? Did a zinc release rename a column? Alloy's log in Grafana names the query.
+  no_data: this IS the alarm for no data
+
+- no: 10
+  name: guarantee-blocked
+  page: false
+  for: 10m
+  expr: |
+    label_set(max(snatcherseal_guarantee_stopped) by (namespace) > 0, "why", "selling guarantees is stopped")
+      or label_set(sum(snatcherseal_needs_person{kind="group_blocked"}) by (namespace) > 0, "why", "a group waits for your decision")
+  means: 'Guarantee: {{ $labels.why }}'
+  do: Read the reason in admin and decide before the train leaves.
+  no_data: silent here; booking-numbers-missing (9) tells you
+
+- no: 11
+  name: ktmb-refuses
+  page: false
+  for: 0s
+  expr: |
+    sum(increase(snatcherseal_ktmb_refused_total{status=~"429|200"}[10m])) by (namespace) > 0
+  means: 'KTMB said "too many calls" {{ $values.A.Value }} time(s) in 10 minutes'
+  do: Do NOT restart anything. The poller pauses by itself (up to an hour) and goes on slower.
+  no_data: normal, there is a number only when KTMB refuses
+
+- no: 12
+  name: nothing-bought
+  page: false
+  for: 30m
+  # only where tin-buyer has been switched on for a day. Today and tomorrow in Singapore: the label date as a number,
+  # 2026-12-28 -> 20261228. delta_prometheus: this total
+  # is read from the database and can fall (increase is wrong), and delta counts a small total from 0
+  expr: |
+    WITH (
+      number(t) = year(vector(t)) * 10000 + month(vector(t)) * 100 + day_of_month(vector(t)),
+      day = label_value(label_transform(label_copy(sum(snatcherseal_queue_bookings) by (namespace, date, direction), "date", "day"), "day", "-", ""), "day"),
+      singapore = time() + 8 * 3600,
+      soon = day == scalar(number(singapore)) or day == scalar(number(singapore + 24 * 3600))
+    )
+    sum(sum(snatcherseal_queue_bookings) by (namespace, date, direction) and on (namespace, date, direction) soon) by (namespace) > 0
+      and on (namespace) (sum(kube_deployment_spec_replicas{deployment="tin-buyer"}) by (namespace) > 0)
+      and on (namespace) (sum(kube_deployment_spec_replicas{deployment="tin-buyer"} offset 24h) by (namespace) > 0)
+      unless on (namespace) (sum(delta_prometheus(snatcherseal_tickets_bought_total[24h])) by (namespace) > 0)
+  means: '{{ $values.A.Value }} booking(s) wait for today or tomorrow, but no ticket was bought in 24 hours'
+  do: Look at tin-reserver, tin-buyer and the KTMB wallet.
+  no_data: silent here; booking-numbers-missing (9) tells you
+
+- no: 13
+  name: part-broken
+  page: false
+  for: 10m
+  # restarts: [15m:1m] keeps "3 in 15 minutes" true for 15 more minutes, else it would be over before `for` is
+  expr: |
+    label_set(max_over_time(sum(increase(snatcherseal_pod_restarts_total[15m])) by (namespace, pod)[15m:1m]) >= 3, "why", "restarted 3 times in 15 minutes")
+      or label_set((1 - max(snatcherseal_pod_ready) by (namespace, pod)) > 0 unless on (namespace, pod) (kube_pod_status_phase{phase=~"Succeeded|Failed"} == 1), "why", "is not ready")
+      or label_set((max(kube_cronjob_status_last_schedule_time) by (namespace, cronjob)
+          - (max(snatcherseal_job_last_good_run_seconds) by (namespace, cronjob) or max(kube_cronjob_created) by (namespace, cronjob)))
+          > 2.5 * (max(kube_cronjob_next_schedule_time) by (namespace, cronjob) - max(kube_cronjob_status_last_schedule_time) by (namespace, cronjob))
+          unless on (namespace, cronjob) (kube_cronjob_spec_suspend == 1), "why", "did not work 3 times in a row")
+      or label_set(1 - min(snatcherseal_disk_free_bytes) by (namespace, disk) / max(snatcherseal_disk_size_bytes) by (namespace, disk) > 0.85, "why", "is more than 85% full")
+  means: '{{ if $labels.pod }}Pod {{ $labels.pod }}{{ else if $labels.cronjob }}Job {{ $labels.cronjob }}{{ else }}Disk {{ $labels.disk }}{{ end }} {{ $labels.why }}'
+  do: Read that part's log in Grafana. A full disk of the database is urgent.
+  no_data: silent here; if kube-state-metrics or Alloy is gone the signs of life go on, so look at the dashboard Website and pods
+
+- no: 14
+  name: monitoring-behind
+  page: false
+  for: 10m
+  # 0.9 of the one CPU that Alloy may use (values.yaml). Then it reads the logs late, and alarms from log lines are late
+  expr: |
+    label_set(sum(rate(process_cpu_seconds_total{job="alloy"}[5m])) by (namespace) > 0.9, "why", "Alloy uses all of its CPU: logs and their alarms come late")
+      or label_set((1 - min(up{job="kubernetes"}) by (namespace)) > 0, "why", "kube-state-metrics does not answer: the alarms no-polls, nothing-bought and part-broken are blind")
+      or label_set((sum(increase(loki_write_sent_entries_total[15m])) by (namespace) == bool 0) > 0, "why", "no log line was stored for 15 minutes: the alarms from log lines are blind")
+      or label_set(max_over_time(sum(increase(loki_process_dropped_lines_by_label_total[5m])) by (namespace, label_value)[10m:1m]) > 0, "why", "a part writes more than 100 lines a second, the rest is not stored")
+  means: 'Monitoring: {{ $labels.why }}{{ if $labels.label_value }} ({{ $labels.label_value }}){{ end }}'
+  do: Look at the dashboard Website and pods, which part writes so much. Its log level is probably too low.
+  no_data: silent here; without Alloy no sign of life comes, that is alarm 8

@@ -53,8 +53,9 @@ loki.process "redact" {
 	}
 
 	// ------------------------------------------------------------ second wall
+	// `\\\\[nrt]`: a line break inside a JSON text is written as backslash + n, and that n is no letter
 	stage.replace {
-		expression = "(?i)(?:^|[\\s\"'{,\\\\])(?:cookie|set-cookie)\\\\*[\"']?\\s*[:=]\\s*(.+)$"
+		expression = "(?i)(?:^|\\\\[nrt]|[\\s\"'{,\\\\])(?:cookie|set-cookie)\\\\*[\"']?\\s*[:=]\\s*(.+)$"
 		replace    = "<redacted>"
 	}
 
@@ -103,12 +104,12 @@ loki.process "redact" {
 	// First the ways a card is written; no part of an id (8-4-4-4-12) looks like that. Then any other grouping, but never
 	// beside a "-": a booking must be found by its id
 	stage.replace {
-		expression = "(?:^|[^\\w.]|[^\\d]\\.)(\\d{14,19}|\\d{4}[ -]\\d{4}[ -]\\d{4}[ -]\\d{4}(?:[ -]\\d{1,3})?|\\d{4}[ -]\\d{6}[ -]\\d{4,5})\\b"
+		expression = "(?:^|\\\\[nrt]|[^\\w.]|[^\\d]\\.)(\\d{14,19}|\\d{4}[ -]\\d{4}[ -]\\d{4}[ -]\\d{4}(?:[ -]\\d{1,3})?|\\d{4}[ -]\\d{6}[ -]\\d{4,5})\\b"
 		replace    = "<card>"
 	}
 
 	stage.replace {
-		expression = "(?:^|[^\\w.-]|[^\\d]\\.)((?:\\d[ -]?){13,18}\\d)(?:[^\\w-]|$)"
+		expression = "(?:^|\\\\[nrt]|[^\\w.-]|[^\\d]\\.)((?:\\d[ -]?){13,18}\\d)(?:[^\\w-]|$)"
 		replace    = "<card>"
 	}
 
@@ -118,17 +119,17 @@ loki.process "redact" {
 	}
 
 	stage.replace {
-		expression = "(?:^|[^\\w.:-]|[^\"]:|[^\\d]\\.)(0\\d{1,2}[ -]\\d{3,4}[ -]?\\d{4}|(?:60|65|0)1\\d{7,9}|(?:65[ -]?)?[689]\\d{3}[ -]?\\d{4})(?:[^\\w-]|$)"
+		expression = "(?:^|\\\\[nrt]|[^\\w.:-]|[^\"]:|[^\\d]\\.)(0\\d{1,2}[ -]\\d{3,4}[ -]?\\d{4}|(?:60|65|0)1\\d{7,9}|(?:65[ -]?)?[689]\\d{3}[ -]?\\d{4})(?:[^\\w-]|$)"
 		replace    = "<phone>"
 	}
 
 	stage.replace {
-		expression = "(?:^|[^\\w.:-]|[^\"]:|[^\\d]\\.)(0\\d{1,2}[ -]\\d{3,4}[ -]?\\d{4}|(?:60|65|0)1\\d{7,9}|(?:65[ -]?)?[689]\\d{3}[ -]?\\d{4})(?:[^\\w-]|$)"
+		expression = "(?:^|\\\\[nrt]|[^\\w.:-]|[^\"]:|[^\\d]\\.)(0\\d{1,2}[ -]\\d{3,4}[ -]?\\d{4}|(?:60|65|0)1\\d{7,9}|(?:65[ -]?)?[689]\\d{3}[ -]?\\d{4})(?:[^\\w-]|$)"
 		replace    = "<phone>"
 	}
 
 	stage.replace { // Singapore ends with a letter, passport and NRIC
-		expression = "\\b([A-Z]{1,2}\\d{6,9}[A-Z]?)\\b"
+		expression = "(?:\\b|\\\\[nrt])([A-Z]{1,2}\\d{6,9}[A-Z]?)\\b"
 		replace    = "<passport>"
 	}
 
