@@ -65,6 +65,8 @@ Rebase `ets` of argon and zinc on main, push (GitHub builds `<commit>-ets` image
 `gitops/nitrite-dev/values/{zinc,argon}.yaml`. A migration that changed after a rebase can break the database: wipe it.
 
 ## Wipe the database
+**Since 25 Dec 2026 dev holds orders for REAL ETS tickets: never run reset-db while one exists; ask caylie first and take a pg_dump.**
+
 `scripts/dev-env reset-db` (only while dev is ON). It asks you to type `wipe nitrite-dev`, then: deletes dev's Postgres cluster, its old disks by name + uid (a new Cluster's disk of the same name is never
 touched), and the Logto and zinc setup Jobs (the chart's own too); waits for Argo CD to make the cluster again and ready; refreshes zinc's database password; waits until no operation runs,
 presses Sync on `nitrite-dev-lithium` and then `nitrite-dev-zinc` and **checks the press was taken** (the operation start time changes) and finished; waits for the NEW provisioner Job;
