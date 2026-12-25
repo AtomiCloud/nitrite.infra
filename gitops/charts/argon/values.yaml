@@ -1,3 +1,5 @@
+# Workload name: objects are nitrite-<name>, the container is <name>. A second release (silicon) sets it.
+name: argon
 serviceTree:
   landscape: raichu
   platform: nitrite
