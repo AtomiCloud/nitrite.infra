@@ -40,6 +40,10 @@ run "plans_certificate_and_mail_key_only" {
     error_message = "exactly the two public names (zinc has none)"
   }
   assert {
+    condition     = aws_acm_certificate.backoffice.domain_name == "backoffice.dev.snatcherseal.com" && aws_acm_certificate.backoffice.validation_method == "DNS" && length(cloudflare_dns_record.acm_validation_backoffice) == 1
+    error_message = "the staff site has its own certificate with its one name and one validation record"
+  }
+  assert {
     condition     = aws_iam_user.logto_ses.name == "raichu-emerald-lithium-ses-dev"
     error_message = "its own IAM user"
   }

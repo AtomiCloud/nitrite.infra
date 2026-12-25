@@ -21,9 +21,11 @@ locals {
     "durian.cloud/stack"      = "dev"
   }
 
-  dev_fqdns    = [for k, h in var.dev_hostnames : "${h}.${var.brand_domain}"]
-  dev_primary  = "${var.dev_hostnames["site"]}.${var.brand_domain}"
-  validation_o = { for o in aws_acm_certificate.dev.domain_validation_options : o.domain_name => o }
+  dev_fqdns   = [for k, h in var.dev_hostnames : "${h}.${var.brand_domain}"]
+  dev_primary = "${var.dev_hostnames["site"]}.${var.brand_domain}"
+  # silicon (staff site) on dev: ONE name on its own certificate, so the one the load balancer uses for dev is never replaced
+  backoffice_fqdn = "${var.backoffice_hostname}.${var.brand_domain}"
+  validation_o    = { for o in aws_acm_certificate.dev.domain_validation_options : o.domain_name => o }
 }
 
 # ---- the certificate ----------------------------------------------------------------------------------------------
@@ -58,6 +60,40 @@ resource "cloudflare_dns_record" "acm_validation" {
 resource "aws_acm_certificate_validation" "dev" {
   certificate_arn         = aws_acm_certificate.dev.arn
   validation_record_fqdns = [for r in cloudflare_dns_record.acm_validation : r.name]
+
+  timeouts {
+    create = "30m"
+  }
+}
+
+# ---- silicon (backoffice) on dev: its OWN certificate, like staging's backoffice_staging in terraform/cluster/acm.tf ----
+# Its Ingress (on main) is merged only AFTER this is ISSUED.
+resource "aws_acm_certificate" "backoffice" {
+  domain_name       = local.backoffice_fqdn
+  validation_method = "DNS"
+
+  tags = { Name = "${local.cluster_name}-backoffice-dev" }
+
+  lifecycle {
+    create_before_destroy = true
+  }
+}
+
+resource "cloudflare_dns_record" "acm_validation_backoffice" {
+  for_each = toset([local.backoffice_fqdn])
+
+  zone_id = local.zone_id
+  name    = trimsuffix(one(aws_acm_certificate.backoffice.domain_validation_options).resource_record_name, ".")
+  type    = one(aws_acm_certificate.backoffice.domain_validation_options).resource_record_type
+  content = trimsuffix(one(aws_acm_certificate.backoffice.domain_validation_options).resource_record_value, ".")
+  ttl     = 60
+  proxied = false
+  comment = "ACM validation for ${local.cluster_name} backoffice dev (terraform, nitrite.infra)"
+}
+
+resource "aws_acm_certificate_validation" "backoffice" {
+  certificate_arn         = aws_acm_certificate.backoffice.arn
+  validation_record_fqdns = [for r in cloudflare_dns_record.acm_validation_backoffice : r.name]
 
   timeouts {
     create = "30m"

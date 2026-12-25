@@ -34,6 +34,12 @@ variable "dev_hostnames" {
   }
 }
 
+variable "backoffice_hostname" {
+  description = "Name of silicon (the staff site) on dev, relative to brand_domain. On its OWN certificate."
+  type        = string
+  default     = "backoffice.dev"
+}
+
 variable "email_from" {
   description = "The one sender dev's Logto may use. Must be the From that terraform/cluster's SES identity already allows."
   type        = string
