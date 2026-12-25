@@ -113,6 +113,9 @@ const STAGING: Record<string, string[]> = {
   tin: [
     tin('Diff received', { diff: { Direction: 'JToW', Date: '28-12-2026', Time: '05:00', Delta: { Count: 5, Prev: 2, Delta: 3 } } }),
     tin('Diff received', { diff: { Direction: 'JToW', Date: '28-12-2026', Time: '05:00', Delta: { Count: 0, Prev: 5, Delta: -5 } } }),
+    tin('Other route waiting', { queue: 'recover', waiting: 3 }),
+    tin('Other route waiting', { queue: 'recover', waiting: 2 }),
+    tin('Other route waiting', { queue: 'terminator', waiting: 0 }), // 0 is a number, a list without a line is not
     tin('Successfully booked', { ...train, call: 1, sinceSeenMs: 900, sinceRiseMs: 800, reserveMs: 700 }),
     tin('Successfully booked', { ...train, attempt: 0, replica: 1, reserveMs: 650 }), // not started by a free seat
     // one failed try = two lines
@@ -170,7 +173,18 @@ const STAGING: Record<string, string[]> = {
     '      reason04',
   ],
 };
-const PRODUCTION: Record<string, string[]> = { tin: [tin('Successfully booked', { ...train, call: 1 })] };
+const PRODUCTION: Record<string, string[]> = {
+  tin: [tin('Successfully booked', { ...train, call: 1 })],
+  // the reserver in Rust writes the same words in `msg`
+  helium: [
+    helium('Accounts of this pod', { pod: 'r1.ab', accounts: ['a', 'b', 'c'], have: 3, share: 3, pods: 1, without: 2 }),
+    helium('Accounts of this pod', { pod: 'r1.ab', accounts: ['a', 'b'], have: 2, share: 2, pods: 2, without: 0 }),
+    helium('Accounts of this pod', { pod: 'r2.cd', accounts: ['c'], have: 1, share: 1, pods: 2, without: 0 }),
+    helium('Diff received', { diff: { Train: 'x', Delta: { Count: 2, Prev: 0, Delta: 2 } } }),
+    helium('Successfully booked', { ...train, call: 1 }),
+    helium('Seat not needed, given back at once', { train: 'x' }),
+  ],
+};
 
 const COUNTED: Record<string, number> = {
   'polls_total{date="2026-12-28",namespace="nitrite-staging"}': 1000,
@@ -183,7 +197,13 @@ const COUNTED: Record<string, number> = {
   'new_days_found_total{namespace="nitrite-staging"}': 3,
   'seats_seen_total{namespace="nitrite-staging"}': 3,
   'seats_held_total{namespace="nitrite-staging"}': 2,
-  'seats_held_total{namespace="nitrite"}': 1,
+  'seats_held_total{namespace="nitrite"}': 2,
+  'seats_seen_total{namespace="nitrite"}': 2,
+  'seats_given_back_total{namespace="nitrite"}': 1,
+  'reserver_accounts{namespace="nitrite",reserver="r1.ab"}': 2,
+  'reserver_accounts{namespace="nitrite",reserver="r2.cd"}': 1,
+  'reserver_accounts_without{namespace="nitrite",reserver="r1.ab"}': 0,
+  'reserver_accounts_without{namespace="nitrite",reserver="r2.cd"}': 0,
   'seats_not_held_total{namespace="nitrite-staging",why="taken"}': 1,
   'seats_not_held_total{namespace="nitrite-staging",why="refused"}': 1,
   'seats_not_held_total{namespace="nitrite-staging",why="too_many_calls"}': 1,
@@ -195,6 +215,8 @@ const COUNTED: Record<string, number> = {
   ...Object.fromEntries(
     ['bought', 'sent_back', 'duplicate_passenger', 'ticket_missing', 'failed_before_payment', 'payment_unclear', 'not_reported', 'failed'].map((r) => [`buy_result_total{namespace="nitrite-staging",result="${r}"}`, 1]),
   ),
+  'other_route_waiting{namespace="nitrite-staging",queue="recover"}': 2,
+  'other_route_waiting{namespace="nitrite-staging",queue="terminator"}': 0,
   'ktmb_wallet_low{namespace="nitrite-staging"}': 1,
   'ktmb_wallet_low{account="3",namespace="nitrite-staging"}': 1,
   'ktmb_wallet_refused_seconds{namespace="nitrite-staging"}': 0, // 0 = the time of the test, checked below

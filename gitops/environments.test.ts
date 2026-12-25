@@ -23,7 +23,7 @@ const PROD_NS = 'nitrite';
 const STAGING_NS = 'nitrite-staging';
 const SVCS = ['zinc', 'tin', 'helium', 'argon'] as const;
 // Apps that exist in STAGING only (no prod twin yet). Everything else must mirror prod.
-const STAGING_ONLY = ['silicon', 'quote'] as const;
+const STAGING_ONLY = ['silicon', 'quote', 'reserver'] as const;
 const prod = appsOf('prod');
 const stagingAll = appsOf('staging');
 const isStagingOnly = (a: any) => (STAGING_ONLY as readonly string[]).includes(a.metadata.name.replace(/^nitrite-(staging-)?/, ''));
@@ -59,10 +59,10 @@ describe('Argo apps: staging mirrors prod', () => {
     expect(staging.find((a) => a.metadata.name === 'nitrite-staging-tin')!.spec.syncPolicy?.automated).toBeUndefined();
   });
 
-  test('staging-only apps: exactly the listed ones, auto-synced, none of them in prod', () => {
+  test('staging-only apps: exactly the listed ones, auto-synced (not the reserver: it holds real seats, as tin), none of them in prod', () => {
     expect(stagingAll.filter(isStagingOnly).map((a) => a.metadata.name)).toEqual(STAGING_ONLY.map((s) => `nitrite-staging-${s}`));
     for (const s of STAGING_ONLY) expect(prod.some((a) => a.metadata.name.endsWith(s))).toBe(false);
-    for (const a of stagingAll.filter(isStagingOnly)) expect(a.spec.syncPolicy?.automated).toEqual({ prune: true, selfHeal: true });
+    for (const a of stagingAll.filter(isStagingOnly)) expect({ app: a.metadata.name, automated: a.spec.syncPolicy?.automated }).toEqual({ app: a.metadata.name, automated: a.metadata.name === 'nitrite-staging-reserver' ? undefined : { prune: true, selfHeal: true } });
   });
 
   test('every app lands in its own namespace and reads its own overlay', () => {
@@ -1200,6 +1200,7 @@ describe.skipIf(!R || !existsSync(join(R ?? '', 'staging')))('rendered envs', ()
     // helium-refunder: pays back bookings without a ticket; production waits for the owner's yes
     // quote: the internal quote service (its app, its read-only DB role password, its private model store and the
     // retrain CronJobs), staging only
+    // helium-reserver: the reserver in Rust, 0 pods, staging only
     // silicon: the backoffice (staff site) and its sign-in app Job + ConfigMap, staging only
     expect([...s].filter((x) => !p.has(x)).sort()).toEqual([
       'Cluster/quote-store',
@@ -1209,6 +1210,7 @@ describe.skipIf(!R || !existsSync(join(R ?? '', 'staging')))('rendered envs', ()
       'CronJob/helium-refunder',
       'CronJob/quote-retrain-nightly',
       'CronJob/quote-retrain-requests',
+      'Deployment/helium-reserver',
       'Deployment/nitrite-silicon',
       'Deployment/quote',
       'ExternalSecret/quote',
