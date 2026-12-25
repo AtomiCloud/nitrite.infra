@@ -19,6 +19,7 @@ locals {
   brand_dvo              = { for o in aws_acm_certificate.brand.domain_validation_options : o.domain_name => o }
   staging_dvo            = { for o in aws_acm_certificate.staging.domain_validation_options : o.domain_name => o }
   backoffice_staging_dvo = { for o in aws_acm_certificate.backoffice_staging.domain_validation_options : o.domain_name => o }
+  grafana_dvo            = { for o in aws_acm_certificate.grafana.domain_validation_options : o.domain_name => o }
 }
 
 resource "cloudflare_dns_record" "acm_validation" {
@@ -57,6 +58,19 @@ resource "cloudflare_dns_record" "acm_validation_backoffice_staging" {
   ttl     = 60
   proxied = false
   comment = "ACM validation for ${local.cluster_name} backoffice staging (terraform, nitrite.infra)"
+}
+
+# Grafana certificate: its own record.
+resource "cloudflare_dns_record" "acm_validation_grafana" {
+  for_each = toset([local.grafana_fqdn])
+
+  zone_id = local.cf_zone_id
+  name    = trimsuffix(local.grafana_dvo[each.key].resource_record_name, ".")
+  type    = local.grafana_dvo[each.key].resource_record_type
+  content = trimsuffix(local.grafana_dvo[each.key].resource_record_value, ".")
+  ttl     = 60
+  proxied = false
+  comment = "ACM validation for ${local.cluster_name} grafana (terraform, nitrite.infra)"
 }
 
 # Traffic records (snatcherseal.com, www, auth, api -> the shared ALB) are NOT

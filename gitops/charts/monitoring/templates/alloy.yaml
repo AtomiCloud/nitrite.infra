@@ -104,7 +104,7 @@ spec:
       annotations:
         karpenter.sh/do-not-disrupt: "true"
         # a changed configuration restarts it
-        checksum/config: {{ (print (.Files.Glob "files/**").AsConfig (toJson .Values.collect)) | sha256sum }}
+        checksum/config: {{ (print (.Files.Glob "files/{alloy,queries,database}/**").AsConfig (toJson .Values.collect)) | sha256sum }}
     spec:
       {{- include "monitoring.place" . | nindent 6 }}
       serviceAccountName: alloy

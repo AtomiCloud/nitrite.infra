@@ -76,6 +76,14 @@ run "first_build_plans" {
   }
   assert {
     condition = (
+      aws_acm_certificate.grafana.domain_name == "grafana.snatcherseal.com" &&
+      length(cloudflare_dns_record.acm_validation_grafana) == 1 &&
+      length(cloudflare_dns_record.acm_validation) == 4
+    )
+    error_message = "Grafana has its OWN certificate with one name and one record; the existing ones do not change"
+  }
+  assert {
+    condition = (
       aws_ssm_parameter.generated["staging:silicon/LOGTO_COOKIE_SECRET"].name == "/nitrite-staging/raichu/silicon/LOGTO_COOKIE_SECRET" &&
       random_password.generated["staging:silicon/LOGTO_COOKIE_SECRET"].length == 48 &&
       length([for k in keys(aws_ssm_parameter.generated) : k if strcontains(k, "silicon/")]) == 1 &&

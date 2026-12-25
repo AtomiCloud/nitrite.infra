@@ -86,12 +86,13 @@ kubeStateMetrics:
     limits: { memory: 96Mi }
 
 grafana:
-  version: 13.3.3
+  version: 13.4.1
   logsPlugin: victoriametrics-logs-datasource@0.36.1
-  # everything Grafana 13.3.3 would load or start by itself. After a new Grafana version look again:
+  # everything Grafana 13.4.1 would load or start by itself. After a new Grafana version look again:
   # its log line "Installing plugins" must name nothing but the plugin above and prometheus (that one is in the image)
   pluginsOff:
     - grafana-advisor-app
+    - grafana-assistantonboarding-app
     - grafana-exploretraces-app
     - grafana-lokiexplore-app
     - grafana-metricsdrilldown-app
@@ -118,28 +119,30 @@ grafana:
     requests: { cpu: 50m, memory: 192Mi }
     limits: { memory: 384Mi }
   host: grafana.snatcherseal.com
-
-# The only way in from the internet: Cloudflare -> cloudflared -> Grafana (never the shared load balancer). berta's
-# terraform makes the tunnel (ONE route: grafana.snatcherseal.com -> http://grafana-service.monitoring.svc:3000), the
-# list of people who may enter (their addresses are never in this repo) and the three values in SSM:
-#   CLOUDFLARED_TOKEN    the tunnel's token
-#   CF_ACCESS_TEAM_URL   https://<team>.cloudflareaccess.com, no slash at the end: who signs the login
-#   CF_ACCESS_AUD        which application the login is for
-# THE SWITCH: false = no Grafana, no cloudflared and nothing that waits for those values (it would turn root red in Argo
-# CD). Logs and numbers are collected all the same. Turn it on when the three values are in SSM.
-tunnel:
+  # THE SWITCH: false = no Grafana, no front door, no sign-in app. Logs and numbers are collected all the same.
+  # Turn it on only when the certificate of the host is ISSUED (terraform/cluster/acm.tf).
   enabled: false
-  image: cloudflare/cloudflared:2026.12.2@sha256:1984c699f48667554b8249e4f4953bf3d217ec20a9f6974a3770fb79712087e4
-  ssmPath: /nitrite-staging/raichu/monitoring/
-  resources:
-    requests: { cpu: 10m, memory: 32Mi }
-    limits: { memory: 128Mi }
+  # Who may enter: our own sign-in (Logto), only people with the role admin or owner.
+  # STAGING's sign-in for now. Before production's numbers are collected (collect.nitrite), move it to production's sign-in:
+  # whoever can make an admin on staging could read them.
+  signIn:
+    namespace: nitrite-staging
+    host: auth.staging.snatcherseal.com
+    jobImage: oven/bun:1.3.13-alpine@sha256:4de475389889577f346c636f956b42a5c31501b654664e9ae5726f94d7bb5349
+  # the small door in front (templates/front.yaml)
+  front:
+    image: nginxinc/nginx-unprivileged:1.30.6-alpine-slim@sha256:5d8bb9437d74a600ec5dbf90c035451c724dc33eac8d3a71078f6f8612c345f6
+    vpcCidr: 10.80.0.0/16 # the load balancer's addresses (terraform/cluster/variables.tf)
+    resources:
+      requests: { cpu: 10m, memory: 16Mi }
+      limits: { memory: 64Mi }
 
 # The alarms themselves: alarms/alarms.yaml. A PAGE calls a person day and night, a MESSAGE does not (label `level`).
 alarms:
   pages: [nitrite] # production only. While we prove the alarms on staging: add nitrite-staging
-  # false = the alarms are only seen in Grafana. true needs three more values in SSM, same path as the tunnel's:
+  # false = the alarms are only seen in Grafana. true needs three values in SSM, under `ssmPath`:
   #   ALARM_WEBHOOK_URL       where alarms go (a plain webhook: any on-call tool)
   #   ALARM_SIGN_OF_LIFE_URL  gets a sign of life every 5 minutes; that tool must call when none came for 10 minutes
   #   KTMB_WALLET_LIMIT       ringgit, a plain number
   send: false
+  ssmPath: /nitrite-staging/raichu/monitoring/

@@ -20,7 +20,7 @@ const run = Boolean(process.env.RENDER_DIR) && Bun.which('helm') !== null && Bun
 if (!run && process.env.CI && process.env.RENDER_DIR) throw new Error('monitoring-alarms: CI must run this test (needs helm and docker)');
 
 const written = Bun.YAML.parse(readFileSync(join(chart, 'alarms/alarms.yaml'), 'utf8')) as any[];
-const docs = run ? helm('tunnel.enabled=true', 'alarms.send=true', 'collect.nitrite.enabled=true') : [];
+const docs = run ? helm('grafana.enabled=true', 'alarms.send=true', 'collect.nitrite.enabled=true') : [];
 const get = (kind: string, name: string) => docs.find((d) => d.kind === kind && d.metadata.name === name);
 const rules: any[] = get('GrafanaAlertRuleGroup', 'alarms')?.spec.rules ?? [];
 const fromNumbers = rules.filter((r) => r.data[0].datasourceUid === 'numbers');
@@ -220,7 +220,7 @@ describe.skipIf(!run)('rendered', () => {
   });
 
   test('switched off as it stands in git: seen in Grafana, sent to nobody', () => {
-    const off = helm('tunnel.enabled=true');
+    const off = helm('grafana.enabled=true');
     expect(off.filter((d) => ['GrafanaContactPoint', 'GrafanaNotificationPolicy'].includes(d.kind))).toEqual([]);
     expect(off.filter((d) => d.kind === 'GrafanaAlertRuleGroup').map((d) => d.metadata.name)).toEqual(['alarms']);
     expect(off.filter((d) => d.kind === 'ExternalSecret').map((d) => d.metadata.name)).not.toContain('alarms');
