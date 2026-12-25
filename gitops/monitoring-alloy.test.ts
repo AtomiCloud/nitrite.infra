@@ -61,14 +61,24 @@ const PRIVATE = [
   { kind: 'password of a database', line: 'dial postgres://app01:DBPASSWORD@db.example.com/x', secret: 'DBPASSWORD', keep: 'app01' },
   { kind: 'phone (SG)', line: 'call 6591234567 for case01', secret: '91234567', keep: 'case01' },
   { kind: 'phone (SG, short)', line: 'call 9123 4567 for case02', secret: '9123 4567', keep: 'case02' },
+  { kind: 'second of two cards', line: 'case04 cards 4000056655665556 5555555555554444 x', secret: '5555555555554444', keep: 'case04' },
+  { kind: 'card right after a dash', line: 'case05 card-4242424242424242 x', secret: '4242424242424242', keep: 'case05' },
+  { kind: 'card with dashes', line: 'case06 card 5105-1051-0510-5100 x', secret: '5105-1051', keep: 'case06' },
+  { kind: 'card of 15 digits', line: 'case07 card 3782 822463 10005.', secret: '822463', keep: 'case07' },
+  // .NET writes + as \u002B and " as \u0022
+  { kind: 'phone after \\u002B', line: 'case08 {"x":"\\u002B6598765432"}', secret: '98765432', keep: 'case08' },
+  { kind: 'phone after \\u002B in JSON inside a text', line: '{"msg":"case09 {\\"x\\":\\"\\\\u002B6587654321\\"}"}', secret: '87654321', keep: 'case09' },
+  { kind: 'password between \\u0022', line: 'case10 {"raw":"{\\u0022password\\u0022:\\u0022CODEDPW1\\u0022}"}', secret: 'CODEDPW1', keep: 'case10' },
+  { kind: 'name between \\u0022 in JSON inside a text', line: '{"msg":"case11 {\\\\u0022passenger_name\\\\u0022:\\\\u0022CODEDNAME bin X\\\\u0022}"}', secret: 'CODEDNAME', keep: 'case11' },
+  { kind: 'token after \\u0026', line: 'case12 http://x/y?a=1\\u0026token=CODEDTOKEN', secret: 'CODEDTOKEN', keep: 'case12' },
   { kind: 'card as a JSON number', line: '{"x":4111111111111111,"msg":"case03"}', secret: '4111111111111111', keep: 'case03' },
 ];
 // ordinary lines stay whole, helium's clock (13 digits) too
 const WHOLE = ['booking 550e8400-e29b-41d4-a716-446655440000 confirmed in 120ms at 1797739031', '{"level":30,"msg":"clock","time":1798160056222}', '{"msg":"decimals","seatAgeSeconds":5.012345678,"x":5.1234567890000005,"y":[1,2.5,null,true,{}]}',
   // what looks like a phone or a card but is ours
-  'booking 81234567-e29b-41d4-a716-446655440000 is waiting', '{"bookingExpiryTimeSpan":{"Days":0,"Minutes":15},"msg":"span","polls":81234567}'];
+  'booking 81234567-e29b-41d4-a716-446655440000 is waiting', 'id 12345678-1234-4123-8abc-1357924680bd is waiting', 'id a1b2c3d4-1234-4567-8901-234567890123 x', '{"id":"12345678-1234-4123-8123-123456789012"}', 'pay 12345678-1234-41ab-8123-123456789012 ok', '{"bookingExpiryTimeSpan":{"Days":0,"Minutes":15},"msg":"span","polls":81234567}'];
 // a value goes, the line can still be read as JSON
-const READABLE = ['{"hasToken":true,"msg":"readable01"}', '{"cvc":123,"msg":"readable02"}', '{"error":"Post \\"http://zinc-api/x?bookingNo=NO1&ticketNo=NO2\\": context deadline exceeded","msg":"readable03"}'];
+const READABLE = ['{"hasToken":true,"msg":"readable01"}', '{"cvc":123,"msg":"readable02"}', '{"error":"Post \\"http://zinc-api/x?bookingNo=NO1&ticketNo=NO2\\": context deadline exceeded","msg":"readable03"}', String.raw`{"msg":"readable04 {\\u0022password\\u0022:\\u0022CODEDPW2\\u0022,\\u0022x\\u0022:\\u0022a\\u002Bb\\u0022}"}`];
 
 // ------------------------------------------------------------------ 2. counters: lines as the code writes them
 const tin = (message: string, fields: object = {}) => JSON.stringify({ level: 'info', ...fields, caller: '/app/x.go:1', timestamp: '2026-12-25T01:00:00Z', message });
@@ -229,7 +239,7 @@ describe.skipIf(!run)('real Alloy, rendered rules', () => {
 
   test('a line that lost a value can still be read', () => {
     const entries = stored.split('\n').flatMap((l) => l.match(/ entry=("(?:\\.|[^"\\])*")/)?.[1] ?? []).map((e) => JSON.parse(e) as string);
-    for (const word of ['readable01', 'readable02', 'readable03']) {
+    for (const word of ['readable01', 'readable02', 'readable03', 'readable04']) {
       const line = entries.find((e) => e.includes(word))!;
       expect(() => JSON.parse(line)).not.toThrow();
     }
