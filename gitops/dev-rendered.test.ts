@@ -107,7 +107,7 @@ describe.if(there)('rendered dev', () => {
     // settings that must be OFF in the zinc output: money, mail, storage, telemetry
     const zinc = files().find((f) => f.app === 'nitrite-dev-zinc')!.text;
     expect(zinc).toMatch(/Landscape: pichu/);
-    expect(zinc).toMatch(/Ets:\s*\n\s*Enabled: true\s*\n\s*Source: ktmb/);
+    expect(zinc).toMatch(/Ets:\s*\n\s*Buying:\s*\n(?:\s*\w+: \w+\n){4}\s*Enabled: true\s*\n\s*Source: ktmb/);
     expect(zinc).toMatch(/ErrorPortal:\s*\n\s*Url: https:\/\/errors\.atomi\.cloud/); // set explicitly: the pichu base has none
     const argon = all().find((x) => x.d.kind === 'Deployment' && x.d.metadata.name === 'nitrite-argon')!.d;
     expect(argon.spec.template.spec.containers[0].env.find((e: any) => e.name === 'ETS_ENABLED')?.value).toBe('true');
@@ -207,7 +207,8 @@ describe.if(there)('rendered dev', () => {
     // ... and the YAML settings put Ets at the ROOT of the settings (beside ErrorPortal), in the api's ConfigMap
     const cm = all().find((x) => x.d.kind === 'ConfigMap' && x.d.metadata.name === 'zinc-api-config')!.d;
     const settings = Object.values(cm.data as Record<string, string>).map((v) => Bun.YAML.parse(v) as any).find((s) => s && typeof s === 'object' && s.ErrorPortal)!;
-    expect(settings.Ets).toEqual({ Enabled: true, Source: 'ktmb' });
+    // Buying (orders for REAL tickets): the decided limits in RM; turning it on is a commit that changes this line too
+    expect(settings.Ets).toEqual({ Enabled: true, Source: 'ktmb', Buying: { Enabled: false, MaxFare: 140, MaxPerDay: 150, MaxTotal: 150 } });
     // CONSUMERS = exactly the ExternalSecrets the provisioner's Role (on main) may patch: any other name is a 403 and fails every run
     const role = docsOf(readFileSync(join(root, 'gitops/platform/config/dev.yaml'), 'utf8')).find((d) => d.kind === 'Role' && d.metadata.name === 'lithium-provisioner')!;
     const allowed = role.rules.find((r: any) => r.resources.includes('externalsecrets')).resourceNames;
@@ -302,5 +303,14 @@ describe.if(there)('OFF is green and starts nothing', () => {
     for (const { d } of all()) if (d.kind === 'Job') expect({ n: d.metadata.name, h: d.metadata.annotations['argocd.argoproj.io/hook'] }).toEqual({ n: d.metadata.name, h: 'Skip' });
     expect(kinds.filter((k) => k === 'Cluster')).toEqual(['Cluster']);
     for (const { d } of all()) if (d.kind === 'Deployment') expect(d.spec.replicas).toBe(0);
+  });
+});
+
+describe.if(there)('dev: orders for real ETS tickets (docs/DEV.md)', () => {
+  test('who may order comes from the Secret ets-buyers, and no id is in git', () => {
+    const es = docsOf(readFileSync(join(root, DEV_DIR, 'secrets/zinc/externalsecret.yaml'), 'utf8'))[0];
+    const tpl = es.spec.target.template.data;
+    for (const n of ['0', '1']) expect(tpl['ATOMI_Ets__Buying__UserIds__' + n]).toMatch(/^\{\{ \.\w+ \}\}$/); // a template, never a literal id
+    expect(es.spec.data.filter((e: any) => e.remoteRef.key === 'ets-buyers').map((e: any) => e.remoteRef.property).sort()).toEqual(['OWNER', 'STAFF_TEST']);
   });
 });

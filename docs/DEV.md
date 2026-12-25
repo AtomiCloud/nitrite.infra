@@ -72,6 +72,7 @@ then restarts zinc and argon. Every command carries `-n nitrite-dev`; any other 
 
 ## What it must never do
 - Call the real KTMB: no KTMB program, no KTMB login or address in dev's output (a test fails the build).
+  **Exception, decided 24 Dec 2026: dev may HOLD orders for real ETS tickets.** Only for the owner's admin account and our staff test user; limits RM 140 a ticket / 150 a day / 150 in all (settings `Ets__Buying__*`). dev itself still never calls KTMB: a buyer in `nitrite-staging` takes the order from dev's zinc, and the KTMB login and wallet stay there. Off in one step: the key `ets:buyer:stop` in staging's statecache (read before every call); dev's zinc has a stop button too.
 - Charge money: no Airwallex key; zinc runs as landscape `pichu`, whose own rules refuse live keys.
 - Mail anyone but sign-in codes (Logto, SES, one sender); zinc's Notification is off.
 - Touch customer data, staging's or prod's database, secrets or buckets; no AWS key in git, no ClusterSecretStore accepts nitrite-dev.

@@ -48,6 +48,8 @@ appSettings: &appSettings
   Ets:
     Enabled: true
     Source: ktmb
+    # Orders for REAL tickets (docs/DEV.md): OFF until caylie gives the word. RM per ticket / per day / in all. Who may order: env, from the Secret ets-buyers.
+    Buying: { Enabled: false, MaxFare: 140, MaxPerDay: 150, MaxTotal: 150 }
   # No collector: stdout only (the env pins in the ExternalSecret switch OTLP off for real).
   Logs:
     Exporter:
@@ -98,7 +100,7 @@ api:
   appSettings: *appSettings
   image:
     repository: ghcr.io/atomicloud/nitrite.zinc/api
-    tag: ec9f94-ets # branch ets of zinc; the daily push sets it
+    tag: 5a9d9a-ets # branch ets of zinc; the daily push sets it
   configChecksum: { enabled: true }
   securityContext: *securityContext
   podSecurityContext: *podSecurityContext
@@ -129,7 +131,7 @@ migration:
     App: { Landscape: pichu, Mode: Migration }
   image:
     repository: ghcr.io/atomicloud/nitrite.zinc/migrate
-    tag: ec9f94-ets # branch ets of zinc; the daily push sets it
+    tag: 5a9d9a-ets # branch ets of zinc; the daily push sets it
   securityContext:
     <<: *securityContext
     readOnlyRootFilesystem: false
