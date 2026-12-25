@@ -107,7 +107,12 @@ function gitChart(cache: string, repoURL: string, rev: string, path: string, val
   }
   const key = createHash('sha256').update(valueFiles.map((f) => `${f}\0${readFileSync(f, 'utf8')}`).join('\0')).digest('hex').slice(0, 12);
   const dir = `${canon}__${key}`;
-  if (!existsSync(dir)) cpSync(canon, dir, { recursive: true });
+  if (!existsSync(dir)) {
+    cpSync(canon, dir, { recursive: true });
+    // Argo CD runs `helm dependency build` on a chart read from git and so replaces whatever `charts/` the repo COMMITTED (tin commits stale
+    // .tgz of its own consumer chart: using them would render settings that are 26 lines behind). The render does the same: start clean.
+    rmSync(join(dir, path, 'charts'), { recursive: true, force: true });
+  }
   const chart = join(dir, path);
   if (!existsSync(join(chart, 'charts')) || readdirSync(join(chart, 'charts')).length === 0) {
     const dropped = pruneDisabledRemoteDeps(chart, valueFiles);

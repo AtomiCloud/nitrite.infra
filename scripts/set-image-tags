@@ -2,8 +2,8 @@
 # Pin image tags in the gitops values (RUNBOOK step 5), PER ENVIRONMENT (D19).
 # Tags must already be pushed to ghcr.io/atomicloud/nitrite.<service>/...
 # Every pinned line carries a "# image-tag:<service>" marker; helium and tin
-# also have a "# chart-version:<service>" marker on their app, and prod's zinc
-# a "# chart-ref:zinc" marker (its chart is read from that git tag of nitrite.zinc).
+# also have a "# chart-ref:<service>" marker on their app (their chart is read from that
+# git tag "v<tag>" of nitrite.<service>), and so has prod's zinc (git tag of nitrite.zinc).
 #
 #   scripts/set-image-tags [--env staging|prod] zinc=<tag> tin=<tag> helium=<tag> argon=<tag>
 #
@@ -24,10 +24,10 @@ case "$env_name" in
 esac
 [[ $# -gt 0 ]] || { echo "usage: $0 [--env staging|prod] svc=tag ..." >&2; exit 1; }
 
-# zinc's chart is a git tag "v<X.Y.Z>": check that before anything is written (a branch build has no such tag; pin it by hand)
+# a chart is a git tag "v<X.Y.Z>" of its repo: check that before anything is written (a branch build has no such tag; pin it by hand)
 for kv in "$@"; do
-  if [[ "${kv%%=*}" == zinc ]] && grep -q "# chart-ref:zinc" "$APPS" && ! [[ "${kv#*=}" =~ ^v?[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-    echo "zinc=${kv#*=} is not a release (X.Y.Z): $env_name also takes zinc's chart from that release tag; set both by hand" >&2; exit 1
+  if grep -q "# chart-ref:${kv%%=*}\b" "$APPS" && ! [[ "${kv#*=}" =~ ^v?[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+    echo "${kv} is not a release (X.Y.Z): $env_name also takes the chart of ${kv%%=*} from that release tag; set both by hand" >&2; exit 1
   fi
 done
 
@@ -38,11 +38,9 @@ for kv in "$@"; do
   [[ "$tag" =~ ^[A-Za-z0-9_.-]+$ ]] || { echo "bad tag for $svc: $tag" >&2; exit 1; }
   # helium's tag also appears in tin.yaml (poller.pollee.version).
   sed -i -E "s~^([[:space:]]*(tag|version): )[^ ]+( # image-tag:$svc\b.*)$~\1$tag\3~" "$V"/*.yaml
-  # helium and tin ship a versioned OCI chart: bump it too (= tag without "v").
-  sed -i -E "s~^([[:space:]]*targetRevision: )[^ ]+( # chart-version:$svc\b.*)$~\1${tag#v}\2~" "$APPS"
-  # prod's zinc reads its chart from the git tag "v<version>" of nitrite.zinc.
+  # the chart of helium and tin (and prod's zinc) is read from the git tag "v<version>" of its repo: bump it too.
   sed -i -E "s~^([[:space:]]*targetRevision: )[^ ]+( # chart-ref:$svc\b.*)$~\1v${tag#v}\2~" "$APPS"
   echo "[$env_name] pinned $svc -> $tag:"
   grep -n "# image-tag:$svc" "$V"/*.yaml | sed "s|^$REPO_ROOT/||; s|^|  |"
-  grep -nE "# chart-(version|ref):$svc\b" "$APPS" | sed "s|^|  ${APPS#$REPO_ROOT/}:|" || true
+  grep -nE "# chart-ref:$svc\b" "$APPS" | sed "s|^|  ${APPS#$REPO_ROOT/}:|" || true
 done

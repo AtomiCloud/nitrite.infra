@@ -170,13 +170,13 @@ metadata:
 spec:
   project: default
   sources:
-    # Published chart (public OCI, anonymous pull). Bump with the image tag
+    # The chart is read from the repo by git path at the release tag (the repo is private; not a published package). Bump with the image tag
     # (tin.yaml image.tag; tin tags have NO "v": chart 1.60.0, image 1.60.0).
     # 1.60.0 predates G13 (tin PR 24): with empty Logto creds it refuses to
     # start, which is fine while tin is synced by hand after RUNBOOK 6.
-    - repoURL: ghcr.io/atomicloud/nitrite.tin
-      chart: root-chart
-      targetRevision: 1.76.0 # chart-version:tin (staging pin) (= image tag without a leading "v")
+    - repoURL: git@github.com:AtomiCloud/nitrite.tin.git
+      targetRevision: v1.76.0 # chart-ref:tin (staging pin) (a release tag of nitrite.tin, with "v")
+      path: infra/root_chart
       helm:
         releaseName: tin
         valueFiles: [$values/gitops/nitrite/values/tin.yaml, $values/gitops/nitrite-staging/values/tin.yaml]

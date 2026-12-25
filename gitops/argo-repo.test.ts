@@ -10,7 +10,7 @@ const read = (p: string) => readFileSync(join(root, p), 'utf8');
 const walk = (d: string): string[] => readdirSync(join(root, d)).flatMap((f) => (statSync(join(root, d, f)).isDirectory() ? walk(join(d, f)) : [join(d, f)]));
 
 /** Repos that are (or become) private: Argo CD may only read them with a key (ssh address). Add a repo here when it goes private. */
-const PRIVATE_REPOS = ['nitrite.infra', 'nitrite.zinc'];
+const PRIVATE_REPOS = ['nitrite.infra', 'nitrite.zinc', 'nitrite.tin'];
 const SSH = 'git@github.com:AtomiCloud/nitrite.infra.git';
 const sourcesOf = (app: any): any[] => app.spec?.sources ?? (app.spec?.source ? [app.spec.source] : []);
 const apps = () =>

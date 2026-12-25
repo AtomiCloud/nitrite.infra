@@ -118,8 +118,9 @@ describe('image pins are per env', () => {
         const tags = readdirSync(join(root, dir)).flatMap((f) => tagIn(`${dir}/${f}`, svc));
         expect(tags.length).toBeGreaterThan(0);
         expect(new Set(tags).size).toBe(1); // e.g. helium image == tin's pollee version
-        const chart = read(apps).match(new RegExp(`targetRevision: (\\S+) # chart-version:${svc}\\b`))?.[1];
-        if (chart) expect(chart).toBe(tags[0]!.replace(/^v/, ''));
+        // helium and tin: the chart is the release tag "v<image tag>" of their repo (zinc's prod chart has its own test below)
+        const chart = svc === 'zinc' ? undefined : read(apps).match(new RegExp(`targetRevision: (\\S+) # chart-ref:${svc}\\b`))?.[1];
+        if (chart) expect(chart).toBe(`v${tags[0]!.replace(/^v/, '')}`);
       }
     });
   }
