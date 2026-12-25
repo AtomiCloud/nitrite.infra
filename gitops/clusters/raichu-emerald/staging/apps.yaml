@@ -50,7 +50,7 @@ spec:
   sources:
     - repoURL: ghcr.io/atomicloud/aldehyde.lithium
       chart: aldehyde-lithium
-      targetRevision: v1.6.0 # same as prod since the owner prod batch (2026-12-21)
+      targetRevision: v1.9.0 # STAGING first, two pods: needs chart v1.9.0 (spread, PDB, pre-stop sleep, DB pool size). Prod stays v1.6.0
       helm:
         releaseName: lithium
         valueFiles: [$values/gitops/nitrite/values/lithium.yaml, $values/gitops/nitrite-staging/values/lithium.yaml]
