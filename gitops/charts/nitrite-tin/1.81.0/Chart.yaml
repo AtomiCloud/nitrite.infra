@@ -1,0 +1,94 @@
+apiVersion: v2
+appVersion: a3481d-v1-81-0
+dependencies:
+- alias: cdc
+  condition: cdc.enabled
+  name: golang-chart
+  repository: file://../consumer_chart
+  tags:
+  - active
+  version: 0.1.0
+- alias: poller
+  condition: poller.enabled
+  name: golang-chart
+  repository: file://../consumer_chart
+  tags:
+  - active
+  version: 0.1.0
+- alias: spawner
+  condition: spawner.enabled
+  name: golang-chart
+  repository: file://../consumer_chart
+  tags:
+  - active
+  version: 0.1.0
+- alias: terminator
+  condition: terminator.enabled
+  name: golang-chart
+  repository: file://../consumer_chart
+  tags:
+  - active
+  version: 0.1.0
+- alias: enricher
+  condition: enricher.enabled
+  name: golang-chart
+  repository: file://../consumer_chart
+  tags:
+  - active
+  version: 0.1.0
+- alias: loginer
+  condition: loginer.enabled
+  name: golang-chart
+  repository: file://../consumer_chart
+  tags:
+  - active
+  version: 0.1.0
+- alias: reserver
+  condition: reserver.enabled
+  name: golang-chart
+  repository: file://../consumer_chart
+  tags:
+  - active
+  version: 0.1.0
+- alias: buyer
+  condition: buyer.enabled
+  name: golang-chart
+  repository: file://../consumer_chart
+  tags:
+  - active
+  version: 0.1.0
+- alias: recoverer
+  condition: recoverer.enabled
+  name: golang-chart
+  repository: file://../consumer_chart
+  tags:
+  - active
+  version: 0.1.0
+- alias: withdrawer
+  condition: withdrawer.enabled
+  name: golang-chart
+  repository: file://../consumer_chart
+  tags:
+  - active
+  version: 0.1.0
+- alias: ktmbcostbackfill
+  condition: ktmbcostbackfill.enabled
+  name: golang-chart
+  repository: file://../consumer_chart
+  tags:
+  - active
+  version: 0.1.0
+- alias: livecache
+  condition: livecache.enable
+  name: redis
+  repository: file://../vendor/bitnami/redis-18.6.1
+  version: 18.6.1
+- alias: bromine
+  condition: bromine.enable
+  name: sulfoxide-bromine
+  repository: oci://ghcr.io/atomicloud/sulfoxide.bromine
+  version: 1.8.0
+description: Root Chart to a single Service
+name: root-chart
+type: application
+version: 1.81.0

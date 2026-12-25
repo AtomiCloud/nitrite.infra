@@ -107,8 +107,9 @@ approved DurianCloud design (`ProtoDurian/diene-corpus` origin/main:
 
 ## D7 This repo is PUBLIC `AtomiCloud/nitrite.infra` — DECIDED (owner 2026-12-15)
 
-- The lead creates the repo and pushes. Argo CD reads
-  `https://github.com/AtomiCloud/nitrite.infra.git` anonymously: no deploy key, no repo secret.
+- The lead creates the repo and pushes. Argo CD reads it anonymously: no deploy key, no repo secret.
+  **Changed (the repo is going private): Argo CD reads `git@github.com:AtomiCloud/nitrite.infra.git` with a read-only deploy key**
+  (RUNBOOK "Make the repos private").
 - **Zero secrets and zero account ids in git.**
   - Bucket names are fixed strings (`bucket_prefix`), not `…-<account id>`.
   - The ACM ARN stays out (D6).

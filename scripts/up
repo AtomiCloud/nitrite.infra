@@ -52,6 +52,8 @@ unset TF_VAR_allow_new_generated_secrets
 echo "== 3/4 kubeconfig" >&2
 "$REPO_ROOT/scripts/kubeconfig"
 
+# Argo CD reads the (private) repos with the 2 keys made in step 2: register their PUBLIC halves as read-only deploy keys
+# on their repos (infra, zinc) (RUNBOOK "Make the repos private") before the root Application syncs.
 echo "== 4/4 platform" >&2
 "$TF" platform init -input=false
 "$TF" platform apply ${APPLY[@]+"${APPLY[@]}"}

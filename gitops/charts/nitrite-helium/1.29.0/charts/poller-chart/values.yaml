@@ -1,0 +1,64 @@
+serviceTree:
+  landscape: lapras
+  platform: nitrite
+  service: helium
+  # not `pollee`: infra rules select the poller Jobs of tin by that name
+  module: poller
+
+# -- Two processes: both watch every date and share the calls, so one can stop without a gap
+replicaCount: 2
+
+image:
+  repository: ghcr.io/atomicloud/nitrite.helium/helium-poller
+  pullPolicy: IfNotPresent
+  # -- Empty = the version of the chart
+  tag: ''
+imagePullSecrets: []
+
+nameOverride: ''
+fullnameOverride: ''
+
+# -- ConfigMap with `<landscape>.config.yaml`; the root chart renders the one the pollee Jobs use too
+configMap: helium-pollee-config
+
+# -- Merged over that file, for this poller only (a second ConfigMap is not needed): ATOMI_* variables
+settings:
+  # -- All calls to KTMB per second, of all replicas together
+  callsPerSecond: 10
+  # -- Of these, calls per second for one date and direction at most
+  callsPerDate: 20
+  # -- Calls for one date that may wait for an answer at the same time; more than 1 keeps the speed when KTMB answers slowly
+  callsAtOnce: 1
+
+# -- Secret with ATOMI_KV__LIVE__PASSWORD
+envFromSecret: helium
+# -- Where tin keeps the key of its session pool
+sessionKey:
+  secret: tin
+  key: ATOMI_ENCRYPTOR__KEY
+
+# -- One whole core: with the static CPU manager the process then gets a core of its own
+resources:
+  requests: { cpu: '1', memory: 128Mi }
+  limits: { cpu: '1', memory: 128Mi }
+
+podSecurityContext:
+  runAsUser: 1000
+  runAsGroup: 1000
+  fsGroup: 1000
+  runAsNonRoot: true
+securityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  runAsNonRoot: true
+  runAsUser: 1000
+  runAsGroup: 1000
+  capabilities: { drop: [ALL] }
+
+podAnnotations: {}
+nodeSelector: {}
+tolerations: []
+# -- e.g. a podAntiAffinity, so the two never share a server. Off: Karpenter would start a second server for it
+affinity: {}
+
+terminationGracePeriodSeconds: 18

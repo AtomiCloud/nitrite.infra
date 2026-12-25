@@ -1,0 +1,89 @@
+cache:
+  MAIN:
+    password: 'supersecret'
+    ssl: false
+    endpoints:
+      0: zinc-maincache:6379
+  STREAM:
+    password: ''
+    ssl: false
+    endpoints:
+      0: zinc-streamcache-master:6379
+  LIVE:
+    password: ''
+    ssl: false
+    endpoints:
+      0: tin-livecache-master:6379
+  STATE:
+    password: ''
+    ssl: false
+    endpoints:
+      0: tin-statecache-master:6379
+app:
+  landscape: lapras
+
+auth:
+  logto:
+    tokenEndpoint: 'http://localhost:3001/oidc/token'
+    clientId: ''
+    clientSecret: ''
+    resource: 'https://api.nitrite.local'
+    scopes: 'tin'
+    timeoutSeconds: 10
+
+enricher:
+  email: '' # set via ATOMI_ENRICHER__EMAIL (Secret); never commit an account
+
+buyer:
+  scheme: http
+  host: zinc-api
+  port: 80
+
+cdc:
+  group: cdc
+  scheme: http
+  host: zinc-api
+  port: 80
+  parallelism: 8
+
+poller:
+  backoffLimit: 3
+  pollee:
+    namespace: 'nitrite'
+    image: 'ghcr.io/atomicloud/nitrite.helium/nitrite-helium'
+    version: '1.6.0'
+    secretRef: 'nitrite-helium'
+    # secret holding NITRITE_AUTH__* for helium Jobs (default: secretRef)
+    authSecretRef: 'nitrite-helium'
+    authKeyPrefix: 'HELIUM_'
+    configRef: 'helium-poller-config'
+
+otel:
+  log:
+    zerolog:
+      stacktrace: true
+      pretty: true
+      caller: true
+  metric:
+    enable: true
+    reader: {}
+    exporter:
+      exporterType: console
+      console:
+        prettyPrint: true
+        timestamp: true
+  trace:
+    enable: true
+    processor:
+      processorType: batch
+      batchProcessorConfig: {}
+    exporter:
+      exporterType: console
+      otlp:
+        protocol: http
+        endpoint: localhost:4318
+        insecure: true
+        compression: gzip
+
+errorPortal:
+  url: https://errors.atomi.cloud

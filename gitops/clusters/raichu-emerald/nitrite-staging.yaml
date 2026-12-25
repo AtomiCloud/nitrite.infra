@@ -20,7 +20,7 @@ metadata:
 spec:
   project: default
   source:
-    repoURL: https://github.com/AtomiCloud/nitrite.infra.git
+    repoURL: git@github.com:AtomiCloud/nitrite.infra.git
     targetRevision: main
     path: gitops/clusters/raichu-emerald/staging
   destination:

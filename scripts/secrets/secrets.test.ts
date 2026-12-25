@@ -6,7 +6,7 @@ import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { copyFileSync, cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { check, checkSopsFile } from './check';
+import { check, checkSopsFile, hasPemPrivateKey } from './check';
 import { decrypt, encrypt, files, fyName, keyOfTfVar, repoRoot } from './lib';
 import { renderConfig } from './recipients';
 import { seal, sealDec } from './seal';
@@ -76,6 +76,7 @@ describe('sops round trip', () => {
     writeback(
       { zinc: { encryption_secret: 'a'.repeat(32), email_token_key: 'b'.repeat(32), pii_reference_key: 'p'.repeat(64), passport_key_secret: 'j'.repeat(64) }, tin: { encryptor_key: 'c'.repeat(32) }, argon: { logto_cookie_secret: 'd'.repeat(48) },
         staging_zinc: { encryption_secret: 'e'.repeat(32), email_token_key: 'f'.repeat(32), pii_reference_key: 'q'.repeat(64), passport_key_secret: 'k'.repeat(64) }, staging_tin: { encryptor_key: 'g'.repeat(32) }, staging_argon: { logto_cookie_secret: 'h'.repeat(48) },
+        argocd: { repo_key: 'fake-ssh-key-line-1\nline-2\n', repo_key_zinc: 'z\n' },
         staging_silicon: { logto_cookie_secret: 's'.repeat(48) },
         staging_quote: { quote_token: 't'.repeat(48), db_password: 'w'.repeat(40), deploy_key: 'fake-ssh-key-line-1\nline-2\n' } },
       dir,
@@ -129,6 +130,17 @@ describe('sops round trip', () => {
     writeFileSync(join(root, '.gitignore'), '*.dec.yaml\n*.dec.json\n');
     expect(check(root, dir).some((e) => e.includes('age PRIVATE key'))).toBe(true);
     writeFileSync(join(root, '.gitignore'), '*.dec.yaml\n*.dec.json\nthrowaway-age-key.txt\n');
+  });
+});
+
+describe('PEM private key detection', () => {
+  const H = '-----BEGIN RSA ' + 'PRIVATE KEY-----';
+  t('a key is found; only a commented upstream example with an elision is let through', () => {
+    expect(hasPemPrivateKey(`${H}\nAAAA\n`)).toBe(true);
+    expect(hasPemPrivateKey(`  # ${H}\n  #   MIIEpAIB\n  #   AAAA\n`)).toBe(true); // commented but with a body: found
+    expect(hasPemPrivateKey(`  # ${H}\n  #   MIIEpAIB\n  #   ...\n  #   END\n`)).toBe(false); // the upstream example shape
+    expect(hasPemPrivateKey(`${H}\n  # ...\n`)).toBe(true); // not commented: found
+    expect(hasPemPrivateKey('nothing here')).toBe(false);
   });
 });
 

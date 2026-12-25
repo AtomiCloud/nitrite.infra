@@ -210,6 +210,8 @@ scripts/set-image-tags --env prod zinc=<tag> tin=<tag> helium=<tag> argon=<tag>
 git commit -am "prod: pin image tags"       # by PR
 ```
 
+Pinning `tin`, `helium` or `lithium=<vX.Y.Z>` also **vendors that chart version** into `gitops/charts/` and points the Application at it, and removes unused copies
+(RUNBOOK "Make the repos private"; commit the new directory with the pin). A build that was never published: `VENDOR_TIN_CHECKOUT=<checkout> scripts/set-image-tags tin=<sha6-branch>`.
 In prod, `zinc=<X.Y.Z>` moves the image **and** zinc's chart with its settings (git tag `vX.Y.Z` of nitrite.zinc).
 Staging reads the chart from nitrite.zinc's `main`, so a zinc settings change shows up there first.
 **Undo a prod zinc update with `git revert`** of the pin commit, not by setting an old version: that would also take
@@ -812,6 +814,86 @@ back for that sum, everybody else gets theirs. Look at step 1 and the bank's pag
   Did the hand-made one fail as well: the retry button works again.
 - **"Refund it whole"** (the bank took the normal charge after the tickets were handed back): give the whole payment back on the
   bank's page. The entry stays in the list and the customer's account can't be deleted; nothing closes it.
+
+### Make the repos private: Argo CD reads them with read-only keys (ONE order for the day)
+**What changes.** Argo CD reads TWO repos by ssh, each with its own read-only deploy key (a GitHub deploy key belongs to one repo): this infra repo
+(`argocd/REPO_KEY`) and zinc (`argocd/REPO_KEY_ZINC`, for its chart at the prod release tag). Nothing else is read from a service repo: the deploy
+charts of **tin, helium and the sign-in chart (lithium) are copies inside this repo** (`gitops/charts/nitrite-tin|nitrite-helium|aldehyde-lithium/<version>`),
+built with their dependencies CLEAN and listed in `CHECKSUMS` (`scripts/vendor-chart`). Why copies, not git paths: Argo CD (v3.6) runs `helm template` and builds a
+dependency only when it is MISSING, so a `charts/*.tgz` committed in the service repo is used as it is; tin commits stale ones (26 lines of settings behind at v1.66.0 and
+v1.76.0, e.g. `featureQueueName`, `slotAware`, `walletCheck*`) and could not be changed. Argon is not read by Argo CD. Argo CD starts BEFORE the secrets operator, so the keys do not
+come through ExternalSecrets: `terraform/cluster` makes the 2 ed25519 keys (SSM `/nitrite/raichu/argocd/REPO_KEY*`, SOPS `argocd.repo_key*`), `terraform/platform` reads them and creates
+the Secrets `argocd-key-infra` and `argocd-key-zinc` (label `argocd.argoproj.io/secret-type=repository`). GitHub's host keys are Argo CD's own. (The names are NOT `argocd-repo-*`: Argo CD's own helm install owns Secrets with names like that, and a clash would appear on the way back.)
+
+**Pinning a version moves its chart by itself.** `scripts/set-image-tags [--env ...] tin=<tag> helium=<tag> lithium=<vX.Y.Z>` vendors that chart version (the published package;
+for a build that was never published `VENDOR_TIN_CHECKOUT=<checkout of nitrite.tin>` builds it from the commit), points the env's Application at the new directory and removes every
+copy no Application names (`scripts/vendor-chart --prune`). A release X.Y.Z gives chart X.Y.Z; any other tag <t> gives `0.0.0-<t>`. Once the packages are deleted use the checkout form
+for every pin: `scripts/vendor-chart <tin|helium|lithium> <version> --from-git <checkout> <tag-or-commit>` (git object, committed charts/ thrown away, dependencies built clean, packaged with
+the publish step's appVersion rewrite; proven to render identical to the published chart for all 6 pinned versions: tin 1.66.0/1.76.0, helium 1.22.1/1.29.0, lithium v1.6.0/v1.9.0).
+`scripts/vendor-chart --check` (offline) re-checks every checksum; CI runs the same test.
+
+**The order** (every step is checked before the next; nothing changes the cluster before step 4). The owner decided: **no Team plan, no own server; no tests at GitHub** (a repo is marked "tested here", `private/tested-here`, instead of the green-checks rule); two waves.
+0. **The organisation's switch for deploy keys must be ON** (GitHub: organisation Settings > Member privileges > Deploy keys; `gh api orgs/AtomiCloud` says `deploy_keys_enabled_for_repositories`; today it says **false**).
+   With it off GitHub may refuse NEW deploy keys (and may stop old ones). It is the owner's setting: look first, ask for it before step 3. https://docs.github.com/en/organizations/managing-organization-settings/restricting-deploy-keys-in-your-organization
+1. *(Images are not part of this order: they stay on ghcr.io for now; the pull key for private images has its own section "Private images".)*
+2. `scripts/tf cluster apply -var allow_new_generated_secrets=true`: first plan **4 to add** (2 `tls_private_key`, 2 SSM parameters), 0 change, 0 destroy. Then
+   `bun scripts/secrets/writeback.ts` and commit `secrets/derived.sops.yaml` (the 2 new keys).
+2b. **Merge soon after step 2.** Until the branch is merged, a cluster apply from main stops with an error (it would have to delete the 2 protected keys). Nothing breaks meanwhile.
+3. `scripts/tf cluster output -json generated_ssh_public_keys`: register each PUBLIC half as a **READ-ONLY deploy key** (never "allow write") on its own repo:
+   `argocd/REPO_KEY` → AtomiCloud/nitrite.infra, `argocd/REPO_KEY_ZINC` → AtomiCloud/nitrite.zinc. (A repo admin does this; the repos are still public.)
+   **Then compare, do not trust "Successful" alone** (while a repo is public, a key put on the wrong repo may pass too and fail only after the switch): `gh api repos/AtomiCloud/nitrite.infra/keys` and
+   `gh api repos/AtomiCloud/nitrite.zinc/keys` must list: **infra 1 key** (Argo's `argocd/REPO_KEY`), **zinc 2 keys** (Argo's `argocd/REPO_KEY_ZINC` and the CI key titled "infra CI read (gitops check)", see "CI key for zinc"; before that key exists, 1). ALL `read_only: true`, and each Argo key's `key` text equals terraform's public half of its own repo (`generated_ssh_public_keys`),
+   and neither Argo key may appear on the other repo. Stop on any difference.
+4. Two halves. **(a)** `scripts/tf platform apply -target='kubernetes_secret_v1.argocd_repo'`: **2 to add, 1 to change** (the 2 Secrets `argocd-key-infra`, `argocd-key-zinc` are added; `-target` also takes what the Secret depends on, so Argo CD's own
+   install (`helm_release.argocd`) changes already here: the 4 old repository Secrets of its values go; I rendered the chart both ways: nothing else differs, Argo CD does not restart). Anything else: stop.
+   Check in Argo CD, Settings > Repositories: both ssh addresses appear as **Successful**, and the comparison of step 3 holds. Stop until both are.
+   **(b)** then the full `scripts/tf platform apply`: **0 to add, 1 to change**, 0 destroy: only the ROOT Application (`helm_release.root`) moves to the ssh address (so it must come AFTER the check that both keys work). Anything else in that plan: stop.
+5. **First write down `argocd app list`** (name, sync, health). **`nitrite-tin` AND `nitrite-staging-tin` are OutOfSync TODAY** (tin-reserver and its config) and stay so: do NOT press Sync on either (a sync starts tin-loginer = a KTMB login, and could restart the ticket buyer). "Same as the list" below means exactly this list.
+   **Before the merge, dev:** copy `gitops/charts/aldehyde-lithium` from this branch onto `ets` and push (see step 8). Then merge the branch (every address ssh; tin, helium and lithium from the copies). Argo CD re-reads everything: **expected: every Application as in the list written down before (Synced + Healthy, except `nitrite-tin`, OutOfSync as before), no pod restarts, and no
+   rendered difference at all** (0 lines for prod, staging, monitoring; helium's labels too: the copies are the published charts). Check: `argocd app list`.
+6. Only now, **after step 5 is stable**, make repos private on GitHub, in TWO WAVES (owner: no Team plan, no server, no tests at GitHub): **first zinc**, then, later, **second infra**, tin, helium, lithium (aldehyde.lithium) and argon (if it is still public). A read key also works on a public repo, so the whole branch (infra AND zinc by ssh) is merged ONCE, before either wave.
+   **Order (owner/gasper): 1 the owner's click (step 0) > 2 the keys (step 3, and the CI key "CI key for zinc" below) > 3 a pull request of THIS repo is green WITH the CI key (its log shows "authenticated by ssh as the deploy key of AtomiCloud/nitrite.zinc"; the key itself is never printed) > 4 zinc private > 5 run the check `gitops` again on main (re-run, or the next PR).** The check `gitops` STAYS required on infra main; it reads zinc by its own key, so zinc private does not block any infra merge, production's included.
+   Argo CD reads only infra and zinc; the others are not read by the cluster. **aldehyde.logto is a FORK**: GitHub does not let a fork change its visibility by itself ("You cannot change the visibility of a fork by itself"), so it is NOT in this list;
+   it is its own task (a new private repo). Hard-refresh every Application after each wave: same list as written down in step 5 (they now work only through the keys). Repositories: two Successful.
+7. **CI at GitHub while infra is public:** the 3 checks (`check`, `terraform`, `gitops`) stay and stay required (they cost no minutes on a public repo). Only `gitops` needs zinc: it gets its OWN read-only deploy key (**not Argo's**), see "CI key for zinc" below. No secret in a run (a fork's pull request has none) = the render reads zinc without a login: green while zinc is public, red after it is private (a fork cannot read it, as it should).
+   **Only when infra itself turns private (wave 2)** does the branch `chore/no-checks-at-github` come in: it switches every job off (`workflow_dispatch` only: the free private minutes are 2,000 a month for ALL our repos). Its trap: it can only be merged when the repo is private (the free plan drops the rule then) or after the 3 checks are taken out of the rule on main first (a PR that switches them off can never turn them green). Never merge it before.
+   The same checks run here: `direnv exec . bun scripts/render-envs.ts .render` then `RENDER_DIR=.render bun test gitops scripts` (a laptop without read access to zinc can use `RENDER_GITHUB_TOKEN` / `GH_TOKEN`). **After infra is private nothing at GitHub guards infra main: a direct push goes live.** Merge only after the local run (`private/tested-here`) and a review.
+
+### CI key for zinc (the GitHub check `gitops`)
+
+A THIRD key pair: read-only, registered on **nitrite.zinc only**, used by one step ("Render both environments" of the job `gitops` in `.github/workflows/secrets.yaml`) through the Actions secret `ZINC_READ_KEY` of THIS repo. It is not in terraform or SSM and not Argo's keys. The step: the secret is that step's `env` only (never the job, never an action),
+a file of mode 600 under `RUNNER_TEMP`, `GIT_SSH_COMMAND` with `IdentitiesOnly=yes` and the pinned github.com host key, removed when the step ends, never printed; before the render it asks GitHub who the key is ("Hi AtomiCloud/nitrite.zinc!") and fails on any other answer, and the render has no https way back (`RENDER_SSH_ONLY=1`).
+The tests step after it downloads nothing (it reads the clone the render made, `.render/.charts`). When the render step ends (also when it fails) everything of zinc's clone except its chart (`infra/root_chart`) is deleted, because infra is PUBLIC and the clone holds zinc's whole source; the workflow has no upload-artifact and no cache (tested). Never `pull_request_target`. (`gitops/ci-zinc-key.test.ts` checks all of it.)
+
+**Make it** (a repo admin; on this machine, nothing is typed into chat). **Order inside: the deploy key on zinc FIRST, check the list, THEN the secret.** Deploy keys may still be off for the organisation (step 0): a refused key must stop here, because a secret without a working key makes `gitops` red on every PR once this branch is on main, production's too.
+```
+umask 077; d="$(mktemp -d)"; chmod 700 "$d"
+ssh-keygen -t ed25519 -N "" -C "nitrite.infra CI: read nitrite.zinc" -f "$d/k"
+gh repo deploy-key add "$d/k.pub" -R AtomiCloud/nitrite.zinc -t "infra CI read (gitops check)"   # NO --allow-write; stop here if refused
+gh repo deploy-key list -R AtomiCloud/nitrite.zinc     # the new key is there, read-only (zinc: Argo's key + this one)
+gh secret set ZINC_READ_KEY -R AtomiCloud/nitrite.infra < "$d/k"                      # only now; from the file, by stdin
+shred -u "$d/k" "$d/k.pub"; rmdir "$d"
+```
+Check: `gh secret list -R AtomiCloud/nitrite.infra` shows `ZINC_READ_KEY`. The deploy-keys switch of the organisation must be ON (step 0).
+**Renew:** make a new pair as above (deploy key first, list, then the secret), THEN `gh repo deploy-key delete <old id> -R AtomiCloud/nitrite.zinc` (the id is in the list), then re-run the check. **Take away:** `gh secret delete ZINC_READ_KEY -R AtomiCloud/nitrite.infra` and `gh repo deploy-key delete <id> -R AtomiCloud/nitrite.zinc`; the check then reads zinc without a login again (works only while zinc is public).
+**Proof before zinc goes private:** open a pull request of this repo (same repo, so it has the secret); in the log of "Render both environments" the line `zinc read key: authenticated by ssh as the deploy key of AtomiCloud/nitrite.zinc` must show and the render must be green; a missing or wrong key makes the step fail, it never falls back to the public address.
+8. Dev (branch `ets`) **cannot be rebased first**: main has `gitops/charts/aldehyde-lithium` only AFTER this branch is merged, and `ets` has no such directory today. So, BEFORE the merge (step 5):
+   put `gitops/charts/aldehyde-lithium` from this branch on `ets` and push; rebase `ets` on main later (the copy itself merges without a conflict, but **once this branch is on main, `ets` with main CONFLICTS in `gitops/clusters/raichu-emerald/dev/apps.yaml` and `gitops/dev-rendered.test.ts`: take main's `dev/apps.yaml`, and resolve the test by hand. Do that BEFORE zinc goes private: until then `ets` still reads zinc by https in its own render**). Without it, after the merge dev's sign-in Application shows an
+   error and dev's zinc and argon may wait behind it; running pods stay, and prod and staging never wait for dev. Dev's Applications use git@ addresses that differ from the old https ones, so they can show red for some minutes until their own addresses change. Dev uses the same two keys.
+9. New cluster (`scripts/up`): after step 2 (cluster) register the 2 public halves (step 3), THEN step 4 (platform). Before the keys are on GitHub the root Application shows a ComparisonError and retries by itself.
+
+**The way back (each step undoes alone):**
+- Repos made private by mistake / anything fails after step 6: make the repo **public again**; Argo CD keeps working (ssh with a key also works on a public repo).
+- Address change (step 5) wrong: revert the merge commit(s). **A revert does not move the ROOT Application back**: only terraform does (root is set by terraform). Harmless while the key works; do it when the key is wrong, and write it **`scripts/tf platform apply -target='helm_release.root'`**. A plain `platform apply` after a full revert FAILS in the plan ("dial tcp 127.0.0.1:80: connection refused"): the reverted code has no kubernetes provider, but the state still holds the 2 Secrets (tried in a toy copy; the plan with `-target` passes). Or keep `terraform/platform` out of the revert. That brings back OCI charts for tin, helium and lithium, so the published packages must still exist: do NOT delete them before step 5 has been stable for a week.
+- A key is wrong: rotate it (`TF_VAR_rotate_generated_secrets='["argocd/REPO_KEY_ZINC"]'` as in "Add a generated key"; the keys have `prevent_destroy`), swap the deploy key on GitHub, `scripts/tf platform apply`.
+- Nothing in steps 2-4 is destructive: the Secrets and SSM keys can stay unused.
+
+**What still reads anonymously after this** (public on purpose; if one goes private it needs its own key or a copy): Argo CD's third-party charts (cloudnative-pg, external-secrets, jetstack, stakater,
+metrics-server, external-dns, grafana, dragonfly-operator); `ghcr.io/atomicloud/sulfoxide.bromine` (an AtomiCloud package: a dependency of the zinc chart; zinc's prod chart is read by git path and Argo builds it,
+so this package must stay public; the copies of tin and lithium already contain it); `ghcr.io/dragonflydb/dragonfly/helm` (zinc's dependency); the **images** the pods pull (`ghcr.io/atomicloud/nitrite.*`):
+until the images move (not decided here) they stay public; the `nix-registry` flake input of the service repos. The packages `ghcr.io/atomicloud/nitrite.tin/root-chart`, `nitrite.helium/root-chart`
+and `aldehyde.lithium` are NOT read by anything here any more and may be deleted after step 5 has been stable (they remain the first source of `scripts/vendor-chart`; after that use `--from-git`).
+**Not proven:** (a) that a deploy key clones a private repo's chart from Argo's repo-server (standard; the first sync after step 6 is the proof); (b) the first real zinc pin after the packages are gone, built with `--from-git` (tested only against the published copies).
 
 ### Add a generated key (e.g. zinc `Pii:ReferenceKey`, zinc PR 36)
 

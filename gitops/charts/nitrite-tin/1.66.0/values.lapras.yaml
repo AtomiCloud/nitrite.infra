@@ -1,0 +1,155 @@
+serviceTree:
+  landscape: &landscape lapras
+
+bromine:
+  enable: true
+  serviceTree:
+    landscape: *landscape
+
+buyer:
+  enabled: false
+  serviceTree:
+    landscape: *landscape
+
+  imagePullSecrets: []
+
+  fullnameOverride: 'tin-buyer'
+
+  replicaCount: 1
+
+  configMountPath: /app/config
+
+terminator:
+  enabled: false
+  serviceTree:
+    landscape: *landscape
+
+  imagePullSecrets: []
+
+  fullnameOverride: 'tin-terminator'
+
+  replicaCount: 1
+
+  configMountPath: /app/config
+
+recoverer:
+  enabled: false
+  serviceTree:
+    landscape: *landscape
+
+  imagePullSecrets: []
+
+  fullnameOverride: 'tin-recoverer'
+
+  replicaCount: 1
+
+  configMountPath: /app/config
+
+withdrawer:
+  enabled: false
+  serviceTree:
+    landscape: *landscape
+
+  imagePullSecrets: []
+
+  fullnameOverride: 'tin-withdrawer'
+
+  replicaCount: 1
+
+  configMountPath: /app/config
+
+cdc:
+  serviceTree:
+    landscape: *landscape
+
+  imagePullSecrets: []
+
+  fullnameOverride: 'tin-cdc'
+
+  replicaCount: 1
+
+  configMountPath: /app/config
+
+poller:
+  serviceTree:
+    landscape: *landscape
+
+  imagePullSecrets: []
+
+  fullnameOverride: 'tin-poller'
+
+  replicaCount: 1
+
+  configMountPath: /app/config
+
+spawner:
+  enabled: false
+  fullnameOverride: 'tin-spawner'
+  serviceTree:
+    landscape: *landscape
+  image:
+    repository: ghcr.io/atomicloud/nitrite.tin/nitrite-tin
+  imagePullSecrets: []
+  podSecurityContext:
+    runAsUser: 1000
+    runAsGroup: 1000
+    fsGroup: 1000
+    runAsNonRoot: true
+  securityContext:
+    allowPrivilegeEscalation: false
+    readOnlyRootFilesystem: true
+    runAsNonRoot: true
+    runAsUser: 1000
+    runAsGroup: 1000
+    capabilities:
+      drop:
+        - ALL
+  replicaCount: 1
+  configMountPath: /app/config
+
+enricher:
+  serviceTree:
+    landscape: *landscape
+
+  imagePullSecrets: []
+
+  fullnameOverride: 'tin-enricher'
+
+  replicaCount: 1
+
+  configMountPath: /app/config
+
+loginer:
+  enabled: false
+  serviceTree:
+    landscape: *landscape
+
+  imagePullSecrets: []
+
+  fullnameOverride: 'tin-loginer'
+
+  replicaCount: 1
+
+  configMountPath: /app/config
+
+reserver:
+  enabled: false
+  serviceTree:
+    landscape: *landscape
+
+  imagePullSecrets: []
+
+  fullnameOverride: 'tin-reserver'
+
+  replicaCount: 1
+
+  configMountPath: /app/config
+
+livecache:
+  fullnameOverride: 'tin-livecache'
+  commonAnnotations:
+    atomi.cloud/landscape: *landscape
+  commonLabels:
+    atomi.cloud/landscape: *landscape
+  podAnnotations:
+    atomi.cloud/landscape: *landscape

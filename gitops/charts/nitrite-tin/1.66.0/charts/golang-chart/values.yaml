@@ -1,0 +1,103 @@
+serviceTree:
+  landscape: lapras
+  platform: nitrite
+  service: tin
+  module: consumer
+
+stateful: false
+
+# run the module as a scheduled CronJob instead of a long-lived workload
+# (Deployment/StatefulSet are not rendered when enabled)
+cronjob:
+  enabled: false
+  schedule: '30 19 * * *'
+  timeZone: ''
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 3600
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  backoffLimit: 0
+  activeDeadlineSeconds: 0
+
+replicaCount: 1
+appSettings: {}
+
+configMountPath: /app/config
+
+image:
+  repository: golang-chart
+  pullPolicy: IfNotPresent
+  tag: ''
+
+# extra container env (StatefulSet); POD_NAME/POD_UID/OTEL_* come from the podEnv helper
+env: []
+
+imagePullSecrets: []
+nameOverride: ''
+fullnameOverride: ''
+
+jobRbac:
+  create: false
+  annotations: {}
+
+serviceAccount:
+  create: false
+  annotations: {}
+  name: ''
+
+# -- Deployment strategy. RollingUpdate 0/1 is the default; a module that must never overlap
+# with its own previous pod (the terminator) sets `type: Recreate`.
+strategy:
+  type: RollingUpdate
+  rollingUpdate:
+    maxUnavailable: 0
+    maxSurge: 1
+
+# -- Drain budget (cache-and-drain §2): preStop sleep + 5 s drain + close must fit the grace.
+terminationGracePeriodSeconds: 18
+preStopSleepSeconds: 3
+
+# -- Readiness file the app writes once its command runs (and removes on SIGTERM).
+readyFile: /var/run/nitrite/ready
+
+# -- Always rendered: ready when the app has marked itself ready.
+readinessProbe:
+  exec:
+    command: ['/bin/sh', '-c', 'test -f /var/run/nitrite/ready']
+  periodSeconds: 5
+  failureThreshold: 3
+
+podAnnotations: {}
+
+podSecurityContext: {}
+
+securityContext: {}
+
+resources: {}
+
+autoscaling: {}
+
+nodeSelector: {}
+
+tolerations: []
+
+affinity: {}
+
+topologySpreadConstraints: {}
+
+# -- Logto M2M auth wiring (NITRITE_AUTH__*). Values are referenced from a
+# Secret, never written here. Non-secret defaults live in app/settings.*.yaml (auth.logto.*).
+logtoAuth:
+  # -- Render explicit secretKeyRef env (optional keys). The same variables are
+  # also picked up by envFromSecret when the secret carries them.
+  enabled: true
+  # -- Secret name; empty = envFromSecret
+  secretName: ''
+  # -- Secret key per variable (override to match a differently named secret)
+  keys:
+    TOKEN_ENDPOINT: NITRITE_AUTH__TOKEN_ENDPOINT
+    CLIENT_ID: NITRITE_AUTH__CLIENT_ID
+    CLIENT_SECRET: NITRITE_AUTH__CLIENT_SECRET
+    RESOURCE: NITRITE_AUTH__RESOURCE
+    SCOPES: NITRITE_AUTH__SCOPES
+    TIMEOUT_SECONDS: NITRITE_AUTH__TIMEOUT_SECONDS

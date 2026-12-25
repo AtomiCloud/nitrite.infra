@@ -16,7 +16,7 @@ metadata:
 spec:
   project: nitrite-dev
   source:
-    repoURL: https://github.com/AtomiCloud/nitrite.infra.git
+    repoURL: git@github.com:AtomiCloud/nitrite.infra.git
     targetRevision: ets # a BRANCH of this repo (see the top of this file)
     path: gitops/nitrite-dev/data
   destination:
@@ -41,17 +41,18 @@ metadata:
 spec:
   project: nitrite-dev
   sources:
-    - repoURL: ghcr.io/atomicloud/aldehyde.lithium
-      chart: aldehyde-lithium
-      targetRevision: v1.6.0 # as staging and prod
+    # The sign-in chart is kept IN this repo (gitops/charts/aldehyde-lithium/v1.6.0, scripts/vendor-chart lithium <version>, checked by checksums), not read from a package.
+    - repoURL: git@github.com:AtomiCloud/nitrite.infra.git
+      targetRevision: ets # a BRANCH of this repo (see the top of this file)
+      path: gitops/charts/aldehyde-lithium/v1.6.0 # as staging and prod
       helm:
         releaseName: lithium
         valueFiles: [$values/gitops/nitrite-dev/values/lithium.yaml, $values/gitops/nitrite-dev/switch/values.yaml]
-    - repoURL: https://github.com/AtomiCloud/nitrite.infra.git
+    - repoURL: git@github.com:AtomiCloud/nitrite.infra.git
       targetRevision: ets
       ref: values
     # connect grant, seed + provisioner hooks (the prod base, patched for dev)
-    - repoURL: https://github.com/AtomiCloud/nitrite.infra.git
+    - repoURL: git@github.com:AtomiCloud/nitrite.infra.git
       targetRevision: ets
       path: gitops/nitrite-dev/lithium
   destination:
@@ -76,16 +77,16 @@ metadata:
 spec:
   project: nitrite-dev
   sources:
-    - repoURL: https://github.com/AtomiCloud/nitrite.zinc.git
+    - repoURL: git@github.com:AtomiCloud/nitrite.zinc.git
       targetRevision: ets # the zinc branch with the ETS code (and a chart that knows the Ets settings)
       path: infra/root_chart
       helm:
         releaseName: zinc
         valueFiles: [$values/gitops/nitrite-dev/values/zinc.yaml, $values/gitops/nitrite-dev/switch/values.yaml]
-    - repoURL: https://github.com/AtomiCloud/nitrite.infra.git
+    - repoURL: git@github.com:AtomiCloud/nitrite.infra.git
       targetRevision: ets
       ref: values
-    - repoURL: https://github.com/AtomiCloud/nitrite.infra.git
+    - repoURL: git@github.com:AtomiCloud/nitrite.infra.git
       targetRevision: ets
       path: gitops/nitrite-dev/secrets/zinc
   destination:
@@ -117,16 +118,16 @@ metadata:
 spec:
   project: nitrite-dev
   sources:
-    - repoURL: https://github.com/AtomiCloud/nitrite.infra.git
+    - repoURL: git@github.com:AtomiCloud/nitrite.infra.git
       targetRevision: ets
       path: gitops/charts/argon
       helm:
         releaseName: argon
         valueFiles: [$values/gitops/nitrite-dev/values/argon.yaml, $values/gitops/nitrite-dev/switch/values.yaml]
-    - repoURL: https://github.com/AtomiCloud/nitrite.infra.git
+    - repoURL: git@github.com:AtomiCloud/nitrite.infra.git
       targetRevision: ets
       ref: values
-    - repoURL: https://github.com/AtomiCloud/nitrite.infra.git
+    - repoURL: git@github.com:AtomiCloud/nitrite.infra.git
       targetRevision: ets
       path: gitops/nitrite-dev/secrets/argon
   destination:
@@ -160,20 +161,20 @@ metadata:
 spec:
   project: nitrite-dev
   sources:
-    - repoURL: https://github.com/AtomiCloud/nitrite.infra.git
+    - repoURL: git@github.com:AtomiCloud/nitrite.infra.git
       targetRevision: ets
       path: gitops/charts/argon
       helm:
         releaseName: silicon
         valueFiles: [$values/gitops/nitrite-dev/values/silicon.yaml, $values/gitops/nitrite-dev/switch/values.yaml] # its OWN values only (never argon's: no customer key reaches it)
-    - repoURL: https://github.com/AtomiCloud/nitrite.infra.git
+    - repoURL: git@github.com:AtomiCloud/nitrite.infra.git
       targetRevision: ets
       ref: values
-    - repoURL: https://github.com/AtomiCloud/nitrite.infra.git
+    - repoURL: git@github.com:AtomiCloud/nitrite.infra.git
       targetRevision: ets
       path: gitops/nitrite-dev/secrets/silicon
     # its sign-in step (a Sync hook, wave -2, off while dev is OFF): makes the Logto app "nitrite-silicon" in dev's own Logto
-    - repoURL: https://github.com/AtomiCloud/nitrite.infra.git
+    - repoURL: git@github.com:AtomiCloud/nitrite.infra.git
       targetRevision: ets
       path: gitops/nitrite-dev/lithium/silicon
   destination:

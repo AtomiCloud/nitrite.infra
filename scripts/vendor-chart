@@ -1,0 +1,100 @@
+#!/usr/bin/env bash
+# The deploy charts of tin, helium and the sign-in chart (lithium) live INSIDE this repo, one directory per version in use, with
+# their dependencies already built and a checksum list. Argo CD reads them from here (path source of this repo): it never reads the
+# service repos for them (they are private) and never trusts a charts/*.tgz committed there (Argo only builds a dependency when it
+# is MISSING, so a stale committed archive would be used as it is).
+#
+#   scripts/vendor-chart <tin|helium|lithium> <version>
+#       fetch the PUBLISHED chart (helm pull) into gitops/charts/<dir>/<version>
+#   scripts/vendor-chart <tin|helium|lithium> <version> --from-git <checkout> <tag-or-commit> [--app-version <v>]
+#       build the SAME chart from a checkout of the service repo at that tag or commit (also a branch build): files are taken from the
+#       git object (not the working tree), every committed charts/ is thrown away, dependencies are built CLEAN, and it is packaged with
+#       the same version / appVersion rewrite the publish step does. Use it when the package is gone or for a commit that was never published.
+#       <version> is the directory and the chart version: X.Y.Z for a release, 0.0.0-<tag> for a branch build (helm wants semver).
+#   scripts/vendor-chart --check [chart]    recompute every checksum (offline), exit 1 on any difference
+#   scripts/vendor-chart --prune            remove every version directory that no Application names
+#   scripts/vendor-chart <chart> --remove <version>
+#
+# Names: tin -> gitops/charts/nitrite-tin, helium -> nitrite-helium, lithium -> aldehyde-lithium (version dirs: 1.66.0, 1.22.1, v1.9.0).
+# scripts/set-image-tags calls this by itself when it pins one of the three. Needs: helm, git, tar.
+set -euo pipefail
+REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+CHARTS="$REPO_ROOT/gitops/charts"
+CHARTS_OF="tin helium lithium"
+
+# per chart: package, directory name, chart dir inside the service repo, what git must provide, chart name inside the package
+pkg_of()  { case "$1" in tin) echo "oci://ghcr.io/atomicloud/nitrite.tin/root-chart" ;; helium) echo "oci://ghcr.io/atomicloud/nitrite.helium/root-chart" ;; lithium) echo "oci://ghcr.io/atomicloud/aldehyde.lithium/aldehyde-lithium" ;; *) return 1 ;; esac; }
+dir_of()  { case "$1" in tin) echo nitrite-tin ;; helium) echo nitrite-helium ;; lithium) echo aldehyde-lithium ;; *) return 1 ;; esac; }
+path_of() { case "$1" in tin | helium) echo infra/root_chart ;; lithium) echo chart ;; esac; }
+top_of()  { case "$1" in tin | helium) echo infra ;; lithium) echo chart ;; esac; }
+name_of() { case "$1" in tin | helium) echo root-chart ;; lithium) echo aldehyde-lithium ;; esac; }
+
+sums() { (cd "$CHARTS/$1" && find . -mindepth 2 -type f | LC_ALL=C sort | sed 's|^\./||' | while read -r f; do printf '%s  %s\n' "$(sha256sum "$f" | cut -d' ' -f1)" "$f"; done); }
+check_one() { local d; d="$(dir_of "$1")"; [[ -f "$CHARTS/$d/CHECKSUMS" ]] || { echo "$d: no CHECKSUMS" >&2; return 1; }
+  diff <(sums "$d") "$CHARTS/$d/CHECKSUMS" >/dev/null && echo "$d: every file matches CHECKSUMS" || { echo "$d differs from CHECKSUMS" >&2; return 1; }; }
+
+# Never bless a damaged copy: before CHECKSUMS of a chart dir is rewritten, every version that stays UNTOUCHED must still match its list.
+# guard <dir> [version ...]: the versions named are about to be replaced or removed and are left out of the comparison.
+guard() { local d="$1"; shift
+  [[ -f "$CHARTS/$d/CHECKSUMS" ]] || return 0
+  local pat="" x; for x in "$@"; do pat="$pat|$x"; done
+  local live saved
+  if [[ -n "$pat" ]]; then
+    live="$(sums "$d" | grep -Ev "  (${pat#|})/" || true)"; saved="$(grep -Ev "  (${pat#|})/" "$CHARTS/$d/CHECKSUMS" || true)"
+  else live="$(sums "$d")"; saved="$(cat "$CHARTS/$d/CHECKSUMS")"; fi
+  if [[ "$live" != "$saved" ]]; then
+    echo "REFUSED: a copy under gitops/charts/$d differs from its CHECKSUMS (hand-edited or damaged). Nothing was written; look with: scripts/vendor-chart --check" >&2; exit 1
+  fi; }
+
+case "${1:-}" in
+  --check)
+    rc=0; for c in ${2:-$CHARTS_OF}; do check_one "$c" || rc=1; done; exit $rc ;;
+  --prune)
+    for c in $CHARTS_OF; do d="$(dir_of "$c")"; [[ -d "$CHARTS/$d" ]] || continue
+      gone=(); for v in $(cd "$CHARTS/$d" && find . -mindepth 1 -maxdepth 1 -type d | sed 's|^\./||'); do
+        grep -rqE "path: ['\"]?gitops/charts/$d/$v['\"]?( |$)" "$REPO_ROOT/gitops/clusters" || gone+=("$v"); done
+      guard "$d" ${gone[@]+"${gone[@]}"}
+      for v in ${gone[@]+"${gone[@]}"}; do
+        if true; then rm -rf "${CHARTS:?}/$d/$v"; echo "removed $d/$v (no Application names it)"; fi
+      done
+      sums "$d" >"$CHARTS/$d/CHECKSUMS"
+    done; exit 0 ;;
+  "" ) sed -n 2,22p "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2; exit 1 ;;
+esac
+
+chart="$1"; pkg_of "$chart" >/dev/null || { echo "chart must be one of: $CHARTS_OF" >&2; exit 1; }
+d="$(dir_of "$chart")"; base="$CHARTS/$d"
+if [[ "${2:-}" == "--remove" ]]; then guard "$d" "${3:?version}"; rm -rf "${base:?}/${3:?version}"; sums "$d" >"$base/CHECKSUMS"; echo "removed $d/$3"; exit 0; fi
+v="${2:?version}"; shift 2
+[[ "$v" =~ ^v?[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9.-]+)?$ ]] || { echo "bad version $v (1.2.3, v1.2.3 or 0.0.0-<tag>)" >&2; exit 1; }
+tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
+mkdir -p "$tmp/out"
+
+if [[ "${1:-}" == "--from-git" ]]; then
+  src="${2:?checkout dir}"; ref="${3:?tag or commit}"; shift 3
+  app=""; if [[ "${1:-}" == "--app-version" ]]; then app="${2:?}"; fi
+  git -C "$src" cat-file -e "$ref^{commit}" 2>/dev/null || { echo "$ref is not a commit/tag in $src" >&2; exit 1; }
+  mkdir -p "$tmp/src"
+  git -C "$src" archive "$ref" "$(top_of "$chart")" | tar -x -C "$tmp/src"     # the git OBJECT: no working-tree files, no untracked files
+  if [[ -z "$app" ]]; then
+    case "$chart" in
+      lithium) app="$v" ;;
+      helium) app="v${v#0.0.0-}"; [[ "$v" == 0.0.0-* ]] && app="${v#0.0.0-}" ;;
+      tin) sha="$(git -C "$src" rev-parse --short=6 "$ref^{commit}")"; app="$sha-$(echo "$ref" | tr '._/' '---')" ;;
+    esac
+  fi
+  # the publish step sets appVersion in EVERY Chart.yaml of the tree, then builds the dependencies and packages
+  find "$tmp/src" -name Chart.yaml -exec sed -i -E "s/^appVersion: .*/appVersion: '$app'/" {} +
+  work="$tmp/src/$(path_of "$chart")"
+  find "$tmp/src" -type d -name charts -prune -exec rm -rf {} +    # every COMMITTED dependency archive is thrown away
+  (cd "$work" && helm dependency build >/dev/null && helm package . --version "$v" --app-version "$app" -d "$tmp/out" >/dev/null)
+  tar xzf "$tmp/out"/*.tgz -C "$tmp/out"; rm -f "$tmp/out"/*.tgz
+else
+  helm pull "$(pkg_of "$chart")" --version "$v" --untar -d "$tmp/out" >/dev/null
+fi
+built="$tmp/out/$(name_of "$chart")"
+[[ -f "$built/Chart.yaml" ]] || { echo "no chart came out" >&2; exit 1; }
+guard "$d" "$v"
+rm -rf "${base:?}/$v"; mkdir -p "$base"; cp -r "$built" "$base/$v"
+touch "$base/CHECKSUMS"; sums "$d" >"$base/CHECKSUMS"
+echo "vendored $chart $v -> gitops/charts/$d/$v ($(find "$base/$v" -type f | wc -l) files); CHECKSUMS rewritten. Point the Application at it (path: gitops/charts/$d/$v) and commit."
