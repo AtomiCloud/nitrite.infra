@@ -1,0 +1,14 @@
+# Two zinc pods or more (owner 2026-12-24), both envs: a drain or a server update may take only one zinc-api pod at a time.
+# The zinc chart has no PDB value, so it is a plain manifest here. The data app does not prune: removing this file leaves the
+# object, which is harmless with one pod (maxUnavailable 1); delete it by hand to be tidy.
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: zinc-api
+  namespace: nitrite
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: zinc-api
+      app.kubernetes.io/instance: zinc

@@ -98,11 +98,10 @@ appSettings: &appSettings
     slotAware: true
   recoverer:
     repairEnable: false
-    # Settle "payment to KTMB unclear" on multi-slot / party bookings from KTMB (ticket list + e-wallet ledger)
-    # instead of parking them for staff. Both envs since the owner prod batch (2026-12-21); inert while the
-    # recoverer is OFF. Pairs with zinc Booking:KtmbNotPaidEnabled. Binding happens at KTMB login: after the
-    # recoverer is turned on, the KTMB session must re-login once (tin #32 ops note).
-    walletCheckEnable: true
+    # OFF in both envs: the check calls an unclear payment "not paid" when KTMB's wallet number stayed the same. That number can
+    # stay the same after a paid ticket too (seen 2026-12-24, in one login session), so a paid ticket could be bought twice.
+    # Off = a payment that stays unclear waits for staff. Pairs with zinc Booking:KtmbNotPaidEnabled.
+    walletCheckEnable: false
   withdrawer:
     approveEnable: false
   prober:

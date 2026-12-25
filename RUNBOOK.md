@@ -665,8 +665,8 @@ scripts/ss kubectl -n nitrite get secret zinc -o go-template='{{index .data "ATO
 scripts/ss kubectl -n nitrite get pods -l app.kubernetes.io/name=zinc-api
 ```
 
-**Urgent? Two steps by hand** bring it from about 5 minutes to 1-2 (staging: new pod ready 34 s after the merge; prod is an
-estimate, its new pod must first pass 30 s of checks):
+**Urgent? Two steps by hand** bring it from about 5 minutes to 1-2 (staging: new pod ready 34 s after the
+merge; prod has the same checks):
 
 ```bash
 # a. right after the merge: do not wait for Argo CD's next look (up to 3 minutes)
@@ -679,7 +679,7 @@ scripts/ss kubectl -n nitrite delete pod <old pod>
 Never delete an old pod before the newest one is READY: the site is then down for some seconds (it happened in the drill).
 There can be more than one old pod, when another change was rolling out at the same time.
 
-**Two or more pods (staging since the two-pods change; prod when its PR follows).** Sales are fully stopped only when the
+**Two or more pods (both environments).** Sales are fully stopped only when the
 LAST old pod is gone, not when the first new one is ready: the list in check 2 must show NO old pod (AGE of every pod is
 minutes). A rollout starts two new pods at once (maxSurge 2) and takes the old ones away after the new ones passed 60 s of
 readiness. With 3 to 4 pods the rollout goes in two waves (about a minute more). `kubectl delete pod` IGNORES the PDB: in step b delete
@@ -695,10 +695,11 @@ already moving (payment messages from Airwallex, paying again, PayNow orders and
 
 ### Back to one pod (zinc, argon, Logto)
 
-Staging runs 2 to 4 pods of zinc-api and argon (Logto: 2 to 3 when the chart v1.9.0 is in). To go back to one: in ONE commit set
-`autoscaling.enabled: false` and `replicaCount: 1` in `gitops/nitrite-staging/values/{zinc,argon}.yaml` (zinc: under `api:`) and,
-if you like, remove `topologySpreadConstraints` and the PDB (`podDisruptionBudget` for argon, `gitops/nitrite-staging/data/zinc-api-pdb.yaml`
-for zinc: the data app does not prune, delete the PDB by hand). A PDB with ONE pod and maxUnavailable 1 still lets a server drain pass.
+Both environments run 2 to 4 pods of zinc-api and argon, and 2 to 3 of Logto. The rules are in the SHARED files. To go back to one: in
+ONE commit set `autoscaling.enabled: false` (`replicaCount` is 1 already; zinc: under `api:`) in `gitops/nitrite/values/{zinc,argon,lithium}.yaml`
+for both environments, or the same line in `gitops/nitrite-staging/values/` for staging only. If you like, remove `topologySpreadConstraints`
+and the PDB too (`podDisruptionBudget` for argon and Logto, `gitops/nitrite/data/zinc-api-pdb.yaml` for zinc: the data app does not prune,
+delete the PDB by hand). A PDB with ONE pod and maxUnavailable 1 still lets a server drain pass.
 Nothing else depends on the count.
 
 ### Emergency: switch several-times booking off
