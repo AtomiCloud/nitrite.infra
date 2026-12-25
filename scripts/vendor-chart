@@ -33,13 +33,29 @@ sums() { (cd "$CHARTS/$1" && find . -mindepth 2 -type f | LC_ALL=C sort | sed 's
 check_one() { local d; d="$(dir_of "$1")"; [[ -f "$CHARTS/$d/CHECKSUMS" ]] || { echo "$d: no CHECKSUMS" >&2; return 1; }
   diff <(sums "$d") "$CHARTS/$d/CHECKSUMS" >/dev/null && echo "$d: every file matches CHECKSUMS" || { echo "$d differs from CHECKSUMS" >&2; return 1; }; }
 
+# Never bless a damaged copy: before CHECKSUMS of a chart dir is rewritten, every version that stays UNTOUCHED must still match its list.
+# guard <dir> [version ...]: the versions named are about to be replaced or removed and are left out of the comparison.
+guard() { local d="$1"; shift
+  [[ -f "$CHARTS/$d/CHECKSUMS" ]] || return 0
+  local pat="" x; for x in "$@"; do pat="$pat|$x"; done
+  local live saved
+  if [[ -n "$pat" ]]; then
+    live="$(sums "$d" | grep -Ev "  (${pat#|})/" || true)"; saved="$(grep -Ev "  (${pat#|})/" "$CHARTS/$d/CHECKSUMS" || true)"
+  else live="$(sums "$d")"; saved="$(cat "$CHARTS/$d/CHECKSUMS")"; fi
+  if [[ "$live" != "$saved" ]]; then
+    echo "REFUSED: a copy under gitops/charts/$d differs from its CHECKSUMS (hand-edited or damaged). Nothing was written; look with: scripts/vendor-chart --check" >&2; exit 1
+  fi; }
+
 case "${1:-}" in
   --check)
     rc=0; for c in ${2:-$CHARTS_OF}; do check_one "$c" || rc=1; done; exit $rc ;;
   --prune)
     for c in $CHARTS_OF; do d="$(dir_of "$c")"; [[ -d "$CHARTS/$d" ]] || continue
-      for v in $(cd "$CHARTS/$d" && find . -mindepth 1 -maxdepth 1 -type d | sed 's|^\./||'); do
-        if ! grep -rqE "path: gitops/charts/$d/$v( |$)" "$REPO_ROOT/gitops/clusters"; then rm -rf "${CHARTS:?}/$d/$v"; echo "removed $d/$v (no Application names it)"; fi
+      gone=(); for v in $(cd "$CHARTS/$d" && find . -mindepth 1 -maxdepth 1 -type d | sed 's|^\./||'); do
+        grep -rqE "path: ['\"]?gitops/charts/$d/$v['\"]?( |$)" "$REPO_ROOT/gitops/clusters" || gone+=("$v"); done
+      guard "$d" ${gone[@]+"${gone[@]}"}
+      for v in ${gone[@]+"${gone[@]}"}; do
+        if true; then rm -rf "${CHARTS:?}/$d/$v"; echo "removed $d/$v (no Application names it)"; fi
       done
       sums "$d" >"$CHARTS/$d/CHECKSUMS"
     done; exit 0 ;;
@@ -48,7 +64,7 @@ esac
 
 chart="$1"; pkg_of "$chart" >/dev/null || { echo "chart must be one of: $CHARTS_OF" >&2; exit 1; }
 d="$(dir_of "$chart")"; base="$CHARTS/$d"
-if [[ "${2:-}" == "--remove" ]]; then rm -rf "${base:?}/${3:?version}"; sums "$d" >"$base/CHECKSUMS"; echo "removed $d/$3"; exit 0; fi
+if [[ "${2:-}" == "--remove" ]]; then guard "$d" "${3:?version}"; rm -rf "${base:?}/${3:?version}"; sums "$d" >"$base/CHECKSUMS"; echo "removed $d/$3"; exit 0; fi
 v="${2:?version}"; shift 2
 [[ "$v" =~ ^v?[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9.-]+)?$ ]] || { echo "bad version $v (1.2.3, v1.2.3 or 0.0.0-<tag>)" >&2; exit 1; }
 tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
@@ -78,6 +94,7 @@ else
 fi
 built="$tmp/out/$(name_of "$chart")"
 [[ -f "$built/Chart.yaml" ]] || { echo "no chart came out" >&2; exit 1; }
+guard "$d" "$v"
 rm -rf "${base:?}/$v"; mkdir -p "$base"; cp -r "$built" "$base/$v"
 touch "$base/CHECKSUMS"; sums "$d" >"$base/CHECKSUMS"
 echo "vendored $chart $v -> gitops/charts/$d/$v ($(find "$base/$v" -type f | wc -l) files); CHECKSUMS rewritten. Point the Application at it (path: gitops/charts/$d/$v) and commit."
