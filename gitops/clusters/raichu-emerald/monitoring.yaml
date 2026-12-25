@@ -1,0 +1,42 @@
+# MONITORING of SnatcherSeal, one set for staging and production, namespace `monitoring`, on staging's spot servers.
+# MERGE ONLY AFTER pull requests 320 and 260 (its pods must not hold a server that 260 wants to remove).
+# Wave 20, the last one, with dev: a broken monitoring never holds up staging or production in root's sync.
+# The disks survive a deleted chart part and a deleted app (Prune=false, Delete=false on the claims).
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: monitoring
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "20"
+  labels:
+    durian.cloud/landscape: raichu
+    durian.cloud/platform: nitrite
+    durian.cloud/service: monitoring
+spec:
+  project: default
+  sources:
+    - repoURL: ghcr.io/grafana/helm-charts
+      chart: grafana-operator
+      targetRevision: 5.24.0
+      helm:
+        releaseName: grafana-operator
+        valueFiles: [$values/gitops/monitoring/values/operator.yaml]
+    - repoURL: https://github.com/AtomiCloud/nitrite.infra.git
+      targetRevision: main
+      ref: values
+    - repoURL: https://github.com/AtomiCloud/nitrite.infra.git
+      targetRevision: main
+      path: gitops/charts/monitoring
+      helm:
+        releaseName: monitoring
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: monitoring
+  syncPolicy:
+    automated: { prune: true, selfHeal: true }
+    # the CRDs are too big for client-side apply
+    syncOptions: [CreateNamespace=true, ServerSideApply=true, SkipDryRunOnMissingResource=true]
+    retry:
+      limit: 10
+      backoff: { duration: 30s, factor: 2, maxDuration: 10m }

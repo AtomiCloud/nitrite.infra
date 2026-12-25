@@ -1,0 +1,129 @@
+{{- if .Values.tunnel.enabled }}
+# Grafana, run by the Grafana operator. The operator looks at this namespace only (gitops/monitoring/values/operator.yaml).
+{{ include "monitoring.disk" (list . "grafana" .Values.grafana.disk) }}
+---
+apiVersion: grafana.integreatly.org/v1beta1
+kind: Grafana
+metadata:
+  name: grafana
+  namespace: {{ .Release.Namespace }}
+  labels:
+    grafana: snatcherseal # what every dashboard, data source and alarm points at (instanceSelector)
+    {{- include "monitoring.labels" "grafana" | nindent 4 }}
+spec:
+  version: {{ .Values.grafana.version | quote }}
+  disableDefaultAdminSecret: true # ours: monitoring-logins, random name and password
+  config:
+    server:
+      root_url: https://{{ .Values.grafana.host }}
+    security:
+      # five wrong tries lock a login for five minutes (pods in the cluster can reach the page directly)
+      disable_brute_force_login_protection: "false"
+      cookie_secure: "true"
+      strict_transport_security: "true"
+    users:
+      allow_sign_up: "false"
+      allow_org_create: "false"
+    auth:
+      disable_login_form: "true"
+    auth.anonymous:
+      enabled: "false"
+    auth.basic:
+      enabled: "true" # only for the operator and a port-forward: the one login there is has a random name and password
+    # People: ONE sign-in, at Cloudflare, in front of the tunnel. Cloudflare adds a signed token to every request and
+    # Grafana checks it itself: Cloudflare's keys, who signed it (iss) and that it was made for THIS application (aud;
+    # without that any other Cloudflare login of the account would pass). The header alone opens nothing.
+    auth.jwt:
+      enabled: "true"
+      header_name: Cf-Access-Jwt-Assertion
+      jwk_set_url: $__env{CF_ACCESS_TEAM_URL}/cdn-cgi/access/certs
+      cache_ttl: 60m
+      expect_claims: '{"iss": "$__env{CF_ACCESS_TEAM_URL}", "aud": ["$__env{CF_ACCESS_AUD}"]}'
+      username_claim: email
+      email_claim: email
+      auto_sign_up: "true" # the list of people is Cloudflare's
+      role_attribute_path: "email && 'Editor'" # enough to mute an alarm; nobody is Admin by token; no e-mail = refused
+      role_attribute_strict: "true"
+      allow_assign_grafana_admin: "false"
+      url_login: "false"
+    unified_alerting:
+      enabled: "true"
+    public_dashboards:
+      enabled: "false"
+    snapshots:
+      enabled: "false"
+    metrics:
+      enabled: "false" # it would answer on the public address without a login
+    analytics:
+      reporting_enabled: "false"
+      check_for_updates: "false"
+      check_for_plugin_updates: "false"
+    # Grafana 13 loads plugins at every new disk without a fixed version, and starts one program per data source:
+    # 15 programs, 350 MB. We use two data sources.
+    plugins:
+      preinstall_auto_update: "false"
+      disable_plugins: {{ join "," .Values.grafana.pluginsOff }}
+    news:
+      news_feed_enabled: "false"
+  deployment:
+    metadata:
+      labels: {{- include "monitoring.labels" "grafana" | nindent 8 }}
+    spec:
+      replicas: 1
+      strategy: { type: Recreate } # one disk
+      template:
+        metadata:
+          labels: {{- include "monitoring.labels" "grafana" | nindent 12 }}
+          annotations:
+            karpenter.sh/do-not-disrupt: "true"
+        spec:
+          {{- include "monitoring.place" . | nindent 10 }}
+          automountServiceAccountToken: false
+          securityContext: { fsGroup: 10001, seccompProfile: { type: RuntimeDefault } }
+          containers:
+            - name: grafana
+              env:
+                - { name: GF_SECURITY_ADMIN_USER, valueFrom: { secretKeyRef: { name: monitoring-logins, key: GRAFANA_ADMIN_USER } } }
+                - { name: GF_SECURITY_ADMIN_PASSWORD, valueFrom: { secretKeyRef: { name: monitoring-logins, key: GRAFANA_ADMIN_PASSWORD } } }
+                # not optional: without them Grafana must not start (an empty audience would check nothing)
+                - { name: CF_ACCESS_TEAM_URL, valueFrom: { secretKeyRef: { name: grafana-login, key: CF_ACCESS_TEAM_URL } } }
+                - { name: CF_ACCESS_AUD, valueFrom: { secretKeyRef: { name: grafana-login, key: CF_ACCESS_AUD } } }
+                # loaded from grafana.com at the first start, then on the disk
+                - { name: GF_PLUGINS_PREINSTALL_SYNC, value: {{ .Values.grafana.logsPlugin | quote }} }
+              resources: {{- toYaml .Values.grafana.resources | nindent 16 }}
+              volumeMounts:
+                - { name: disk, mountPath: /var/lib/grafana } # in place of the operator's own, empty one
+          volumes:
+            - name: disk
+              persistentVolumeClaim: { claimName: grafana }
+{{- range $s := list
+  (dict "name" "numbers" "title" "Numbers" "type" "prometheus" "url" "victoria-metrics" "port" 8428 "key" "VICTORIA_METRICS_PASSWORD" "default" true)
+  (dict "name" "logs" "title" "Logs" "type" "victoriametrics-logs-datasource" "url" "victoria-logs" "port" 9428 "key" "VICTORIA_LOGS_PASSWORD" "default" false) }}
+---
+apiVersion: grafana.integreatly.org/v1beta1
+kind: GrafanaDatasource
+metadata:
+  name: {{ $s.name }}
+  namespace: {{ $.Release.Namespace }}
+spec:
+  instanceSelector: { matchLabels: { grafana: snatcherseal } }
+  valuesFrom:
+    - targetPath: secureJsonData.basicAuthPassword
+      valueFrom: { secretKeyRef: { name: monitoring-logins, key: {{ $s.key }} } }
+  datasource:
+    uid: {{ $s.name }} # dashboards and alarms name it
+    name: {{ $s.title }}
+    type: {{ $s.type }}
+    access: proxy
+    url: http://{{ $s.url }}.{{ $.Release.Namespace }}.svc:{{ $s.port }}
+    isDefault: {{ $s.default }}
+    editable: false
+    basicAuth: true
+    basicAuthUser: monitoring
+    {{- if eq $s.type "prometheus" }}
+    jsonData: { httpMethod: POST, timeInterval: 60s }
+    {{- end }}
+    secureJsonData:
+      basicAuthPassword: ${ {{- $s.key -}} }
+{{- end }}
+{{- end }}

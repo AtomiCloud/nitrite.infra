@@ -1,0 +1,113 @@
+# One monitoring set for both environments, in its own namespace `monitoring`, on staging's spot servers only.
+# Every number and every log line carries the label `namespace` = the namespace of the application it is about.
+# How it fits together, and where PR B (database) and PR C (dashboards, alarms) add their files: README.md here.
+
+collect:
+  nitrite-staging:
+    enabled: true
+    # Only these services (label durian.cloud/service, else atomi.cloud/service). Databases are always left out:
+    # Postgres quotes row values in its error lines.
+    logs: [tin, helium, zinc, argon, lithium, quote]
+    sites:
+      website: https://staging.snatcherseal.com/api/health
+      api: https://api.staging.snatcherseal.com/health/ready
+      sign-in: https://auth.staging.snatcherseal.com/api/status
+  # PRODUCTION. THE SWITCH: `enabled: false` = nothing of production is read or stored: no logs, no numbers, no
+  # website check, no rights in its namespace. Turning it on is a PR of its own (gasper's word).
+  nitrite:
+    enabled: false
+    # tin and helium only; another service is a decision of its own
+    logs: [tin, helium]
+    sites:
+      website: https://snatcherseal.com/api/health
+      api: https://api.snatcherseal.com/health/ready
+      sign-in: https://auth.snatcherseal.com/api/status
+
+# The spot pool of gitops/platform/nodes/spot.yaml, by name: production's servers and the pinned ones are out.
+nodeSelector:
+  karpenter.sh/nodepool: nitrite-spot
+tolerations:
+  - { key: durian.cloud/spot, operator: Equal, value: "true", effect: NoSchedule }
+
+storageClass: gp3
+
+victoriaMetrics:
+  image: victoriametrics/victoria-metrics:v1.156.0@sha256:da8a90ac0912f16589be2b96a6441a2fca4bca415c83783d972d92e3b5b66970
+  disk: 10Gi
+  retention: 30d
+  resources:
+    requests: { cpu: 50m, memory: 192Mi }
+    limits: { memory: 384Mi }
+
+victoriaLogs:
+  image: victoriametrics/victoria-logs:v1.54.0@sha256:ee4e820cac3721f5f5d91641b950c22439593adc4224f9655e5333d5a84c1dfe
+  disk: 20Gi
+  retention: 14d
+  maxDiskUsage: 18GB # the oldest day goes first when it is reached
+  resources:
+    requests: { cpu: 50m, memory: 128Mi }
+    limits: { memory: 384Mi }
+
+alloy:
+  image: grafana/alloy:v1.21.3@sha256:8ab871206bd2d8f89277f53abffee5f452a293980788d52f85fa183a87a505a4 # the redaction and counter tests run this image
+  disk: 1Gi # its place in every log: without it a restart counts lines twice
+  resources:
+    requests: { cpu: 100m, memory: 256Mi }
+    # one of the two CPUs of its server: it can be late, but it never slows staging down
+    limits: { cpu: "1", memory: 512Mi }
+
+kubeStateMetrics:
+  image: registry.k8s.io/kube-state-metrics/kube-state-metrics:v2.21.0@sha256:f087de8d12aa88c73469aaec9e72371c299bab95ee662144ba7a31ce848b0b47
+  resources:
+    requests: { cpu: 10m, memory: 48Mi }
+    limits: { memory: 96Mi }
+
+grafana:
+  version: 13.3.3
+  logsPlugin: victoriametrics-logs-datasource@0.36.1
+  # everything Grafana 13.3.3 would load or start by itself. After a new Grafana version look again:
+  # its log line "Installing plugins" must name nothing but the plugin above and prometheus (that one is in the image)
+  pluginsOff:
+    - grafana-advisor-app
+    - grafana-exploretraces-app
+    - grafana-lokiexplore-app
+    - grafana-metricsdrilldown-app
+    - grafana-pyroscope-app
+    - elasticsearch
+    - grafana-postgresql-datasource
+    - stackdriver
+    - cloudwatch
+    - grafana-azure-monitor-datasource
+    - grafana-pyroscope-datasource
+    - grafana-testdata-datasource
+    - graphite
+    - influxdb
+    - jaeger
+    - loki
+    - mssql
+    - mysql
+    - opentsdb
+    - parca
+    - tempo
+    - zipkin
+  disk: 1Gi # muted alarms and the alarms' state; everything else is in git
+  resources:
+    requests: { cpu: 50m, memory: 192Mi }
+    limits: { memory: 384Mi }
+  host: grafana.snatcherseal.com
+
+# The only way in from the internet: Cloudflare -> cloudflared -> Grafana (never the shared load balancer). berta's
+# terraform makes the tunnel (ONE route: grafana.snatcherseal.com -> http://grafana-service.monitoring.svc:3000), the
+# list of people who may enter (their addresses are never in this repo) and the three values in SSM:
+#   CLOUDFLARED_TOKEN    the tunnel's token
+#   CF_ACCESS_TEAM_URL   https://<team>.cloudflareaccess.com, no slash at the end: who signs the login
+#   CF_ACCESS_AUD        which application the login is for
+# THE SWITCH: false = no Grafana, no cloudflared and nothing that waits for those values (it would turn root red in Argo
+# CD). Logs and numbers are collected all the same. Turn it on when the three values are in SSM.
+tunnel:
+  enabled: false
+  image: cloudflare/cloudflared:2026.12.2@sha256:1984c699f48667554b8249e4f4953bf3d217ec20a9f6974a3770fb79712087e4
+  ssmPath: /nitrite-staging/raichu/monitoring/
+  resources:
+    requests: { cpu: 10m, memory: 32Mi }
+    limits: { memory: 128Mi }

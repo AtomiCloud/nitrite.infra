@@ -1,0 +1,5 @@
+apiVersion: v2
+name: monitoring
+description: SnatcherSeal's monitoring (VictoriaMetrics, VictoriaLogs, Alloy, kube-state-metrics, Grafana), one set for staging and production
+type: application
+version: 0.1.0
