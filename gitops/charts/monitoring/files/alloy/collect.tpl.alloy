@@ -119,6 +119,7 @@ prometheus.scrape "alloy" {
 	}]
 	honor_labels    = true // the counters bring the namespace of the application
 	scrape_interval = "5s" // what was counted since the last reading is lost when Alloy stops
+	scrape_timeout  = "4s" // must be below the interval, the default is 10s
 	forward_to      = [prometheus.relabel.alloy.receiver]
 
 	basic_auth { // Alloy's own readers sit behind the login of its page
