@@ -6,7 +6,7 @@ serviceTree:
   module: web
 image:
   repository: ghcr.io/atomicloud/nitrite.argon/nitrite-argon
-  tag: v1.81.2 # a normal release: noindex, the test banner and the ETS pages are in main now, off unless the switches below say so
+  tag: v1.81.3 # a normal release: noindex, the test banner and the ETS pages are in main now, off unless the switches below say so
 envFromSecret: argon
 env:
   GUARANTEE_FAQ_PREVIEW: "false"
