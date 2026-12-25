@@ -143,6 +143,18 @@ describe('image pins are per env', () => {
     expect(ref).toBeDefined();
     expect(Bun.semver.order(ref!, image)).toBeGreaterThanOrEqual(0);
   });
+
+  // staging's zinc read its chart from zinc's main until 25 Dec 2026: a merge there restarted staging with new settings
+  test('staging: zinc\'s chart is a release tag, never older than its image', () => {
+    const app = (Bun.YAML.parse(read('gitops/clusters/raichu-emerald/staging/apps.yaml')) as any[]).find((d) => d?.metadata?.name === 'nitrite-staging-zinc');
+    const refs = app.spec.sources.filter((s: any) => s.repoURL.endsWith('/nitrite.zinc.git')).map((s: any) => s.targetRevision);
+    expect(refs).toHaveLength(1);
+    expect(refs[0]).toMatch(/^v\d+\.\d+\.\d+$/);
+    const marked = read('gitops/clusters/raichu-emerald/staging/apps.yaml').match(/targetRevision: (\S+) # chart-ref:zinc\b/)?.[1];
+    expect(marked, 'the marker set-image-tags needs').toBe(refs[0]);
+    const image = tagIn('gitops/nitrite-staging/values/zinc.yaml', 'zinc')[0]!.replace(/^v/, '');
+    expect(Bun.semver.order(refs[0].slice(1), image)).toBeGreaterThanOrEqual(0);
+  });
 });
 
 describe('secret plumbing: one tree per env', () => {

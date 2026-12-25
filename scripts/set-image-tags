@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Pin image tags in the gitops values (RUNBOOK step 5), PER ENVIRONMENT (D19).
 # Tags must already be pushed to ghcr.io/atomicloud/nitrite.<service>/...
-# Every pinned line carries a "# image-tag:<service>" marker; prod's zinc also has a
+# Every pinned line carries a "# image-tag:<service>" marker; zinc also has a
 # "# chart-ref:zinc" marker (its chart is read from that git tag of nitrite.zinc).
 # tin, helium and lithium (the sign-in chart) have their chart as a COPY in this repo
 # (gitops/charts/<nitrite-tin|nitrite-helium|aldehyde-lithium>/<version>, scripts/vendor-chart): pinning one
@@ -83,7 +83,7 @@ for kv in "${specs[@]}"; do
   svc="${kv%%=*}"; tag="${kv#*=}"
   # helium's tag also appears in tin.yaml (poller.pollee.version).
   sed -i -E "s~^([[:space:]]*(tag|version): )[^ ]+( # image-tag:$svc\b.*)$~\1$tag\3~" "$V"/*.yaml
-  # prod's zinc reads its chart from the git tag "v<version>" of nitrite.zinc: bump it too.
+  # zinc reads its chart from the git tag "v<version>" of nitrite.zinc: bump it too.
   sed -i -E "s~^([[:space:]]*targetRevision: )[^ ]+( # chart-ref:$svc\b.*)$~\1v${tag#v}\2~" "$APPS"
   case "$svc" in tin|helium|lithium)
     cv="$(chart_version "$svc" "$tag")"; cdir="$(chart_of "$svc")"
