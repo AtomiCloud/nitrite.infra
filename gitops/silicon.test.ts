@@ -72,19 +72,25 @@ describe.if(there && !!R && existsSync(join(R ?? '', 'staging')))('silicon rende
     for (const { file, d } of rendered('staging').filter(({ file }) => file === 'nitrite-staging-lithium.yaml')) expect({ file, silicon: JSON.stringify(d).toLowerCase().includes('silicon') }).toEqual({ file, silicon: false });
   });
 
-  test('the host is used by silicon only, and its ALB group.order is greater than every other Ingress', () => {
+  test('the host is used by silicon only, and its ALB group.order is greater than every other staging Ingress', () => {
     const ing = rendered('staging').filter(({ d }) => d.kind === 'Ingress');
     const owners = ing.filter(({ d }) => d.spec.rules.some((r: any) => r.host === HOST));
     expect(owners.map(({ d }) => d.metadata.name)).toEqual(['nitrite-silicon']);
     const orderOf = (d: any) => Number(d.metadata.annotations?.[ORDER] ?? 0);
     const mine = orderOf(owners[0].d);
-    expect(mine).toBe(1100);
+    expect(mine).toBe(900);
     for (const { d } of ing) if (d.metadata.name !== 'nitrite-silicon') expect(orderOf(d)).toBeLessThan(mine);
-    // dev's ingress files (when this branch has them) sit in the same group
-    for (const dir of ['gitops/nitrite-dev-ingress']) {
-      if (!existsSync(join(root, dir))) continue;
-      for (const f of readdirSync(join(root, dir)).filter((x) => x.endsWith('.yaml') && x !== 'kustomization.yaml'))
-        for (const d of docsOf(read(`${dir}/${f}`))) expect(orderOf(d)).toBeLessThan(mine);
+  });
+
+  // The controller sorts all Ingresses of the shared group: ONE order outside -1000 to 1000 and it applies no change for ANY site
+  // any more, production included (kubernetes-sigs/aws-load-balancer-controller, pkg/ingress/group_loader.go).
+  test('every Ingress of every environment has a group.order the load balancer controller accepts', () => {
+    const files = readdirSync(root + '/gitops', { recursive: true, encoding: 'utf8' }).filter((x) => /nitrite-dev-ingress\/.*\.yaml$/.test(x)).map((x) => 'gitops/' + x);
+    const all = [...readdirSync(R!).flatMap((env) => rendered(env).map(({ d }) => d)), ...files.flatMap((x) => docsOf(read(x)))].filter((d) => d?.kind === 'Ingress');
+    expect(all.length).toBeGreaterThan(6);
+    for (const d of all) {
+      const order = Number(d.metadata.annotations?.[ORDER] ?? 0);
+      expect({ name: d.metadata.name, order, ok: Number.isInteger(order) && order >= -1000 && order <= 1000 }).toEqual({ name: d.metadata.name, order, ok: true });
     }
   });
 

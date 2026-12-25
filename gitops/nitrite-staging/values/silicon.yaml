@@ -43,7 +43,8 @@ ingress:
     alb.ingress.kubernetes.io/listen-ports: '[{"HTTP":80},{"HTTPS":443}]'
     alb.ingress.kubernetes.io/ssl-redirect: "443"
     alb.ingress.kubernetes.io/healthcheck-path: /api/health
-    # LAST in the shared load balancer group (after dev's 1000): it must not push the other sites' rules down.
-    alb.ingress.kubernetes.io/group.order: "1100"
+    # Behind all sites of production and staging in the shared load balancer group (they have none = 0), before dev (1000).
+    # Only -1000 to 1000 is allowed: ONE number outside and the controller applies no Ingress change for ANY site any more.
+    alb.ingress.kubernetes.io/group.order: "900"
     # external-dns writes the Cloudflare CNAME (DNS-only); TTL 60.
     external-dns.alpha.kubernetes.io/ttl: "60"
