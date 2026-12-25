@@ -252,17 +252,39 @@ describe.if(there)('the on/off lines (switch/) all say the same', () => {
   });
 });
 
-// ETS is dev's alone: the settings exist only on the branch `ets`, and Ets:Source=pretend is refused in raichu (which
-// staging and prod both use), so none of the three may ever reach their output.
-const others = process.env.RENDER_DIR ? ['staging', 'prod'].map((e) => join(process.env.RENDER_DIR!, e)) : [];
-describe.if(others.length > 0 && others.every(existsSync))('ETS settings in staging and prod', () => {
-  test('ETS_ENABLED, Ets__Enabled and Ets__Source appear in no staging or prod output', () => {
+// ETS is for dev and staging, NEVER prod: staging and prod run the same landscape (raichu), where zinc starts with ETS only when
+// Ets:AllowServing says so. So none of it may ever reach prod, and staging has exactly the decided values.
+// zinc's chart carries the default (Ets: Enabled false) since zinc#165: that line alone is fine in prod.
+const envDir = (e: string) => join(process.env.RENDER_DIR ?? '', e);
+describe.if(Boolean(process.env.RENDER_DIR) && ['staging', 'prod'].every((e) => existsSync(envDir(e))))('ETS settings in staging and prod', () => {
+  const docs = (e: string, app: string) => docsOf(readFileSync(join(envDir(e), app + '.yaml'), 'utf8'));
+  test('prod: no ETS setting, switch or buyer in any output', () => {
     let n = 0;
-    for (const d of others) for (const f of readdirSync(d)) {
+    for (const f of readdirSync(envDir('prod'))) {
       n++;
-      expect({ f, hit: /ETS_ENABLED|Ets__|ATOMI_Ets|\bEts:\s*$/m.test(readFileSync(join(d, f), 'utf8')) }).toEqual({ f, hit: false });
+      const text = readFileSync(join(envDir('prod'), f), 'utf8');
+      expect({ f, hit: /ETS_ENABLED|(ATOMI|NITRITE)_Ets__|ets-buyer/i.test(text) }).toEqual({ f, hit: false }); // .NET ignores case
+      // the chart may carry the default (everything off), never anything that is on
+      for (const d of docsOf(text).filter((x) => x.kind === 'ConfigMap')) for (const [k, v] of Object.entries((d.data ?? {}) as Record<string, string>)) {
+        if (!/^settings.*\.yaml$/.test(k)) continue;
+        for (const [key, ets] of Object.entries((Bun.YAML.parse(v) ?? {}) as Record<string, unknown>)) if (/^ets$/i.test(key)) expect({ f, on: /:"?true\b/i.test(JSON.stringify(ets)) }).toEqual({ f, on: false });
+      }
     }
-    expect(n).toBeGreaterThan(10);
+    expect(n).toBeGreaterThan(4);
+  });
+  test('staging: the decided limits, source ktmb, no pretend, the ids only from the Secret ets-buyers', () => {
+    const cms = docs('staging', 'nitrite-staging-zinc').filter((d) => d.kind === 'ConfigMap').flatMap((d) => Object.values(d.data as Record<string, string>)).map((v) => Bun.YAML.parse(v) as any).filter((s) => s?.Ets);
+    expect(cms.length).toBeGreaterThan(0);
+    for (const s of cms) expect(s.Ets).toEqual({ Enabled: true, Source: 'ktmb', AllowServing: true, Buying: { Enabled: true, MaxFare: 140, MaxPerDay: 150, MaxTotal: 150 } });
+    const env = docs('staging', 'nitrite-staging-argon').find((d) => d.kind === 'Deployment')!.spec.template.spec.containers[0].env;
+    expect(env.find((e: any) => e.name === 'ETS_ENABLED')?.value).toBe('true');
+    for (const no of ['ARGON_TEST_SITE', 'ARGON_NOINDEX']) expect(env.some((e: any) => e.name === no)).toBe(false);
+    const es = readdirSync(envDir('staging')).flatMap((f) => docsOf(readFileSync(join(envDir('staging'), f), 'utf8'))).find((d) => d.kind === 'ExternalSecret' && d.metadata.name === 'zinc')!;
+    const ids = es.spec.data.filter((e: any) => /Ets__/.test(e.secretKey));
+    expect(ids.map((e: any) => [e.secretKey, e.sourceRef?.storeRef?.name, e.remoteRef.key, e.remoteRef.property])).toEqual([
+      ['ATOMI_Ets__Buying__UserIds__0', 'local', 'ets-buyers', 'OWNER'],
+      ['ATOMI_Ets__Buying__UserIds__1', 'local', 'ets-buyers', 'STAFF_TEST'],
+    ]);
   });
 });
 

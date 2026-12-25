@@ -142,3 +142,50 @@ spec:
     automated: { prune: true, selfHeal: true }
     syncOptions: [RespectIgnoreDifferences=true]
     retry: { limit: 5, refresh: true, backoff: { duration: 1m, factor: 2, maxDuration: 5m } } # refresh: a retry takes the NEWEST commit of ets (OFF wins, not the old ON one)
+---
+# silicon = dev's own back office (staff site), the same chart as argon with name: silicon (gitops/charts/argon), its OWN values, Secret and
+# sign-in step. Wave 3 like argon: after the sign-in app (Logto, wave 1) and zinc (2). All it reads is on the branch ets.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: nitrite-dev-silicon
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "3"
+  labels:
+    durian.cloud/landscape: raichu
+    durian.cloud/platform: nitrite
+    durian.cloud/environment: dev
+    durian.cloud/service: silicon
+spec:
+  project: nitrite-dev
+  sources:
+    - repoURL: https://github.com/AtomiCloud/nitrite.infra.git
+      targetRevision: ets
+      path: gitops/charts/argon
+      helm:
+        releaseName: silicon
+        valueFiles: [$values/gitops/nitrite-dev/values/silicon.yaml, $values/gitops/nitrite-dev/switch/values.yaml] # its OWN values only (never argon's: no customer key reaches it)
+    - repoURL: https://github.com/AtomiCloud/nitrite.infra.git
+      targetRevision: ets
+      ref: values
+    - repoURL: https://github.com/AtomiCloud/nitrite.infra.git
+      targetRevision: ets
+      path: gitops/nitrite-dev/secrets/silicon
+    # its sign-in step (a Sync hook, wave -2, off while dev is OFF): makes the Logto app "nitrite-silicon" in dev's own Logto
+    - repoURL: https://github.com/AtomiCloud/nitrite.infra.git
+      targetRevision: ets
+      path: gitops/nitrite-dev/lithium/silicon
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: nitrite-dev
+  ignoreDifferences:
+    - group: apps
+      kind: Deployment
+      jqPathExpressions:
+        - .spec.template.metadata.annotations."reloader.stakater.com/last-reloaded-from"
+        - .spec.template.metadata.annotations."dev.atomi.cloud/restart-for" # set by the restart Job (lithium/restart.ts)
+  syncPolicy:
+    automated: { prune: true, selfHeal: true }
+    syncOptions: [RespectIgnoreDifferences=true]
+    retry: { limit: 5, refresh: true, backoff: { duration: 1m, factor: 2, maxDuration: 5m } } # refresh: a retry takes the NEWEST commit of ets (OFF wins, not the old ON one)

@@ -58,6 +58,7 @@ rules:
       - nitrite-cache-passwords
       - nitrite-statecache-password
       - nitrite-logto-apps
+      - ets-buyers # STAGING ONLY. Keys OWNER, STAFF_TEST: the Logto user ids that may order real ETS tickets (made by hand; no id in git)
     verbs: [get, list, watch]
   - apiGroups: [authorization.k8s.io]
     resources: [selfsubjectrulesreviews]

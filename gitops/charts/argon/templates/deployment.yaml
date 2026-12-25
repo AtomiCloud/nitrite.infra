@@ -37,7 +37,7 @@ spec:
         {{- end }}
       {{- end }}
       containers:
-        - name: argon
+        - name: {{ .Values.name }}
           image: "{{ .Values.image.repository }}:{{ required "image.tag is required" .Values.image.tag }}"
           imagePullPolicy: {{ .Values.image.pullPolicy }}
           securityContext: {{- toYaml .Values.securityContext | nindent 12 }}
@@ -62,7 +62,7 @@ spec:
             - name: POD_UID
               valueFrom: { fieldRef: { fieldPath: metadata.uid } }
             - name: OTEL_RESOURCE_ATTRIBUTES
-              value: "k8s.pod.uid=$(POD_UID),k8s.pod.name=$(POD_NAME),k8s.container.name=argon"
+              value: "k8s.pod.uid=$(POD_UID),k8s.pod.name=$(POD_NAME),k8s.container.name={{ .Values.name }}"
             {{- range $k, $v := .Values.env }}
             - name: {{ $k }}
               value: {{ $v | quote }}

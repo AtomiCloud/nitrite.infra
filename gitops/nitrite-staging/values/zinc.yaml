@@ -94,6 +94,14 @@ appSettings: &settings
   # (owner OK via gasper, 24 Dec). Prod keeps the default (off).
   Blocks:
     PassportBlocksEnabled: true
+  # ETS (KTMB express trains), STAGING ONLY; prod renders nothing (zinc default: off). Fares and seats come from the reader, only when
+  # somebody searches. AllowServing: staging runs the same landscape as prod (raichu), where zinc refuses ETS without this extra word.
+  # Buying = orders for REAL tickets, bought only while the buyer program runs; Stop is in the staff site (/ets-orders). RM per ticket / per day / in all; who may order: secrets/zinc (Secret ets-buyers).
+  Ets:
+    Enabled: true
+    Source: ktmb
+    AllowServing: true
+    Buying: { Enabled: true, MaxFare: 140, MaxPerDay: 150, MaxTotal: 150 }
 
 api:
   appSettings: *settings
@@ -135,7 +143,7 @@ api:
   resources:
     requests: { memory: 512Mi }
   image:
-    tag: 1.125.1 # image-tag:zinc (scripts/set-image-tags --env staging)
+    tag: 1.128.1 # image-tag:zinc (scripts/set-image-tags --env staging)
   ingress:
     annotations:
       # A dead server leaves the load balancer after ~20 s (2 failures x 10 s), not ~30 s (15 s x 2) as before (owner 2026-12-24, two pods).
@@ -151,4 +159,4 @@ api:
 migration:
   appSettings: *settings
   image:
-    tag: 1.125.1 # image-tag:zinc (scripts/set-image-tags --env staging)
+    tag: 1.128.1 # image-tag:zinc (scripts/set-image-tags --env staging)
