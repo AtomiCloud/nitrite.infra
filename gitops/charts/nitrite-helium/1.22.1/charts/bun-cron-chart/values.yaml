@@ -1,0 +1,106 @@
+# LPSM (landscape, platform, service, module). `cluster` is optional: when set (and no
+# fullnameOverride) every resource is named `{landscape}-{cluster}-{platform}-{service}-{module}`.
+serviceTree:
+  landscape: lapras
+  platform: nitrite
+  service: helium
+  module: scheduler
+
+schedule: '@midnight'
+
+# -- Allow, Forbid or Replace overlapping runs (unset = Kubernetes default Allow)
+concurrencyPolicy: ''
+
+# -- Kill a run after this many seconds (unset = no limit)
+activeDeadlineSeconds: 0
+
+appSettings: {}
+
+annotations: {}
+
+envFromSecret: nitrite-helium
+
+configMountPath: /app/config/app
+
+image:
+  repository: nitrite-helium-scheduler
+  pullPolicy: IfNotPresent
+  tag: ''
+
+imagePullSecrets: []
+nameOverride: ''
+fullnameOverride: ''
+
+serviceAccount:
+  create: false
+  annotations: {}
+  name: ''
+
+podAnnotations: {}
+
+podSecurityContext: {}
+
+securityContext: {}
+
+resources: {}
+
+nodeSelector: {}
+
+tolerations: []
+
+affinity: {}
+
+topologySpreadConstraints: {}
+
+restartPolicy: Never
+
+# -- Pod grace period (diene-corpus concepts/cache-and-drain.md section 2: 18 seconds)
+terminationGracePeriodSeconds: 18
+
+# -- preStop `sleep` before SIGTERM so endpoint/enrichment updates settle (cache-and-drain.md section 2: 3 seconds)
+preStopSleepSeconds: 3
+
+# -- Readiness marker written by the app only after the merged landscape config loaded and validated
+# (so "ready" proves the config is valid, not just mounted) and removed the moment a stop begins, so a
+# draining pod reports unready. Lives on a pod-local emptyDir.
+readyFile: /ready/ready
+
+# -- Job-appropriate readiness (diene-corpus concepts/cache-and-drain.md section 2 requires a readiness probe
+# on all workloads). Deployment rollout settings (`maxUnavailable: 0`, `maxSurge: 1`) have no CronJob
+# equivalent: a CronJob never rolls pods and overlap is governed by `concurrencyPolicy`
+# (see docs/contributor/scheduler/features/termination-and-probes.mdx).
+readinessProbe:
+  enabled: true
+  initialDelaySeconds: 0
+  periodSeconds: 5
+  timeoutSeconds: 2
+  failureThreshold: 3
+
+# -- Liveness: a cheap process-table sanity check. It deliberately does not judge run progress;
+# a hung run is bounded by `activeDeadlineSeconds`, not by killing a healthy long run.
+livenessProbe:
+  enabled: true
+  initialDelaySeconds: 5
+  periodSeconds: 30
+  timeoutSeconds: 5
+  failureThreshold: 3
+
+# -- Extra env from Secret keys: ENV_NAME: {secret: <name>, key: <key>}. Use it to map a
+# folder-prefixed key (HELIUM_X, from the ExternalSecret mapping) back to the env name the app reads.
+secretEnv: {}
+
+# -- Logto M2M auth wiring (NITRITE_AUTH__*). Referenced from a Secret, never inlined.
+# Non-secret defaults live in app/*.config.yaml (auth.logto.*).
+logtoAuth:
+  # -- Render explicit secretKeyRef env (optional keys); envFromSecret also carries them
+  enabled: true
+  # -- Secret name; empty = envFromSecret
+  secretName: ''
+  # -- Secret key per variable
+  keys:
+    TOKEN_ENDPOINT: NITRITE_AUTH__TOKEN_ENDPOINT
+    CLIENT_ID: NITRITE_AUTH__CLIENT_ID
+    CLIENT_SECRET: NITRITE_AUTH__CLIENT_SECRET
+    RESOURCE: NITRITE_AUTH__RESOURCE
+    SCOPES: NITRITE_AUTH__SCOPES
+    TIMEOUT_SECONDS: NITRITE_AUTH__TIMEOUT_SECONDS

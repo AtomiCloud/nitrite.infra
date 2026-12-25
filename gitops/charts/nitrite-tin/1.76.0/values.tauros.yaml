@@ -1,0 +1,32 @@
+serviceTree:
+  landscape: &landscape tauros
+
+bromine:
+  enable: true
+  serviceTree:
+    landscape: *landscape
+
+consumer:
+  enabled: true
+  serviceTree:
+    landscape: *landscape
+
+  imagePullSecrets: []
+
+  replicaCount: 1
+
+  configMountPath: /app/config
+
+# Ticket-effect workers stay off locally (live KTMB account is shared).
+buyer:
+  enabled: false
+reserver:
+  enabled: false
+loginer:
+  enabled: false
+terminator:
+  enabled: false
+recoverer:
+  enabled: false
+withdrawer:
+  enabled: false

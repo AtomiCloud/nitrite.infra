@@ -118,9 +118,9 @@ describe('image pins are per env', () => {
         const tags = readdirSync(join(root, dir)).flatMap((f) => tagIn(`${dir}/${f}`, svc));
         expect(tags.length).toBeGreaterThan(0);
         expect(new Set(tags).size).toBe(1); // e.g. helium image == tin's pollee version
-        // helium and tin: the chart is the release tag "v<image tag>" of their repo (zinc's prod chart has its own test below)
-        const chart = svc === 'zinc' ? undefined : read(apps).match(new RegExp(`targetRevision: (\\S+) # chart-ref:${svc}\\b`))?.[1];
-        if (chart) expect(chart).toBe(`v${tags[0]!.replace(/^v/, '')}`);
+        // helium and tin: the chart is a copy in this repo whose directory is the chart version (release X.Y.Z, or 0.0.0-<tag> for a build); zinc's prod chart has its own test below
+        const chartDir = svc === 'tin' || svc === 'helium' ? read(apps).match(new RegExp(`path: gitops/charts/nitrite-${svc}/(\\S+)`))?.[1] : undefined;
+        if (chartDir) expect(chartDir).toBe(/^\d+\.\d+\.\d+$/.test(tags[0]!.replace(/^v/, '')) ? tags[0]!.replace(/^v/, '') : `0.0.0-${tags[0]}`);
       }
     });
   }

@@ -1,0 +1,49 @@
+# yaml-language-server: $schema=./schema.json
+$schema: ./schema.json
+
+app:
+  landscape: raichu
+  populator:
+    delay: 0.5
+  watcher:
+    delay: 1
+errorPortal:
+  url: https://errors.atomi.cloud
+kv:
+  live:
+    endpoints:
+      0: tin-livecache-master:6379
+    tls: false
+
+auth:
+  logto:
+    tokenEndpoint: 'http://localhost:3001/oidc/token'
+    clientId: ''
+    clientSecret: ''
+    resource: 'https://api.nitrite.local'
+    scopes: 'tin'
+    timeoutSeconds: 10
+
+otel:
+  logging:
+    enabled: true
+    level: info
+    prettify: false
+    safe: true
+  metrics:
+    exporter:
+      interval: 1000
+      use: otlp
+      otlp:
+        compression: gzip
+        headers: {}
+        timeout: 3000
+        url: 'http://silicon-otlp-collector.sulfoxide.svc:4318'
+  trace:
+    exporter:
+      use: otlp
+      otlp:
+        compression: gzip
+        headers: {}
+        timeout: 3000
+        url: 'http://silicon-otlp-collector.sulfoxide.svc:4318'
