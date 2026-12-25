@@ -217,25 +217,14 @@ the old chart (before v1.115.0: no `startupProbe`, no `minReadySeconds`).
 
 ### After a zinc deploy: look once at the termination fee
 
-Our Terms promise a termination fee of 50% of the ticket, at most S$5.00. zinc (from nitrite.zinc
-PR 116) checks this at every start, but only writes a log line, and no log collector runs here
-(D13). So a person looks once after each zinc deploy to prod:
+Our Terms promise a termination fee of 50% of the ticket, at most S$5.00. zinc refuses a new fee above
+that, but it does not check the stored one when it starts. So a person looks once after each zinc
+deploy to prod: on the admin fee page (`/fees`) the termination fee reads 50%, at most S$5.00, with
+no red line.
 
-1. Admin fee page (`/fees`): the termination fee reads 50%, at most S$5.00, with no red line.
-2. The log of one new pod, a few minutes after the rollout:
-
-```bash
-scripts/ss kubectl -n nitrite logs deploy/zinc-api --since=1h \
-  | awk '/fee_termination_above_terms/{print; n++} END{print NR " log lines read, " n+0 " fee warnings"}'
-# good = many log lines read, 0 fee warnings.
-# "0 log lines read" = the log was NOT reached (e.g. no .kube/config here): run scripts/kubeconfig, again.
-# A warning = customers pay more than we promised, or the check could not run.
-```
-
-A line or a red mark: an admin queues a termination fee of 50%, at most S$5.00, on `/fees` (it
-works at once), then restart `deploy/zinc-api` and look again. Tickets ended in the meantime keep
-their old refund: list them and tell the owner. The FIRST prod deploy with PR 116 sets the maximum
-by itself.
+A red line: an admin queues a termination fee of 50%, at most S$5.00, on `/fees` (it works at once),
+then look at the page again. Tickets ended in the meantime keep their old refund: list them and tell
+the owner. The FIRST prod deploy with nitrite.zinc PR 116 sets the maximum by itself.
 
 ### Once, after the first zinc deploy with nitrite.zinc PR 119: save open invoice drafts again
 
@@ -296,8 +285,9 @@ What the provisioner makes (same names and shapes as zinc `infra/local/logto/see
 (staging, `SignInAndRegister` since 2026-12-19). Reviewed commit, push; the next `nitrite-lithium` / `nitrite-staging-lithium`
 sync applies it (one write). Sign-up is username + password, plus a verified email where
 `EMAIL=ses` (staging, then prod, each by its own PR: "Email (SES)" below). Google sign-in: `GOOGLE=on` (staging now; prod by its own PR). A new user's first sign-in creates their zinc profile (argon
-`AUTO_ONBOARDING: "true"`, both envs); Terms acceptance is Logto's checkbox (`ManualRegistrationOnly`).
-CI (`gitops/environments.test.ts`) checks prod and staging open, onboarding on.
+`AUTO_ONBOARDING: "true"` in prod; Terms acceptance is Logto's checkbox, `ManualRegistrationOnly`). **Staging since 2026-12-24:
+`AUTO_ONBOARDING: "false"`**: a new customer lands on argon's /register page and must tick "I accept the terms" and "I accept the
+privacy policy" (owner: "show them please"); prod follows by its own PR. CI (`gitops/environments.test.ts`) checks prod and staging open.
 
 **Logto user deletion on account erasure (STAGING ONLY for now):** zinc `LogtoUserDeletion`
 (env `ATOMI_LogtoUserDeletion__*`) uses the `nitrite-zinc` M2M app (`ZINC_CLIENT_ID/SECRET` in

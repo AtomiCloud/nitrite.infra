@@ -45,7 +45,8 @@ appSettings: &settings
     # Admission also needs the database passport guard turned on by an admin after the PassportKey backfill (runbook).
     MultiSlotEnabled: true
     PartyTogetherEnabled: true
-    MaxSlotsPerLine: 3
+    # 24 = every train of a day, the same limit for 1 to 6 people. Guarantee and boost stay at 3 times (zinc). Prod stays 3.
+    MaxSlotsPerLine: 24
     SlotAwareBuyerConfirmed: true
     # Priority boost on a multi-time booking (one boost covers every chosen time, one fee = the highest). Multi-time
     # boosts count in a separate per-train pool (MultiSlotPriorityCap; unset = the train's single-time cap), so
@@ -83,6 +84,10 @@ appSettings: &settings
     Mode: PaidPilot
     MultiTime: Live
     QuoteUrl: http://quote.nitrite-staging.svc.cluster.local:8080
+  # Blacklist (zinc#126, argon#221): passport blocks are off in the code by default; ON in staging only so staff can try them
+  # (owner OK via gasper, 24 Dec). Prod keeps the default (off).
+  Blocks:
+    PassportBlocksEnabled: true
 
 api:
   appSettings: *settings
@@ -105,7 +110,7 @@ api:
   livenessProbe:
     initialDelaySeconds: 5
   image:
-    tag: 1.119.0 # image-tag:zinc (scripts/set-image-tags --env staging)
+    tag: 1.121.1 # image-tag:zinc (scripts/set-image-tags --env staging)
   ingress:
     hosts:
       - host: api.staging.snatcherseal.com
@@ -116,4 +121,4 @@ api:
 migration:
   appSettings: *settings
   image:
-    tag: 1.119.0 # image-tag:zinc (scripts/set-image-tags --env staging)
+    tag: 1.121.1 # image-tag:zinc (scripts/set-image-tags --env staging)

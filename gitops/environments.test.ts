@@ -394,14 +394,14 @@ describe('Rust poller: small and only on staging', () => {
   });
 
   // the owner's speed tests of 2026-12-24: up to this speed, and only until they are over
-  test('staging: one pod, at most 6,200 calls per second, the first refusal ends it, nobody listens', () => {
+  test('staging: at most four pods and 1,500 calls together per second, the first refusal ends it, nobody listens', () => {
     if (!stg.poller?.enabled) return;
     expect(Date.now(), 'the speed tests are over: switch the Rust poller off').toBeLessThan(Date.parse('2026-12-26T00:00:00-08:00'));
     const { callsPerSecond, stopAtRefusal, channelPrefix } = stg.poller.settings;
     const { callsPerDate, callsAtOnce } = stg.appSettings.app.poller.service;
-    expect(stg.poller.replicaCount).toBe(1);
+    expect(stg.poller.replicaCount).toBeLessThanOrEqual(4);
     expect(callsPerSecond).toBeGreaterThan(0);
-    expect(callsPerSecond).toBeLessThanOrEqual(6200);
+    expect(callsPerSecond).toBeLessThanOrEqual(1500);
     expect(callsPerDate).toBeLessThanOrEqual(26);
     expect(callsAtOnce).toBeLessThanOrEqual(3);
     expect(stopAtRefusal).toBe(true);
@@ -923,8 +923,9 @@ describe.skipIf(!R || !existsSync(join(R ?? '', 'staging')))('rendered envs', ()
   });
 
   // Owner decisions: sign-up OPEN on prod (2026-12-17) and on staging (2026-12-19); argon
-  // auto-onboarding on in both (Terms are Logto's ManualRegistrationOnly checkbox).
-  test('sign-up: open in prod and staging; argon AUTO_ONBOARDING on in both', () => {
+  // auto-onboarding on in prod (Terms are Logto's ManualRegistrationOnly checkbox); OFF in staging since 2026-12-24: the owner
+  // asked that new customers see and tick the Terms and Privacy boxes at the first sign-in (argon's /register page), staging first.
+  test('sign-up: open in prod and staging; argon AUTO_ONBOARDING on in prod, off in staging (the boxes)', () => {
     const jobEnv = (env: 'prod' | 'staging', name: string) => {
       const job = rendered(env).filter((r) => r.app.endsWith('-lithium.yaml')).flatMap((r) => docsOf(r.text))
         .find((d: any) => d?.kind === 'Job' && d.metadata.name === 'lithium-provisioner');
@@ -935,7 +936,7 @@ describe.skipIf(!R || !existsSync(join(R ?? '', 'staging')))('rendered envs', ()
       const dep = rendered(env).filter((r) => r.app.endsWith('-argon.yaml')).flatMap((r) => docsOf(r.text))
         .find((d: any) => d?.kind === 'Deployment');
       const v = dep.spec.template.spec.containers[0].env?.find((e: any) => e.name === 'AUTO_ONBOARDING')?.value;
-      expect({ env, AUTO_ONBOARDING: v }).toEqual({ env, AUTO_ONBOARDING: 'true' });
+      expect({ env, AUTO_ONBOARDING: v }).toEqual({ env, AUTO_ONBOARDING: env === 'prod' ? 'true' : 'false' });
     }
   });
 
@@ -1097,7 +1098,6 @@ describe.skipIf(!R || !existsSync(join(R ?? '', 'staging')))('rendered envs', ()
       );
     const p = ids('prod');
     const s = ids('staging');
-    // helium-poller: the Rust poller, staging only
     // helium-refunder: pays back bookings without a ticket; production waits for the owner's yes
     // quote: the internal quote service (its app, its read-only DB role password, its private model store and the
     // retrain CronJobs), staging only
@@ -1108,13 +1108,11 @@ describe.skipIf(!R || !existsSync(join(R ?? '', 'staging')))('rendered envs', ()
       'CronJob/helium-refunder',
       'CronJob/quote-retrain-nightly',
       'CronJob/quote-retrain-requests',
-      'Deployment/helium-poller',
       'Deployment/quote',
       'ExternalSecret/quote',
       'ExternalSecret/quote-deploy-key',
       'ExternalSecret/quote-maindb-role',
       'Job/quote-db-grant',
-      'PodDisruptionBudget/helium-poller',
       'Service/quote',
     ]);
     expect([...p].filter((x) => !s.has(x)).sort()).toEqual([

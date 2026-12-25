@@ -5,8 +5,12 @@
 # if a prod host, prod namespace or prod bucket leaks into staging.
 # Same money fence as prod: AIRWALLEX_ENV demo (from the base).
 image:
-  tag: v1.74.1 # image-tag:argon (scripts/set-image-tags --env staging)
+  tag: v1.75.1 # image-tag:argon (scripts/set-image-tags --env staging)
 env:
+  # Owner 2026-12-24 ("show them please"): a new customer sees and ticks "I accept the terms" and "I accept the privacy
+  # policy" at the first sign-in, like BunnyBooker. With auto-onboarding off, argon sends a signed-in visitor with no zinc
+  # profile to its /register page (username + the two boxes). STAGING FIRST; prod follows by its own PR.
+  AUTO_ONBOARDING: "false"
   # Preview the guarantee FAQ while checkout remains in zinc's Shadow mode.
   GUARANTEE_FAQ_PREVIEW: "true"
   APP_BASE_URL: https://staging.snatcherseal.com
