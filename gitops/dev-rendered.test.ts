@@ -275,7 +275,7 @@ describe.if(Boolean(process.env.RENDER_DIR) && ['staging', 'prod'].every((e) => 
   test('staging: the decided limits, source ktmb, no pretend, the ids only from the Secret ets-buyers', () => {
     const cms = docs('staging', 'nitrite-staging-zinc').filter((d) => d.kind === 'ConfigMap').flatMap((d) => Object.values(d.data as Record<string, string>)).map((v) => Bun.YAML.parse(v) as any).filter((s) => s?.Ets);
     expect(cms.length).toBeGreaterThan(0);
-    for (const s of cms) expect(s.Ets).toEqual({ Enabled: true, Source: 'ktmb', AllowServing: true, Buying: { Enabled: false, MaxFare: 140, MaxPerDay: 150, MaxTotal: 150 } });
+    for (const s of cms) expect(s.Ets).toEqual({ Enabled: true, Source: 'ktmb', AllowServing: true, Buying: { Enabled: true, MaxFare: 140, MaxPerDay: 150, MaxTotal: 150 } });
     const env = docs('staging', 'nitrite-staging-argon').find((d) => d.kind === 'Deployment')!.spec.template.spec.containers[0].env;
     expect(env.find((e: any) => e.name === 'ETS_ENABLED')?.value).toBe('true');
     for (const no of ['ARGON_TEST_SITE', 'ARGON_NOINDEX']) expect(env.some((e: any) => e.name === no)).toBe(false);
