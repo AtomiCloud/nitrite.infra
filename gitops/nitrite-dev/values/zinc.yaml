@@ -48,8 +48,8 @@ appSettings: &appSettings
   Ets:
     Enabled: true
     Source: ktmb
-    # Orders for REAL tickets (docs/DEV.md): OFF until caylie gives the word. RM per ticket / per day / in all. Who may order: env, from the Secret ets-buyers.
-    Buying: { Enabled: false, MaxFare: 140, MaxPerDay: 150, MaxTotal: 150 }
+    # Orders for REAL tickets (docs/DEV.md), ON since 25 Dec 2026. RM per ticket / per day / in all. Who may order: env, from the Secret ets-buyers.
+    Buying: { Enabled: true, MaxFare: 140, MaxPerDay: 150, MaxTotal: 150 }
   # No collector: stdout only (the env pins in the ExternalSecret switch OTLP off for real).
   Logs:
     Exporter:
