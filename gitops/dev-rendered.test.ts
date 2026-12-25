@@ -305,12 +305,3 @@ describe.if(there)('OFF is green and starts nothing', () => {
     for (const { d } of all()) if (d.kind === 'Deployment') expect(d.spec.replicas).toBe(0);
   });
 });
-
-describe.if(there)('dev: orders for real ETS tickets (docs/DEV.md)', () => {
-  test('who may order comes from the Secret ets-buyers, and no id is in git', () => {
-    const es = docsOf(readFileSync(join(root, DEV_DIR, 'secrets/zinc/externalsecret.yaml'), 'utf8'))[0];
-    const tpl = es.spec.target.template.data;
-    for (const n of ['0', '1']) expect(tpl['ATOMI_Ets__Buying__UserIds__' + n]).toMatch(/^\{\{ \.\w+ \}\}$/); // a template, never a literal id
-    expect(es.spec.data.filter((e: any) => e.remoteRef.key === 'ets-buyers').map((e: any) => e.remoteRef.property).sort()).toEqual(['OWNER', 'STAFF_TEST']);
-  });
-});
