@@ -138,13 +138,13 @@ test('the policy logic is the one that was tried on a real API server', () => {
 });
 
 const envDir = (env: string) => process.env.RENDER_DIR && join(process.env.RENDER_DIR, env);
-test.if(['staging', 'prod'].every((e) => envDir(e) && existsSync(envDir(e)!)))('only staging\'s zinc and sign-in databases ask Karpenter to stay put (one instance: every move cuts it)', () => {
+test.if(['staging', 'prod'].every((e) => envDir(e) && existsSync(envDir(e)!)))('no database asks Karpenter to stay put: both envs have two copies and switch over', () => {
   const holders = (env: string) =>
     readdirSync(envDir(env)!)
       .flatMap((f) => docsOf(readFileSync(join(envDir(env)!, f), 'utf8')))
       .filter((d) => d.kind === 'Cluster' && d.spec.inheritedMetadata?.annotations?.['karpenter.sh/do-not-disrupt'] === 'true')
       .map((d) => d.metadata.name)
       .sort();
-  expect(holders('staging')).toEqual(['lithium-maindb', 'zinc-maindb']);
-  expect(holders('prod')).toEqual([]); // prod has a standby and switches over instead
+  expect(holders('staging')).toEqual([]); // two copies since the staging databases became like prod
+  expect(holders('prod')).toEqual([]); // the standby takes over
 });
