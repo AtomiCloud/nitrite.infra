@@ -100,9 +100,9 @@ function gitChart(cache: string, repoURL: string, rev: string, path: string, val
     try {
       const clone = (forceHttps: boolean) => Bun.spawnSync(['git', 'clone', '-q', '--depth', '1', '--branch', rev, repoURL, canon], { env: cloneEnv(process.env, forceHttps), stdout: 'pipe', stderr: 'pipe' });
       let p = clone(false);
-      if (p.exitCode !== 0) {
+      if (p.exitCode !== 0 && !process.env.RENDER_SSH_ONLY) {
         rmSync(canon, { recursive: true, force: true });
-        p = clone(true); // an ssh agent without a key for this repo: try https (public repos, or with a token)
+        p = clone(true); // an ssh agent without a key for this repo: try https (public repos, or with a token). RENDER_SSH_ONLY=1 (CI with the zinc read key) turns this off
       }
       if (p.exitCode !== 0) throw new Error(`git clone ${repoURL} @ ${rev} failed (a private repo needs an ssh key in an agent, or RENDER_GITHUB_TOKEN / GH_TOKEN that can read it):\n${p.stderr.toString().replace(/AUTHORIZATION: basic \S+/g, 'AUTHORIZATION: basic ***')}`);
     } catch (e) {
