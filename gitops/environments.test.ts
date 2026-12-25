@@ -958,7 +958,7 @@ describe.skipIf(!R || !existsSync(join(R ?? '', 'staging')))('rendered envs', ()
     for (const env of ['prod', 'staging'] as const) expect({ env, live: zincFlags(env).allowLive.some(truthy) }).toEqual({ env, live: false });
   });
 
-  test('zinc email: ON over SES from noreply@snatcherseal.com in both envs (ES env agrees)', () => {
+  test('zinc email over SES from noreply@snatcherseal.com: ON in staging, OFF in prod for the production day (the ES env wins)', () => {
     const docs = (env: 'prod' | 'staging') => rendered(env).filter((r) => r.app.endsWith('-zinc.yaml')).flatMap((r) => docsOf(r.text));
     const es = (env: 'prod' | 'staging') => docs(env).find((d: any) => d?.kind === 'ExternalSecret' && d.metadata.name === 'zinc');
     const api = (env: 'prod' | 'staging') =>
@@ -967,7 +967,7 @@ describe.skipIf(!R || !existsSync(join(R ?? '', 'staging')))('rendered envs', ()
         .flatMap((d: any) => Object.values(d.data ?? {}).map((v) => Bun.YAML.parse(String(v)) as any))
         .filter((s: any) => s?.Notification);
     for (const env of ['prod', 'staging'] as const) {
-      expect({ env, on: es(env).spec.target.template.data.ATOMI_Notification__Enabled }).toEqual({ env, on: 'true' });
+      expect({ env, on: es(env).spec.target.template.data.ATOMI_Notification__Enabled }).toEqual({ env, on: env === 'prod' ? 'false' : 'true' });
       // zinc rejects every recipient when AllowAnyRecipient is false (empty allowlists)
       expect({ env, any: es(env).spec.target.template.data.ATOMI_Notification__AllowAnyRecipient }).toEqual({ env, any: 'true' });
     }

@@ -1,5 +1,5 @@
 apiVersion: v2
-appVersion: bab38e-v1-76-0
+appVersion: a3481d-v1-81-0
 description: A Chart to deploy Golang Microservice
 name: golang-chart
 type: application

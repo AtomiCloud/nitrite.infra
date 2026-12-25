@@ -261,6 +261,8 @@ poller:
     # (they share one queue in Redis; a missing or 0 setting means these slow defaults)
     callsPerSecond: 10
     callsPerDate: 20
+    # engine pollee only: calls of one date going at the same time, 1 to 3 (1 = one at a time; not set or below 1 = 1, above 3 = 3)
+    callsAtOnce: 1
     # Secret and key holding the session key (tin's encryptor key)
     sessionKeySecret: 'tin'
     sessionKeyKey: 'ATOMI_ENCRYPTOR__KEY'

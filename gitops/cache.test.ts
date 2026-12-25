@@ -28,3 +28,11 @@ test('staging: every cache and its helper containers run v2.2.1; only tin-liveca
     expect(d.spec.resources.requests.cpu).toBe(d.metadata.name === 'tin-livecache' ? '250m' : '50m');
   }
 });
+
+test("prod: zinc's two caches run v2.2.1 and ask for what they use; tin's two follow with tin", () => {
+  for (const d of envs.prod.filter((x) => x.metadata.name.startsWith("zinc-"))) {
+    expect(d.spec.image).toBe("docker.dragonflydb.io/dragonflydb/dragonfly:v2.2.1");
+    for (const c of helpers(d)) expect(c.image).toBe(d.spec.image);
+    expect(d.spec.resources.requests).toEqual({ cpu: "50m", memory: "64Mi" });
+  }
+});
