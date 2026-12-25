@@ -24,7 +24,8 @@ metadata:
   name: ktmb-wallet-limit
   namespace: {{ .Release.Namespace }}
   annotations:
-    # the LAST wave: while the value is not in SSM this object cannot become ready, and then nothing waits for it
+    # the LAST wave: while the value is not in SSM this object cannot become ready, and then nothing waits for it.
+    # Alloy (wave 0) reads the limit only when it starts: restart Alloy once after the first sync (README, Alarms)
     argocd.argoproj.io/sync-wave: "7"
 spec:
   refreshInterval: 1h

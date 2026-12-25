@@ -41,9 +41,14 @@ real Grafana with a made-up sign-in.
   webhooks are written in the same moment. The operator tries again by itself. While it is not ready, Grafana sends nothing.
 - 14, monitoring-behind: Alloy uses its whole CPU or a part writes too many lines.
 - **The wallet limit works with `alarms.send` off too:** `KTMB_WALLET_LIMIT` (SSM, under `alarms.ssmPath`) goes into the Secret
-  `ktmb-wallet-limit`, which Alloy reads (optional: no value in SSM = no limit, the app still syncs and Alloy still starts).
-  Alarm 5b then shows in Grafana. Nothing is sent: contact points, the notification policy and the three ALARM_* addresses
-  exist only with `send: true`, and Grafana has no SMTP, so its own default policy has no way out either.
+  `ktmb-wallet-limit`, which Alloy reads (optional: while the Secret is missing there is no limit). Alarm 5b then shows in
+  Grafana. Nothing is sent: contact points, the notification policy and the three ALARM_* addresses exist only with
+  `send: true`, and Grafana has no SMTP, so its own default policy has no way out either.
+  - **Before the merge:** put the value into SSM first. An ExternalSecret that cannot read its value is not Ready: the rest is
+    applied (it is the last wave), but the app stays Degraded and the sync ends as failed after its retries.
+  - **After the first sync:** when the ExternalSecret `ktmb-wallet-limit` is Ready, restart Alloy once. Alloy reads the limit
+    only when it starts, and in that sync it started before the Secret existed (the Secret is in wave 7, Alloy in wave 0). Then
+    look at the column "limit" of the board KTMB wallets. Whoever releases this does that restart.
 - After a new webhook address: Grafana has it within an hour. After a new `KTMB_WALLET_LIMIT`: restart
   Alloy; it holds for an account from its next purchase or login on, for a quiet one that can take days. Then look at the
   column "limit" of the board KTMB wallets: a typing mistake switches a limit off. To stop a call at once: mute it in Grafana.
