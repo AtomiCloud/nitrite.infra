@@ -21,7 +21,7 @@ const nodes = file('gitops/platform/nodes/dev.yaml');
 const project = get(main, 'AppProject', 'nitrite-dev');
 const apps = kids.filter((d) => d.kind === 'Application');
 const parent = get(main, 'Application', 'nitrite-dev');
-const THIS = 'https://github.com/AtomiCloud/nitrite.infra.git';
+const THIS = 'git@github.com:AtomiCloud/nitrite.infra.git';
 
 describe('the Argo CD project', () => {
   test('writes only to nitrite-dev, nothing cluster-wide, three sources, and a WHITELIST of namespaced kinds', () => {
@@ -29,7 +29,7 @@ describe('the Argo CD project', () => {
     expect(project.spec.clusterResourceWhitelist).toEqual([]);
     expect(project.spec.clusterResourceBlacklist).toBeUndefined();
     expect(project.spec.namespaceResourceBlacklist).toBeUndefined(); // a whitelist, not a blacklist
-    expect(project.spec.sourceRepos).toEqual([THIS, 'https://github.com/AtomiCloud/nitrite.zinc.git', 'ghcr.io/atomicloud/aldehyde.lithium']);
+    expect(project.spec.sourceRepos).toEqual([THIS, 'git@github.com:AtomiCloud/nitrite.zinc.git']);
     const listed = project.spec.namespaceResourceWhitelist.map((r: any) => `${r.group}/${r.kind}`).sort();
     for (const never of ['SecretStore', 'ClusterSecretStore', 'PushSecret', 'Ingress', 'TargetGroupBinding', 'ResourceQuota', 'LimitRange', 'NetworkPolicy', 'PodDisruptionBudget'])
       expect(listed.filter((k: string) => k.endsWith('/' + never))).toEqual([]);
@@ -116,11 +116,11 @@ describe('namespace, quota and priority', () => {
     expect(ns.metadata.labels['durian.cloud/environment']).toBe('dev');
     for (const d of config.filter((x) => x.metadata.namespace !== undefined)) expect({ n: d.metadata.name, ns: d.metadata.namespace }).toEqual({ n: d.metadata.name, ns: 'nitrite-dev' });
   });
-  test('quota: 10 pods, 1200m CPU, 2.5Gi memory, no load balancer, 2 volumes of 10Gi', () => {
+  test('quota: 12 pods, 1200m CPU, 3Gi memory, no load balancer, 2 volumes of 10Gi', () => {
     expect(get(config, 'ResourceQuota', 'dev').spec.hard).toEqual({
-      pods: '10',
+      pods: '12',
       'requests.cpu': '1200m',
-      'requests.memory': '2560Mi',
+      'requests.memory': '3072Mi',
       'services.loadbalancers': '0',
       'services.nodeports': '0',
       persistentvolumeclaims: '2',

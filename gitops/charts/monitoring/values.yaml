@@ -1,0 +1,149 @@
+# One monitoring set for both environments, in its own namespace `monitoring`, on staging's spot servers only.
+# Every number and every log line carries the label `namespace` = the namespace of the application it is about.
+# How it fits together and where new numbers, dashboards and alarms go: README.md here.
+
+collect:
+  nitrite-staging:
+    enabled: true
+    # Only these services (label durian.cloud/service, else atomi.cloud/service). Databases are always left out:
+    # Postgres quotes row values in its error lines.
+    logs: [tin, helium, zinc, argon, lithium, quote]
+    # the numbers from zinc's database (database.tpl.alloy), query files of files/database/<group>.yaml
+    database:
+      host: zinc-maindb-rw # the one instance of staging; the service always follows the primary
+      name: nitrite-zinc
+      groups: [bookings, groups, paynow, withdrawals, cards]
+    sites:
+      website: https://staging.snatcherseal.com/api/health
+      api: https://api.staging.snatcherseal.com/health/ready
+      sign-in: https://auth.staging.snatcherseal.com/api/status
+  # PRODUCTION. THE SWITCH: `enabled: false` = nothing of production is read or stored: no logs, no numbers, no
+  # website check, no rights in its namespace. Turning it on is a PR of its own (gasper's word).
+  nitrite:
+    enabled: false
+    # tin and helium only; another service is a decision of its own
+    logs: [tin, helium]
+    database:
+      host: zinc-maindb-rw
+      name: nitrite-zinc
+      # no `cards`: production's zinc 1.97.0 has no card holds (CardHolds, HoldForeignRefunds, CardCharges.HoldId);
+      # add it in the PR that follows zinc's upgrade there
+      groups: [bookings, groups, paynow, withdrawals]
+    sites:
+      website: https://snatcherseal.com/api/health
+      api: https://api.snatcherseal.com/health/ready
+      sign-in: https://auth.snatcherseal.com/api/status
+
+# Alloy's own reader of zinc's database: its own user, rights on single COLUMNS only (files/database/grants/*.sql), made by
+# CloudNativePG as a managed role (gitops/nitrite-staging/data/kustomization.yaml; for production: gitops/nitrite/data/
+# monitoring-role.patch.yaml, NOT wired in while `collect.nitrite.enabled` is false). The password is made once inside the
+# cluster of each namespace (never in git).
+database:
+  role: monitoring_ro
+  secret: monitoring-maindb-role
+  connectionLimit: 10
+  # in the connection string of the reader: read-only sessions, and no query may run longer than this
+  statementTimeoutMs: 3000
+  grantImage: ghcr.io/cloudnative-pg/postgresql:17.11-minimal-trixie@sha256:eb06deb9dab3706c9dc8dce4b24677f0b55a8887918cd26d2a3cc59b2c12c3ee # psql only; same major as zinc-maindb
+
+# The spot pool of gitops/platform/nodes/spot.yaml, by name: production's servers and the pinned ones are out.
+nodeSelector:
+  karpenter.sh/nodepool: nitrite-spot
+tolerations:
+  - { key: durian.cloud/spot, operator: Equal, value: "true", effect: NoSchedule }
+
+storageClass: gp3
+
+victoriaMetrics:
+  image: victoriametrics/victoria-metrics:v1.156.0@sha256:da8a90ac0912f16589be2b96a6441a2fca4bca415c83783d972d92e3b5b66970
+  disk: 10Gi
+  retention: 30d
+  resources:
+    requests: { cpu: 50m, memory: 192Mi }
+    limits: { memory: 384Mi }
+
+victoriaLogs:
+  image: victoriametrics/victoria-logs:v1.54.0@sha256:ee4e820cac3721f5f5d91641b950c22439593adc4224f9655e5333d5a84c1dfe
+  disk: 20Gi
+  retention: 14d
+  maxDiskUsage: 18GB # the oldest day goes first when it is reached
+  resources:
+    requests: { cpu: 50m, memory: 128Mi }
+    limits: { memory: 384Mi }
+
+alloy:
+  image: grafana/alloy:v1.21.3@sha256:8ab871206bd2d8f89277f53abffee5f452a293980788d52f85fa183a87a505a4 # the redaction and counter tests run this image
+  disk: 1Gi # its place in every log: without it a restart counts lines twice
+  resources:
+    requests: { cpu: 100m, memory: 256Mi }
+    # one of the two CPUs of its server: it can be late, but it never slows staging down
+    limits: { cpu: "1", memory: 512Mi }
+
+kubeStateMetrics:
+  image: registry.k8s.io/kube-state-metrics/kube-state-metrics:v2.21.0@sha256:f087de8d12aa88c73469aaec9e72371c299bab95ee662144ba7a31ce848b0b47
+  resources:
+    requests: { cpu: 10m, memory: 48Mi }
+    limits: { memory: 96Mi }
+
+grafana:
+  version: 13.4.1
+  logsPlugin: victoriametrics-logs-datasource@0.36.1
+  # everything Grafana 13.4.1 would load or start by itself. After a new Grafana version look again:
+  # its log line "Installing plugins" must name nothing but the plugin above and prometheus (that one is in the image)
+  pluginsOff:
+    - grafana-advisor-app
+    - grafana-assistantonboarding-app
+    - grafana-exploretraces-app
+    - grafana-lokiexplore-app
+    - grafana-metricsdrilldown-app
+    - grafana-pyroscope-app
+    - elasticsearch
+    - grafana-postgresql-datasource
+    - stackdriver
+    - cloudwatch
+    - grafana-azure-monitor-datasource
+    - grafana-pyroscope-datasource
+    - grafana-testdata-datasource
+    - graphite
+    - influxdb
+    - jaeger
+    - loki
+    - mssql
+    - mysql
+    - opentsdb
+    - parca
+    - tempo
+    - zipkin
+  disk: 1Gi # muted alarms and the alarms' state; everything else is in git
+  resources:
+    requests: { cpu: 50m, memory: 192Mi }
+    limits: { memory: 384Mi }
+  host: grafana.snatcherseal.com
+  # THE SWITCH: false = no Grafana, no front door, no sign-in app. Logs and numbers are collected all the same.
+  # Turn it on only when the certificate of the host is ISSUED (terraform/cluster/acm.tf).
+  enabled: true
+  # Who may enter: our own sign-in (Logto), only people with the role admin or owner.
+  # STAGING's sign-in for now. Before production's numbers are collected (collect.nitrite), move it to production's sign-in:
+  # whoever can make an admin on staging could read them.
+  signIn:
+    namespace: nitrite-staging
+    host: auth.staging.snatcherseal.com
+    jobImage: oven/bun:1.3.13-alpine@sha256:4de475389889577f346c636f956b42a5c31501b654664e9ae5726f94d7bb5349
+  # the small door in front (templates/front.yaml)
+  front:
+    image: nginxinc/nginx-unprivileged:1.30.6-alpine-slim@sha256:5d8bb9437d74a600ec5dbf90c035451c724dc33eac8d3a71078f6f8612c345f6
+    vpcCidr: 10.80.0.0/16 # the load balancer's addresses (terraform/cluster/variables.tf)
+    resources:
+      requests: { cpu: 10m, memory: 16Mi }
+      limits: { memory: 64Mi }
+
+# The alarms themselves: alarms/alarms.yaml. A PAGE calls a person day and night, a MESSAGE does not (label `level`).
+alarms:
+  pages: [nitrite] # production only. While we prove the alarms on staging: add nitrite-staging
+  # false = the alarms are only seen in Grafana. true needs four values in SSM, under `ssmPath`:
+  #   ALARM_WEBHOOK_URL       where a PAGE goes (a plain webhook: any on-call tool); it must call, day and night
+  #   ALARM_MESSAGE_URL       where a MESSAGE goes: the same tool, a second address that does not call
+  #   ALARM_SIGN_OF_LIFE_URL  gets a sign of life every 2 to 3 minutes; that tool must call when none came for 10 minutes
+  #   KTMB_WALLET_LIMIT       ringgit, a plain number
+  send: false
+  ssmPath: /nitrite-staging/raichu/monitoring/

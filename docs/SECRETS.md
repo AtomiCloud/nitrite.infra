@@ -70,8 +70,7 @@ the only way in**: two offline copies, each tested with `scripts/secrets/prove-d
 
 ## 1. USER secrets (`secrets/secrets.sops.yaml`)
 
-The fy secret name is `SNATCHERSEAL_<NAMESPACE>_<KEY>`, except `primordial_obs.*`, whose names are the
-unprefixed `PRIMORDIAL_OBS_<KEY>`. The terraform variable is `<namespace>_<key>`.
+The fy secret name is `SNATCHERSEAL_<NAMESPACE>_<KEY>`. The terraform variable is `<namespace>_<key>`.
 
 | SOPS key | fy secret NAME | → SSM (`/nitrite/raichu/…`) | Env var in the pod | Needed |
 |---|---|---|---|---|
@@ -87,8 +86,6 @@ unprefixed `PRIMORDIAL_OBS_<KEY>`. The terraform variable is `<namespace>_<key>`
 | `ktmb.proxy` | `SNATCHERSEAL_KTMB_PROXY` | `tin/ATOMI_KTMB__PROXY` | not wired into the ExternalSecret until needed (RUNBOOK 9, D9) | optional |
 | `google.client_id` | `SNATCHERSEAL_GOOGLE_CLIENT_ID` | `lithium/GOOGLE_CLIENT_ID` (prod AND staging tree) | → ExternalSecret `lithium-google` (staging; prod by its own PR) → env of the `lithium-provisioner` Job only → Logto's Google connector | optional (`__UNSET__`; `GOOGLE=on` fails closed without it) |
 | `google.client_secret` | `SNATCHERSEAL_GOOGLE_CLIENT_SECRET` | `lithium/GOOGLE_CLIENT_SECRET` | same | same |
-| `primordial_obs.cf_access_client_id` | `PRIMORDIAL_OBS_CF_ACCESS_CLIENT_ID` | `/nitrite-staging/raichu/telemetry/CF_ACCESS_CLIENT_ID` (**STAGING tree only**; prod has none) | → (ExternalSecret ships with the collector PR) → the staging telemetry collector's `CF-Access-Client-Id` header. Value: charlotte's Primordial tofu, service token `snatcherseal-staging` | optional (`__UNSET__`) |
-| `primordial_obs.cf_access_client_secret` | `PRIMORDIAL_OBS_CF_ACCESS_CLIENT_SECRET` | `/nitrite-staging/raichu/telemetry/CF_ACCESS_CLIENT_SECRET` (staging only) | same (`CF-Access-Client-Secret`) | same |
 | `airwallex.demo_client_id` | `SNATCHERSEAL_AIRWALLEX_DEMO_CLIENT_ID` | `zinc/ATOMI_Payment__Airwallex__ClientId` | zinc (demo account only) | optional (placeholder) |
 | `airwallex.demo_api_key` | `SNATCHERSEAL_AIRWALLEX_DEMO_API_KEY` | `zinc/ATOMI_Payment__Airwallex__ApiKey` | zinc | optional (placeholder) |
 | `airwallex.demo_webhook_key` | `SNATCHERSEAL_AIRWALLEX_DEMO_WEBHOOK_KEY` | `zinc/ATOMI_Payment__Airwallex__WebhookKey` | zinc (≥ 16 chars) | optional (placeholder) |
@@ -156,6 +153,8 @@ silently mint a new zinc data key. Two more hard stops (`ssm.tf` preconditions):
 | `tin.encryptor_key` | `tin/ATOMI_ENCRYPTOR__KEY` | encrypts FindStore/ReserveDto in KV |
 | `argon.logto_cookie_secret` | `argon/LOGTO_COOKIE_SECRET` | site session cookie |
 | `staging_zinc.encryption_secret`, `staging_zinc.email_token_key`, `staging_tin.encryptor_key`, `staging_argon.logto_cookie_secret` | the same 4 under `/nitrite-staging/raichu/` | STAGING's OWN keys (D19), never prod's. Terraform keys `staging:<svc>/<KEY>` |
+| `argocd.repo_key`, `argocd.repo_key_zinc` | `/nitrite/raichu/argocd/REPO_KEY`, `..._ZINC` | PROD tree, OpenSSH ed25519: the READ-ONLY keys Argo CD reads the infra and zinc repos with (one key per repo: a GitHub deploy key is per repo). The zinc key is also the CI secret that lets the render clone zinc. Public half (output `generated_ssh_public_keys`) = a read-only deploy key on ITS repo. terraform/platform puts the private halves into the cluster (RUNBOOK "Make the repos private") |
+| `staging_silicon.logto_cookie_secret` | `/nitrite-staging/raichu/silicon/LOGTO_COOKIE_SECRET` | STAGING ONLY: the staff site's OWN cookie secret (never argon's) |
 | `staging_quote.quote_token`, `staging_quote.db_password`, `staging_quote.deploy_key` | `/nitrite-staging/raichu/quote/{QUOTE_TOKEN,DB_PASSWORD,DEPLOY_KEY}` | STAGING ONLY: the internal quote service (RUNBOOK "Quote service"). The token is ALSO zinc's `Guarantee:QuoteToken` (the staging zinc ExternalSecret reads the same parameter). `DB_PASSWORD`: its read-only Postgres role `quote_ro`. `DEPLOY_KEY`: an ed25519 OpenSSH private key (`tls_private_key`, not `random_password`); its public half is the output `generated_ssh_public_keys` |
 
 Adding staging to a running prod: its 4 keys are not in `derived.sops.yaml` and not in SSM

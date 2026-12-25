@@ -23,7 +23,7 @@ const PROD_NS = 'nitrite';
 const STAGING_NS = 'nitrite-staging';
 const SVCS = ['zinc', 'tin', 'helium', 'argon'] as const;
 // Apps that exist in STAGING only (no prod twin yet). Everything else must mirror prod.
-const STAGING_ONLY = ['quote'] as const;
+const STAGING_ONLY = ['silicon', 'quote'] as const;
 const prod = appsOf('prod');
 const stagingAll = appsOf('staging');
 const isStagingOnly = (a: any) => (STAGING_ONLY as readonly string[]).includes(a.metadata.name.replace(/^nitrite-(staging-)?/, ''));
@@ -118,8 +118,9 @@ describe('image pins are per env', () => {
         const tags = readdirSync(join(root, dir)).flatMap((f) => tagIn(`${dir}/${f}`, svc));
         expect(tags.length).toBeGreaterThan(0);
         expect(new Set(tags).size).toBe(1); // e.g. helium image == tin's pollee version
-        const chart = read(apps).match(new RegExp(`targetRevision: (\\S+) # chart-version:${svc}\\b`))?.[1];
-        if (chart) expect(chart).toBe(tags[0]!.replace(/^v/, ''));
+        // helium and tin: the chart is a copy in this repo whose directory is the chart version (release X.Y.Z, or 0.0.0-<tag> for a build); zinc's prod chart has its own test below
+        const chartDir = svc === 'tin' || svc === 'helium' ? read(apps).match(new RegExp(`path: gitops/charts/nitrite-${svc}/(\\S+)`))?.[1] : undefined;
+        if (chartDir) expect(chartDir).toBe(/^\d+\.\d+\.\d+$/.test(tags[0]!.replace(/^v/, '')) ? tags[0]!.replace(/^v/, '') : `0.0.0-${tags[0]}`);
       }
     });
   }
@@ -132,7 +133,7 @@ describe('image pins are per env', () => {
       expect(apps.length).toBeGreaterThan(0);
       for (const a of apps)
         for (const s of a.spec.sources ?? [a.spec.source])
-          if (s.repoURL !== 'https://github.com/AtomiCloud/nitrite.infra.git') expect(`${a.metadata.name} ${s.targetRevision}`).toMatch(/ v?\d+\.\d+\.\d+$/);
+          if (s.repoURL !== 'git@github.com:AtomiCloud/nitrite.infra.git') expect(`${a.metadata.name} ${s.targetRevision}`).toMatch(/ v?\d+\.\d+\.\d+$/);
     }
   });
 
@@ -161,6 +162,13 @@ describe('secret plumbing: one tree per env', () => {
       const name = kind === 'SecretStore' ? 'local' : 'eso-local-reader';
       const p = find(S, kind, name, PROD_NS);
       const s = find(T, kind, name, STAGING_NS);
+      if (kind === 'Role') {
+        // the ONE thing staging may read and prod may not: the Secret with the two people who may order real ETS tickets
+        const names = s.rules.find((r: any) => r.resources.includes('secrets')).resourceNames;
+        expect(names.filter((n: string) => n === 'ets-buyers')).toHaveLength(1);
+        expect(JSON.stringify(p.rules)).not.toContain('ets-buyers');
+        names.splice(names.indexOf('ets-buyers'), 1);
+      }
       expect(JSON.stringify(s.rules ?? s.spec ?? s.subjects ?? {}).replaceAll(STAGING_NS, PROD_NS)).toBe(
         JSON.stringify(p.rules ?? p.spec ?? p.subjects ?? {}),
       );
@@ -368,33 +376,43 @@ describe('staging tin', () => {
   });
 });
 
-describe('Rust poller: small and only on staging', () => {
-  const base = Bun.YAML.parse(read('gitops/nitrite/values/helium.yaml')) as any;
-  const stg = Bun.YAML.parse(read('gitops/nitrite-staging/values/helium.yaml')) as any;
+describe.skipIf(!process.env.RENDER_DIR)('refund job: on in staging, off in prod', () => {
+  const cronJobs = (env: 'prod' | 'staging') =>
+    rendered(env).flatMap(({ text }) => docsOf(text).filter((d) => d.kind === 'CronJob' && /^helium-/.test(d.metadata?.name)));
 
-  test('off in prod', () => {
-    expect(base.poller?.enabled ?? false).toBe(false);
+  test('staging: right after every departure, never two at once, with a time limit', () => {
+    const job = cronJobs('staging').find((d) => d.metadata.name === 'helium-refunder');
+    expect(job.spec).toMatchObject({ schedule: '*/5 * * * *', concurrencyPolicy: 'Forbid' });
+    expect(job.spec.suspend ?? false).toBe(false);
+    expect(job.spec.jobTemplate.spec.activeDeadlineSeconds).toBeLessThan(300);
   });
 
-  // the owner's speed tests of 2026-12-24: up to this speed, and only until they are over
-  test('staging: one pod, at most 6,200 calls per second, the first refusal ends it, nobody listens', () => {
-    if (!stg.poller?.enabled) return;
-    expect(Date.now(), 'the speed tests are over: switch the Rust poller off').toBeLessThan(Date.parse('2026-12-26T00:00:00-08:00'));
-    const { callsPerSecond, stopAtRefusal, channelPrefix } = stg.poller.settings;
-    const { callsPerDate, callsAtOnce } = stg.appSettings.app.poller.service;
-    expect(stg.poller.replicaCount).toBe(1);
-    expect(callsPerSecond).toBeGreaterThan(0);
-    expect(callsPerSecond).toBeLessThanOrEqual(6200);
-    expect(callsPerDate).toBeLessThanOrEqual(26);
-    expect(callsAtOnce).toBeLessThanOrEqual(3);
-    expect(stopAtRefusal).toBe(true);
-    expect(channelPrefix).toMatch(/^[a-z-]+:$/); // empty = the channels the reserver listens to
-    expect(stg.appSettings.app.searcher.spoofIp).toBe(true);
+  test('prod has no refund job, and nobody has the reverter (it could sell a paid seat twice)', () => {
+    expect(cronJobs('prod').map((d) => d.metadata.name)).toEqual(['helium-scheduler']);
+    expect(cronJobs('staging').map((d) => d.metadata.name).sort()).toEqual(['helium-refunder', 'helium-scheduler']);
+  });
+});
+
+describe('Rust pollee: only on staging, with a fuse', () => {
+  const values = (env: string, svc: string) => Bun.YAML.parse(read(`gitops/${env}/values/${svc}.yaml`)) as any;
+  const prod = values('nitrite', 'tin').appSettings.poller;
+  const staging = values('nitrite-staging', 'tin').appSettings.poller;
+
+  test('prod keeps the Jobs of the Bun poller', () => {
+    expect(prod.engine ?? 'jobs').toBe('jobs');
+    expect(prod.pollee.image).toBe('ghcr.io/atomicloud/nitrite.helium/nitrite-helium');
   });
 
-  test('only the poller gets these settings, not the CronJobs', () => {
-    if (!stg.poller?.enabled) return;
-    for (const job of ['scheduler', 'refunder', 'reverter']) expect(Object.keys(stg[job].appSettings)).toEqual(['auth']);
+  test('staging: the engine, its image and the fuse go together', () => {
+    expect(staging.engine).toBe('pollee');
+    expect(staging.pollee.image).toBe('ghcr.io/atomicloud/nitrite.helium/helium-poller');
+    expect(staging.pollee.callsPerSecond).toBeGreaterThan(0);
+    expect(staging.pollee.callsPerSecond).toBeLessThanOrEqual(1300);
+    expect(staging.pollee.callsPerDate).toBeLessThanOrEqual(26);
+  });
+
+  test('no long-running Rust poller next to it', () => {
+    for (const env of ['nitrite', 'nitrite-staging']) expect(values(env, 'helium').poller?.enabled ?? false).toBe(false);
   });
 });
 
@@ -409,10 +427,22 @@ describe('KTMB: one session per account (owner 2026-12-16: prod is the test bed 
   test('each env has ONE switch that drives every login module', () => {
     for (const [name, vals] of [['prod', base], ['staging', stg]] as const) {
       expect([0, 1]).toContain(vals.ktmbLoginReplicas);
-      for (const m of LOGIN_MODULES) expect({ name, m, r: vals[m].replicaCount }).toEqual({ name, m, r: vals.ktmbLoginReplicas });
+      for (const m of LOGIN_MODULES) {
+        if (name === 'staging' && m === 'poller') continue; // the next test
+        expect({ name, m, r: vals[m].replicaCount }).toEqual({ name, m, r: vals.ktmbLoginReplicas });
+      }
     }
     expect(read('gitops/nitrite/values/tin.yaml')).toMatch(/^ktmbLoginReplicas: &ktmbLogin [01]$/m);
     expect(read('gitops/nitrite-staging/values/tin.yaml')).toMatch(/^ktmbLoginReplicas: &ktmbLogin [01]$/m);
+  });
+
+  test("staging's tin-poller may run alone: it never logs in, and only with the test tools' own keys", () => {
+    if (stg.poller.replicaCount === stg.ktmbLoginReplicas) return;
+    expect(stg.poller.replicaCount).toBe(1);
+    expect(stg.poller.appSettings.poller.engine).toBe('pollee');
+    expect(stg.poller.appSettings.pool.key).toMatch(/^race:/);
+    expect(stg.poller.appSettings.ktmb.loginKey).toMatch(/^race:/);
+    expect(stg.reserver.appSettings.pool?.key ?? 'default').toBe('default');
   });
 
   test('never both envs on the current account: staging stays OFF until ktmb_prod.* is sealed', () => {
@@ -491,7 +521,7 @@ describe('rollout safety (both envs)', () => {
     expect(api.readinessProbe).toEqual({ successThreshold: 1 }); // everything else inherited from the base
     expect(api.livenessProbe).toEqual({ initialDelaySeconds: 5 }); // chart default; the startupProbe covers the boot
     expect(api.startupProbe).toBeUndefined(); // chart default (/health/live, 5 s x 36, 10 s timeout)
-    expect(api.rollingUpdate).toBeUndefined();
+    expect(api.rollingUpdate).toEqual({ maxSurge: 2, maxUnavailable: 0 }); // two pods: two new ones at once
   });
   test('argon chart: minReadySeconds, maxUnavailable 0, startupProbe, 5 s probe timeouts', () => {
     const v = Bun.YAML.parse(read('gitops/charts/argon/values.yaml')) as any;
@@ -506,8 +536,83 @@ describe('rollout safety (both envs)', () => {
     for (const env of ['gitops/nitrite', 'gitops/nitrite-staging']) {
       const o = Bun.YAML.parse(read(env + '/values/argon.yaml')) as any;
       expect(o.minReadySeconds).toBeUndefined(); // both envs take the chart default
-      expect(o.rollingUpdate).toBeUndefined();
+      if (env === 'gitops/nitrite') expect(o.rollingUpdate).toBeUndefined();
     }
+  });
+});
+
+describe('two pods or more (staging first, owner 2026-12-24)', () => {
+  const sv = (svc: string) => Bun.YAML.parse(read(`gitops/nitrite-staging/values/${svc}.yaml`)) as any;
+  const parts = { argon: sv('argon'), zinc: sv('zinc').api };
+  test('prod values do not change: one pod, no autoscaling, no spread (prod follows by its own PR)', () => {
+    for (const f of ['argon', 'zinc', 'lithium']) {
+      const t = read(`gitops/nitrite/values/${f}.yaml`);
+      expect(t).not.toMatch(/topologySpreadConstraints|podDisruptionBudget|enabled: true, minReplicas/);
+    }
+  });
+  test.each(['argon', 'zinc'] as const)('%s: HPA on CPU only, 2 to 4, hard spread by server, two new pods at once', (n) => {
+    const p = parts[n];
+    expect(p.autoscaling.enabled).toBe(true);
+    expect(p.autoscaling.minReplicas).toBeGreaterThanOrEqual(2);
+    // of what a pod ASKS for (0.1 and 0.2 CPU), far below its limit (1 and 2 CPU)
+    expect(p.autoscaling.targetCPUUtilizationPercentage).toBe({ argon: 250, zinc: 300 }[n]);
+    expect(p.autoscaling.targetMemoryUtilizationPercentage).toBeUndefined(); // memory is always ~80-110% used
+    const c = p.topologySpreadConstraints[0];
+    expect([c.maxSkew, c.topologyKey, c.whenUnsatisfiable, c.matchLabelKeys]).toEqual([1, 'kubernetes.io/hostname', 'DoNotSchedule', ['pod-template-hash']]);
+    // tainted servers our pods may not use count as empty ones: minDomains 2 + nodeTaintsPolicy Honor, else both pods could share one server
+    expect([c.minDomains, c.nodeTaintsPolicy]).toEqual([2, 'Honor']);
+    expect(p.rollingUpdate).toEqual({ maxSurge: 2, maxUnavailable: 0 });
+  });
+  test('argon: PDB, drain (grace > pre-stop sleep + 15 s), 65 s keep-alive, sticky ALB, fast health check', () => {
+    const a = parts.argon;
+    expect(a.podDisruptionBudget).toEqual({ enabled: true, maxUnavailable: 1 });
+    expect(a.terminationGracePeriodSeconds).toBeGreaterThanOrEqual(a.preStopSleepSeconds + 15);
+    expect(a.env.KEEP_ALIVE_TIMEOUT).toBe('65000');
+    const an = a.ingress.annotations;
+    expect(an['alb.ingress.kubernetes.io/target-group-attributes']).toContain('stickiness.enabled=true');
+    expect(an['alb.ingress.kubernetes.io/healthcheck-interval-seconds']).toBe('10');
+  });
+  test('zinc: PDB manifest in the staging data app, base drain stays (grace > pre-stop + 15 s)', () => {
+    const pdb = docs('gitops/nitrite-staging/data/zinc-api-pdb.yaml')[0];
+    expect([pdb.kind, pdb.spec.maxUnavailable, pdb.spec.selector.matchLabels['app.kubernetes.io/name']]).toEqual(['PodDisruptionBudget', 1, 'zinc-api']);
+    expect(read('gitops/nitrite-staging/data/kustomization.yaml')).toContain('zinc-api-pdb.yaml');
+    const base = Bun.YAML.parse(read('gitops/nitrite/values/zinc.yaml')).api;
+    expect(base.terminationGracePeriodSeconds).toBeGreaterThanOrEqual(base.preStopSleepSeconds + 15);
+  });
+  test('the three staging Ingress drop a dead server after ~20 s', () => {
+    for (const v of [parts.argon.ingress.annotations, parts.zinc.ingress.annotations, sv('lithium').ingress.annotations]) {
+      expect(v['alb.ingress.kubernetes.io/healthcheck-interval-seconds']).toBe('10');
+      expect(v['alb.ingress.kubernetes.io/healthcheck-timeout-seconds']).toBe('5');
+      expect(v['alb.ingress.kubernetes.io/unhealthy-threshold-count']).toBe('2');
+    }
+  });
+  test('tin and helium stay at one pod', () => {
+    for (const f of ['tin', 'helium']) expect(read(`gitops/nitrite-staging/values/${f}.yaml`)).not.toMatch(/topologySpreadConstraints|minReplicas|autoscaling:\s*\{?\s*enabled: true/);
+  });
+  test('lithium (needs chart v1.9.0): HPA 2-3 on CPU only, hard spread, PDB, drain, pool 10', () => {
+    const l = sv('lithium');
+    expect(l.autoscaling).toEqual({ enabled: true, minReplicas: 2, maxReplicas: 3, targetCPUUtilizationPercentage: 200 });
+    expect(l.topologySpreadConstraints[0]).toEqual({ maxSkew: 1, topologyKey: 'kubernetes.io/hostname', whenUnsatisfiable: 'DoNotSchedule', minDomains: 2, nodeTaintsPolicy: 'Honor', matchLabelKeys: ['pod-template-hash'] });
+    expect(l.podDisruptionBudget).toEqual({ enabled: true, maxUnavailable: 1 });
+    expect(l.terminationGracePeriodSeconds).toBeGreaterThanOrEqual(l.preStopSleepSeconds + 15);
+    expect(l.rollingUpdate).toEqual({ maxSurge: 2, maxUnavailable: 0 });
+    expect(l.app.databasePoolSize).toBe(10);
+    const rev = (env: string, f: string) => read(f).match(/path: gitops\/charts\/aldehyde-lithium\/(v[\d.]+)/)?.[1]; // the chart is a copy in this repo: the directory is the version
+    expect(rev('staging', 'gitops/clusters/raichu-emerald/staging/apps.yaml')).toBe('v1.9.0');
+    expect(rev('prod', 'gitops/clusters/raichu-emerald/nitrite.yaml')).toBe('v1.6.0'); // prod follows by its own PR
+  });
+  test('zinc (needs a zinc with MaxPoolSize): pool 30 per pod; zinc and Logto each stay under their OWN 200 connections', () => {
+    const pool = sv('zinc').appSettings.Database.MAIN.MaxPoolSize;
+    expect(pool).toBe(30);
+    const maxZinc = sv('zinc').api.autoscaling.maxReplicas + sv('zinc').api.rollingUpdate.maxSurge; // 4 + a rollout of 2
+    expect(maxZinc * pool + 10 /* quote service */).toBeLessThanOrEqual(200);
+    // Logto: up to 3 pools x pool size per pod, up to 5 pods (3 + a rollout of 2); a SEPARATE database, not added to zinc's
+    expect(3 * sv('lithium').app.databasePoolSize * (sv('lithium').autoscaling.maxReplicas + sv('lithium').rollingUpdate.maxSurge)).toBeLessThanOrEqual(200);
+  });
+  test('both databases of both environments: max_connections 200, set once in the shared file', () => {
+    const dbs = docs('gitops/nitrite/data/postgres.yaml').filter((d) => d.kind === 'Cluster');
+    expect(dbs.map((d) => [d.metadata.name, d.spec.postgresql.parameters.max_connections])).toEqual([['zinc-maindb', '200'], ['lithium-maindb', '200']]);
+    expect(read('gitops/nitrite-staging/data/kustomization.yaml')).not.toContain('max_connections:');
   });
 });
 
@@ -538,7 +643,7 @@ describe.skipIf(!R || !existsSync(join(R ?? '', 'staging')))('rendered envs', ()
         .filter((d: any) => d?.kind === 'Deployment' && ['zinc-api', 'nitrite-argon'].includes(d.metadata.name));
       expect(deps.map((d: any) => d.metadata.name).sort()).toEqual(['nitrite-argon', 'zinc-api']);
       for (const d of deps as any[]) {
-        expect({ env, n: d.metadata.name, s: d.spec.strategy.rollingUpdate }).toEqual({ env, n: d.metadata.name, s: { maxSurge: 1, maxUnavailable: 0 } });
+        expect({ env, n: d.metadata.name, s: d.spec.strategy.rollingUpdate }).toEqual({ env, n: d.metadata.name, s: { maxSurge: env === 'staging' ? 2 : 1, maxUnavailable: 0 } }); // staging runs 2+ pods: two new at once
         const c = d.spec.template.spec.containers[0];
         expect(c.readinessProbe.timeoutSeconds).toBeGreaterThanOrEqual(5);
         if (d.metadata.name === 'zinc-api') {
@@ -855,7 +960,7 @@ describe.skipIf(!R || !existsSync(join(R ?? '', 'staging')))('rendered envs', ()
     for (const env of ['prod', 'staging'] as const) expect({ env, live: zincFlags(env).allowLive.some(truthy) }).toEqual({ env, live: false });
   });
 
-  test('zinc email: ON over SES from noreply@snatcherseal.com in both envs (ES env agrees)', () => {
+  test('zinc email over SES from noreply@snatcherseal.com: ON in staging, OFF in prod for the production day (the ES env wins)', () => {
     const docs = (env: 'prod' | 'staging') => rendered(env).filter((r) => r.app.endsWith('-zinc.yaml')).flatMap((r) => docsOf(r.text));
     const es = (env: 'prod' | 'staging') => docs(env).find((d: any) => d?.kind === 'ExternalSecret' && d.metadata.name === 'zinc');
     const api = (env: 'prod' | 'staging') =>
@@ -864,7 +969,7 @@ describe.skipIf(!R || !existsSync(join(R ?? '', 'staging')))('rendered envs', ()
         .flatMap((d: any) => Object.values(d.data ?? {}).map((v) => Bun.YAML.parse(String(v)) as any))
         .filter((s: any) => s?.Notification);
     for (const env of ['prod', 'staging'] as const) {
-      expect({ env, on: es(env).spec.target.template.data.ATOMI_Notification__Enabled }).toEqual({ env, on: 'true' });
+      expect({ env, on: es(env).spec.target.template.data.ATOMI_Notification__Enabled }).toEqual({ env, on: env === 'prod' ? 'false' : 'true' });
       // zinc rejects every recipient when AllowAnyRecipient is false (empty allowlists)
       expect({ env, any: es(env).spec.target.template.data.ATOMI_Notification__AllowAnyRecipient }).toEqual({ env, any: 'true' });
     }
@@ -906,8 +1011,9 @@ describe.skipIf(!R || !existsSync(join(R ?? '', 'staging')))('rendered envs', ()
   });
 
   // Owner decisions: sign-up OPEN on prod (2026-12-17) and on staging (2026-12-19); argon
-  // auto-onboarding on in both (Terms are Logto's ManualRegistrationOnly checkbox).
-  test('sign-up: open in prod and staging; argon AUTO_ONBOARDING on in both', () => {
+  // auto-onboarding on in prod (Terms are Logto's ManualRegistrationOnly checkbox); OFF in staging since 2026-12-24: the owner
+  // asked that new customers see and tick the Terms and Privacy boxes at the first sign-in (argon's /register page), staging first.
+  test('sign-up: open in prod and staging; argon AUTO_ONBOARDING on in prod, off in staging (the boxes)', () => {
     const jobEnv = (env: 'prod' | 'staging', name: string) => {
       const job = rendered(env).filter((r) => r.app.endsWith('-lithium.yaml')).flatMap((r) => docsOf(r.text))
         .find((d: any) => d?.kind === 'Job' && d.metadata.name === 'lithium-provisioner');
@@ -918,7 +1024,7 @@ describe.skipIf(!R || !existsSync(join(R ?? '', 'staging')))('rendered envs', ()
       const dep = rendered(env).filter((r) => r.app.endsWith('-argon.yaml')).flatMap((r) => docsOf(r.text))
         .find((d: any) => d?.kind === 'Deployment');
       const v = dep.spec.template.spec.containers[0].env?.find((e: any) => e.name === 'AUTO_ONBOARDING')?.value;
-      expect({ env, AUTO_ONBOARDING: v }).toEqual({ env, AUTO_ONBOARDING: 'true' });
+      expect({ env, AUTO_ONBOARDING: v }).toEqual({ env, AUTO_ONBOARDING: env === 'prod' ? 'true' : 'false' });
     }
   });
 
@@ -948,13 +1054,12 @@ describe.skipIf(!R || !existsSync(join(R ?? '', 'staging')))('rendered envs', ()
   });
 
   // Logto fork image (RUNBOOK "Logto fork image"): both envs run the same commit build (owner prod batch 2026-12-21).
-  test('lithium image: both envs run the same sha-<commit> with 1.46.0 migrations', () => {
+  test('lithium image: one pinned sha-<commit> per env, with 1.46.0 migrations; staging has the standard loader first', () => {
     const images = (env: 'prod' | 'staging') => [...new Set(rendered(env).filter((r) => r.app.endsWith('-lithium.yaml'))
       .flatMap((r) => r.text.match(/ghcr\.io\/atomicloud\/aldehyde\.logto:[^\s"']+/g) ?? []))];
-    const st = images('staging');
-    expect(st.length).toBe(1);
-    expect(st[0]).toMatch(/^ghcr\.io\/atomicloud\/aldehyde\.logto:sha-[0-9a-f]{40}$/);
-    expect(images('prod')).toEqual(st);
+    // prod follows on production day: then both lists are equal again
+    expect(images('staging')).toEqual(['ghcr.io/atomicloud/aldehyde.logto:sha-c20b0043ae280662ff953872c206d732b7c6a558']);
+    expect(images('prod')).toEqual(['ghcr.io/atomicloud/aldehyde.logto:sha-bd9b30560a07688e655648ae7040abf8bfae535d']);
     for (const env of ['prod', 'staging'] as const) {
       const text = rendered(env).filter((r) => r.app.endsWith('-lithium.yaml')).map((r) => r.text).join('\n');
       expect({ env, alt: /db alt deploy 1\.46\.0"/.test(text) }).toEqual({ env, alt: true }); // migrations target upstream 1.46.0
@@ -1065,11 +1170,11 @@ describe.skipIf(!R || !existsSync(join(R ?? '', 'staging')))('rendered envs', ()
   test('Ingress hosts: staging only *.staging names, prod none of them', () => {
     const hosts = (env: 'prod' | 'staging') =>
       rendered(env).flatMap(({ text }) => docsOf(text).filter((d) => d.kind === 'Ingress').flatMap((d) => d.spec.rules.map((r: any) => r.host)));
-    expect(hosts('staging').sort()).toEqual(['api.staging.snatcherseal.com', 'auth.staging.snatcherseal.com', 'staging.snatcherseal.com']);
+    expect(hosts('staging').sort()).toEqual(['api.staging.snatcherseal.com', 'auth.staging.snatcherseal.com', 'backoffice.staging.snatcherseal.com', 'staging.snatcherseal.com']);
     expect(hosts('prod').some((h) => h.includes('staging'))).toBe(false);
   });
 
-  test('same objects in both envs, except: no backups and no www redirect in staging; the quote service staging-only', () => {
+  test('same objects in both envs, except: no www redirect in staging; the quote service and silicon (backoffice) staging-only', () => {
     const ids = (env: 'prod' | 'staging') =>
       new Set(
         rendered(env).flatMap(({ text }) =>
@@ -1080,29 +1185,38 @@ describe.skipIf(!R || !existsSync(join(R ?? '', 'staging')))('rendered envs', ()
       );
     const p = ids('prod');
     const s = ids('staging');
-    // helium-poller: the Rust poller, staging only
+    // helium-refunder: pays back bookings without a ticket; production waits for the owner's yes
     // quote: the internal quote service (its app, its read-only DB role password, its private model store and the
     // retrain CronJobs), staging only
+    // silicon: the backoffice (staff site) and its sign-in app Job + ConfigMap, staging only
     expect([...s].filter((x) => !p.has(x)).sort()).toEqual([
       'Cluster/quote-store',
+      'ConfigMap/helium-refunder-config',
+      'ConfigMap/lithium-silicon-app',
       'ConfigMap/quote-known-hosts',
+      'CronJob/helium-refunder',
       'CronJob/quote-retrain-nightly',
       'CronJob/quote-retrain-requests',
-      'Deployment/helium-poller',
+      'Deployment/nitrite-silicon',
       'Deployment/quote',
       'ExternalSecret/quote',
       'ExternalSecret/quote-deploy-key',
       'ExternalSecret/quote-maindb-role',
+      'ExternalSecret/silicon',
+      'HorizontalPodAutoscaler/lithium', // two pods or more: staging first
+      'HorizontalPodAutoscaler/nitrite-argon',
+      'HorizontalPodAutoscaler/zinc-api',
+      'Ingress/nitrite-silicon',
+      'Job/lithium-silicon-app',
       'Job/quote-db-grant',
-      'PodDisruptionBudget/helium-poller',
+      'PodDisruptionBudget/lithium',
+      'PodDisruptionBudget/nitrite-argon',
+      'PodDisruptionBudget/zinc-api',
+      'Service/nitrite-silicon',
       'Service/quote',
     ]);
     expect([...p].filter((x) => !s.has(x)).sort()).toEqual([
       'Ingress/nitrite-argon-redirect',
-      'ObjectStore/lithium-maindb',
-      'ObjectStore/zinc-maindb',
-      'ScheduledBackup/lithium-maindb-daily',
-      'ScheduledBackup/zinc-maindb-daily',
     ]);
   });
 
@@ -1114,8 +1228,8 @@ describe.skipIf(!R || !existsSync(join(R ?? '', 'staging')))('rendered envs', ()
           .flatMap(({ text }) => docsOf(text).filter((d) => ['Deployment', 'StatefulSet'].includes(d.kind)).map((d) => [d.metadata.name, d.spec.replicas])),
       );
     for (const [env, rel] of [['prod', 'gitops/nitrite/values/tin.yaml'], ['staging', 'gitops/nitrite-staging/values/tin.yaml']] as const) {
-      const sw = (Bun.YAML.parse(read(rel)) as any).ktmbLoginReplicas;
-      expect({ env, reps: reps(env) }).toEqual({ env, reps: { 'tin-cdc': 1, 'tin-enricher': sw, 'tin-loginer': sw, 'tin-poller': sw, 'tin-reserver': sw } });
+      const { ktmbLoginReplicas: sw, poller } = Bun.YAML.parse(read(rel)) as any;
+      expect({ env, reps: reps(env) }).toEqual({ env, reps: { 'tin-cdc': 1, 'tin-enricher': sw, 'tin-loginer': sw, 'tin-poller': poller.replicaCount, 'tin-reserver': sw } });
     }
   });
 
@@ -1127,6 +1241,26 @@ describe.skipIf(!R || !existsSync(join(R ?? '', 'staging')))('rendered envs', ()
         .sort();
     expect(names('staging')).toEqual(names('prod'));
     expect(names('staging').some((n) => n.includes('buyer'))).toBe(false);
+  });
+
+  // tin reads Secret 'tin' as its environment, and that beats every settings file: "payEnabled: false" in the values is worth
+  // nothing without this. A new key here is a new setting that no other check sees: add its name to the list on purpose.
+  test("staging can't pay by its Secret: Pay is off in Secret 'tin' too, only the known keys, no KTMB address", () => {
+    const KNOWN = [
+      'ATOMI_BUYER__CONTACTNUMBER', 'ATOMI_BUYER__PAYENABLED', 'ATOMI_CACHE__LIVE__PASSWORD', 'ATOMI_CACHE__MAIN__PASSWORD', 'ATOMI_CACHE__STATE__PASSWORD',
+      'ATOMI_CACHE__STREAM__PASSWORD', 'ATOMI_ENCRYPTOR__KEY', 'ATOMI_ENRICHER__EMAIL', 'ATOMI_ENRICHER__PASSWORD', 'ATOMI_KTMB__REQUESTSIGNATURE', 'ATOMI_POOL__LOGINS',
+      'NITRITE_AUTH__CLIENT_ID', 'NITRITE_AUTH__CLIENT_SECRET', 'NITRITE_AUTH__RESOURCE', 'NITRITE_AUTH__SCOPES', 'NITRITE_AUTH__TIMEOUT_SECONDS', 'NITRITE_AUTH__TOKEN_ENDPOINT',
+      'ktmbEmail', 'ktmbPassword', 'm2mId', 'm2mSecret',
+    ];
+    const secrets = docsOf(rendered('staging').find(({ app }) => app.endsWith('tin.yaml'))!.text).filter((d) => /Secret$/.test(d.kind));
+    expect(secrets.map((d) => `${d.kind}/${d.metadata.name} -> ${d.spec?.target?.name}`)).toEqual(['ExternalSecret/tin -> tin']);
+    const { data = [], dataFrom, target } = secrets[0].spec;
+    // boolean only, so a failing check never prints what is in there
+    expect({ payIsOff: target.template.data.ATOMI_BUYER__PAYENABLED === 'false' }).toEqual({ payIsOff: true });
+    // each key from one place, so nobody has to know which one wins
+    expect([...Object.keys(target.template.data), ...data.map((d: any) => d.secretKey)].sort()).toEqual([...KNOWN].sort());
+    expect({ dataFrom: !!dataFrom, templateFrom: !!target.template.templateFrom }).toEqual({ dataFrom: false, templateFrom: false });
+    expect({ namesKtmb: /ktmb\.com/i.test(JSON.stringify(secrets)) }).toEqual({ namesKtmb: false });
   });
 
   // Needs nitrite.zinc main to carry api.configChecksum (zinc chart PR merged first).
@@ -1371,13 +1505,13 @@ test('every rendered Application source uses only fields render-envs reproduces 
         expect({ env, app: a.metadata.name, unsupported: unsupportedSourceFields(s) }).toEqual({ env, app: a.metadata.name, unsupported: [] });
   expect(unsupportedSourceFields({ repoURL: 'x', helm: { valueFiles: [], valuesObject: { Guarantee: { Mode: 'Shadow' } } } })).toEqual(['helm.valuesObject']);
   expect(unsupportedSourceFields({ repoURL: 'x', helm: { parameters: [], values: '' }, kustomize: {} })).toEqual(['kustomize', 'helm.parameters', 'helm.values']);
-  expect(unsupportedSourceFields({ repoURL: 'https://github.com/AtomiCloud/nitrite.infra.git', targetRevision: 'v1.2.3', ref: 'values' })).toEqual(['targetRevision v1.2.3 (this repo must be main)']);
+  expect(unsupportedSourceFields({ repoURL: 'git@github.com:AtomiCloud/nitrite.infra.git', targetRevision: 'v1.2.3', ref: 'values' })).toEqual(['targetRevision v1.2.3 (this repo must be main)']);
   expect(unsupportedSourceFields({ repoURL: 'https://github.com/AtomiCloud/other.git', targetRevision: 'main', ref: 'values' })).toEqual(['ref values from another repo']);
-  expect(unsupportedSourceFields({ repoURL: 'https://github.com/AtomiCloud/nitrite.infra.git', targetRevision: 'main', ref: 'values' })).toEqual([]);
+  expect(unsupportedSourceFields({ repoURL: 'git@github.com:AtomiCloud/nitrite.infra.git', targetRevision: 'main', ref: 'values' })).toEqual([]);
   // Argo CD's per-app override files in this repo's source directories (the renderer refuses them in fetched charts too)
   for (const env of ['prod', 'staging'] as const)
     for (const a of appsOf(env))
-      for (const s of (a.spec.sources ?? [a.spec.source]).filter((s: any) => s.repoURL === 'https://github.com/AtomiCloud/nitrite.infra.git' && s.path))
+      for (const s of (a.spec.sources ?? [a.spec.source]).filter((s: any) => s.repoURL === 'git@github.com:AtomiCloud/nitrite.infra.git' && s.path))
         expect({ app: a.metadata.name, overrides: argocdSourceOverrides(join(root, s.path)) }).toEqual({ app: a.metadata.name, overrides: [] });
   const tmp = mkdtempSync(join(tmpdir(), 'argocd-src-'));
   writeFileSync(join(tmp, '.argocd-source-nitrite-zinc.yaml'), 'helm: {}\n');
@@ -1530,12 +1664,12 @@ describe.skipIf(!R || !existsSync(join(R ?? '', 'staging')))('rendered: quote se
   test('DB: a strictly read-only role on staging zinc-maindb; the URL uses that role on the -rw Service (one instance)', () => {
     const cluster = docsIn('staging', 'nitrite-staging-data').find((d) => d.kind === 'Cluster' && d.metadata.name === 'zinc-maindb');
     const roles = cluster.spec.managed.roles;
-    expect(roles).toHaveLength(1);
-    const r = roles[0];
+    expect(roles.map((x: any) => x.name)).toEqual(['quote_ro', 'monitoring_ro']); // the second one: the monitoring reader, single columns only (monitoring-database.test.ts)
+    const r = roles.find((x: any) => x.name === 'quote_ro');
     expect({ name: r.name, login: r.login, inRoles: r.inRoles, su: r.superuser, db: r.createdb, cr: r.createrole, rep: r.replication, rls: r.bypassrls, pw: r.passwordSecret })
       .toEqual({ name: 'quote_ro', login: true, inRoles: ['pg_read_all_data'], su: false, db: false, cr: false, rep: false, rls: false, pw: { name: 'quote-maindb-role' } });
     expect(r.connectionLimit).toBe(10); // service pool 4 x 2 (rolling update) + 2 retrain ticks
-    expect(cluster.spec.instances).toBe(1); // -ro has no endpoints with one instance; revisit the URL if a standby is added
+    expect(cluster.spec.instances).toBe(2); // two copies like prod; the URL stays on the -rw Service (the role is read-only anyway)
     const pdb = docsIn('prod', 'nitrite-data').find((d) => d.kind === 'Cluster' && d.metadata.name === 'zinc-maindb');
     expect(pdb.spec.managed).toBeUndefined();
     const roleEs = docsIn('staging', 'nitrite-staging-data').find((d) => d.kind === 'ExternalSecret' && d.metadata.name === 'quote-maindb-role');
@@ -1635,7 +1769,7 @@ describe.skipIf(!R || !existsSync(join(R ?? '', 'staging')))('rendered: quote se
         .flatMap((d) => Object.values(d.data ?? {}).map((v) => (Bun.YAML.parse(String(v)) as any)?.Logs?.Exporter?.Console?.Enabled))
         .filter((v) => v !== undefined);
     const res = (env: 'prod' | 'staging') => api(env).spec.template.spec.containers[0].resources;
-    expect(res('staging')).toEqual({ limits: { cpu: '2', memory: '1Gi' }, requests: { cpu: '200m', memory: '384Mi' } });
+    expect(res('staging')).toEqual({ limits: { cpu: '2', memory: '1Gi' }, requests: { cpu: '200m', memory: '512Mi' } });
     expect(res('prod')).toEqual({ limits: { cpu: '2', memory: '1Gi' }, requests: { cpu: '200m', memory: '384Mi' } });
     expect(consoleExporter('staging').length).toBeGreaterThan(0);
     expect(new Set(consoleExporter('staging'))).toEqual(new Set([false]));
@@ -1658,5 +1792,46 @@ describe('zinc thread-pool floor (both envs)', () => {
     // CLRConfig parses this DWORD as hex; a bare "32" would mean 50. Keep the 0x prefix explicit.
     expect(Number.parseInt(v, 16)).toBe(32);
     expect(ops().some((o) => o.path.endsWith('ForceMinWorkerThreads'))).toBe(false);
+  });
+});
+
+// Staging's databases are set up like prod's: two copies, WAL archive + daily backup, each env in its OWN bucket.
+describe.skipIf(!R || !existsSync(join(R ?? '', 'staging')))('staging databases = prod setup, own backup bucket', () => {
+  const PROD_BUCKET = 'snatcherseal-nitrite-raichu-backup';
+  const STAGING_BUCKET = 'snatcherseal-nitrite-raichu-staging-backup';
+  const all = (env: 'prod' | 'staging') => rendered(env).flatMap(({ text }) => docsOf(text));
+  const bucketsNamed = (env: 'prod' | 'staging', needle: string) =>
+    all(env).filter((d) => JSON.stringify(d).includes(needle)).map((d) => `${d.kind}/${d.metadata.name}`).sort();
+
+  test('both envs: two copies, WAL archiver plugin, a daily backup, a PDB left on; only the numbers differ', () => {
+    for (const env of ['prod', 'staging'] as const) {
+      for (const name of ['zinc-maindb', 'lithium-maindb']) {
+        const c = all(env).find((d) => d.kind === 'Cluster' && d.metadata.name === name);
+        expect([env, name, c.spec.instances, c.spec.primaryUpdateMethod, c.spec.enablePDB, c.spec.plugins?.[0]?.isWALArchiver]).toEqual([env, name, 2, 'switchover', undefined, true]);
+        expect(c.spec.inheritedMetadata.annotations?.['karpenter.sh/do-not-disrupt']).toBeUndefined();
+        expect(c.spec.plugins[0].parameters.barmanObjectName).toBe(name);
+        expect(all(env).some((d) => d.kind === 'ScheduledBackup' && d.spec.cluster.name === name)).toBe(true);
+        const os = all(env).find((d) => d.kind === 'ObjectStore' && d.metadata.name === name);
+        expect(os.spec.retentionPolicy).toBe(env === 'prod' ? '30d' : '3d');
+      }
+    }
+  });
+
+  test('the backup bucket of each env is its own: staging never names prod\'s bucket, prod never names staging\'s', () => {
+    const stores = (env: 'prod' | 'staging') => all(env).filter((d) => d.kind === 'ObjectStore').map((d) => d.spec.configuration.destinationPath);
+    expect(stores('prod')).toEqual([`s3://${PROD_BUCKET}/cnpg`, `s3://${PROD_BUCKET}/cnpg`]);
+    expect(stores('staging')).toEqual([`s3://${STAGING_BUCKET}/cnpg`, `s3://${STAGING_BUCKET}/cnpg`]);
+    // the whole staging render may not carry prod's bucket name as a bucket (the staging name only CONTAINS "-raichu-" + "staging-backup")
+    expect(bucketsNamed('staging', `${PROD_BUCKET}/`)).toEqual([]);
+    expect(bucketsNamed('staging', `s3://${PROD_BUCKET}`)).toEqual([]);
+    expect(bucketsNamed('prod', 'staging-backup')).toEqual([]);
+    // nothing sets a serverName that would point a cluster at another folder
+    for (const env of ['prod', 'staging'] as const) for (const d of all(env).filter((x) => x.kind === 'ObjectStore')) expect(d.spec.configuration.serverName).toBeUndefined();
+  });
+
+  test('quote-store stays one copy without backups', () => {
+    const s = all('staging').find((d) => d.kind === 'Cluster' && d.metadata.name === 'quote-store');
+    expect(s.spec.instances).toBe(1);
+    expect(s.spec.plugins).toBeUndefined();
   });
 });

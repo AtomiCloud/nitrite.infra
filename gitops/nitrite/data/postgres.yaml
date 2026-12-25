@@ -39,6 +39,12 @@ spec:
   # restart of minutes. Apps use zinc-maindb-rw, which follows the primary.
   primaryUpdateStrategy: unsupervised
   primaryUpdateMethod: switchover
+  # Two or more zinc pods (30 connections each) and Logto pods (10 per pool, up to 3 pools) can ask for more than Postgres' default
+  # 100: 200 for both databases, both environments. A change restarts the standby first, then switches over to it (writes stop
+  # ~5-30 s), then restarts the old primary.
+  postgresql:
+    parameters:
+      max_connections: "200"
   affinity:
     enablePodAntiAffinity: true
     topologyKey: kubernetes.io/hostname
@@ -115,6 +121,12 @@ spec:
   # restart of minutes. Apps use lithium-maindb-rw, which follows the primary.
   primaryUpdateStrategy: unsupervised
   primaryUpdateMethod: switchover
+  # Two or more zinc pods (30 connections each) and Logto pods (10 per pool, up to 3 pools) can ask for more than Postgres' default
+  # 100: 200 for both databases, both environments. A change restarts the standby first, then switches over to it (writes stop
+  # ~5-30 s), then restarts the old primary.
+  postgresql:
+    parameters:
+      max_connections: "200"
   affinity:
     enablePodAntiAffinity: true
     topologyKey: kubernetes.io/hostname

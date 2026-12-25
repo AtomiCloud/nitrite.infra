@@ -1,0 +1,333 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "definitions": {
+    "AppConfig": {
+      "properties": {
+        "landscape": {
+          "type": "string"
+        },
+        "module": {
+          "type": "string"
+        },
+        "platform": {
+          "type": "string"
+        },
+        "populator": {
+          "$ref": "#/definitions/PopulatorConfig"
+        },
+        "searcher": {
+          "$ref": "#/definitions/SearcherConfig"
+        },
+        "service": {
+          "type": "string"
+        },
+        "version": {
+          "type": "string"
+        },
+        "watcher": {
+          "$ref": "#/definitions/WatcherConfig"
+        }
+      },
+      "type": "object"
+    },
+    "AuthConfig": {
+      "properties": {
+        "logto": {
+          "$ref": "#/definitions/LogtoConfig"
+        }
+      },
+      "type": "object"
+    },
+    "ErrorPortalConfig": {
+      "properties": {
+        "url": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "ExporterConfig": {
+      "properties": {
+        "interval": {
+          "type": "number"
+        },
+        "otlp": {
+          "$ref": "#/definitions/OtlpConfig"
+        },
+        "use": {
+          "enum": ["console", "none", "otlp"],
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "ExporterConfig_1": {
+      "properties": {
+        "otlp": {
+          "$ref": "#/definitions/OtlpConfig_1"
+        },
+        "use": {
+          "enum": ["console", "none", "otlp"],
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "LoggingConfig": {
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "level": {
+          "type": "string"
+        },
+        "prettify": {
+          "type": "boolean"
+        },
+        "safe": {
+          "type": "boolean"
+        }
+      },
+      "type": "object"
+    },
+    "LogtoConfig": {
+      "properties": {
+        "clientId": {
+          "type": "string"
+        },
+        "clientSecret": {
+          "type": "string"
+        },
+        "resource": {
+          "type": "string"
+        },
+        "scopes": {
+          "type": "string"
+        },
+        "timeoutSeconds": {
+          "type": "number"
+        },
+        "tokenEndpoint": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "Map<string,KeyValueConfig>": {
+      "properties": {
+        "__@toStringTag@24": {
+          "type": "string"
+        },
+        "size": {
+          "type": "number"
+        }
+      },
+      "type": "object"
+    },
+    "Map<string,string>": {
+      "properties": {
+        "__@toStringTag@24": {
+          "type": "string"
+        },
+        "size": {
+          "type": "number"
+        }
+      },
+      "type": "object"
+    },
+    "MetricsConfig": {
+      "properties": {
+        "exporter": {
+          "$ref": "#/definitions/ExporterConfig"
+        }
+      },
+      "type": "object"
+    },
+    "OtelConfig": {
+      "properties": {
+        "logging": {
+          "$ref": "#/definitions/LoggingConfig"
+        },
+        "metrics": {
+          "$ref": "#/definitions/MetricsConfig"
+        },
+        "trace": {
+          "$ref": "#/definitions/TraceConfig"
+        }
+      },
+      "type": "object"
+    },
+    "OtlpConfig": {
+      "properties": {
+        "compression": {
+          "enum": ["gzip", "none"],
+          "type": "string"
+        },
+        "headers": {
+          "$ref": "#/definitions/Map<string,string>"
+        },
+        "timeout": {
+          "type": "number"
+        },
+        "url": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "OtlpConfig_1": {
+      "properties": {
+        "compression": {
+          "enum": ["gzip", "none"],
+          "type": "string"
+        },
+        "headers": {
+          "$ref": "#/definitions/Map<string,string>"
+        },
+        "timeout": {
+          "type": "number"
+        },
+        "url": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "PollType": {
+      "enum": ["held", "stateless"],
+      "type": "string"
+    },
+    "PopulatorConfig": {
+      "properties": {
+        "boostHours": {
+          "type": "number"
+        },
+        "delay": {
+          "type": "number"
+        },
+        "releases": {
+          "items": {
+            "$ref": "#/definitions/ScheduledRelease"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
+    "ScheduledRelease": {
+      "properties": {
+        "at": {
+          "type": "string"
+        },
+        "from": {
+          "type": "string"
+        },
+        "to": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "SearcherConfig": {
+      "properties": {
+        "apiUrl": {
+          "type": "string"
+        },
+        "appUrl": {
+          "type": "string"
+        },
+        "mode": {
+          "$ref": "#/definitions/SearcherMode"
+        },
+        "proxy": {
+          "type": "string"
+        },
+        "requestSignature": {
+          "type": "string"
+        },
+        "streams": {
+          "items": {
+            "$ref": "#/definitions/StreamConfig"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
+    "SearcherMode": {
+      "enum": ["mobile", "web"],
+      "type": "string"
+    },
+    "StreamConfig": {
+      "properties": {
+        "delay": {
+          "type": "number"
+        },
+        "mode": {
+          "$ref": "#/definitions/SearcherMode"
+        },
+        "proxy": {
+          "type": ["string", "boolean"]
+        },
+        "spoofIp": {
+          "type": "boolean"
+        },
+        "token": {
+          "type": "string"
+        },
+        "type": {
+          "$ref": "#/definitions/PollType"
+        }
+      },
+      "type": "object"
+    },
+    "TraceConfig": {
+      "properties": {
+        "exporter": {
+          "$ref": "#/definitions/ExporterConfig_1"
+        }
+      },
+      "type": "object"
+    },
+    "WatcherConfig": {
+      "properties": {
+        "delay": {
+          "type": "number"
+        }
+      },
+      "type": "object"
+    },
+    "ZincConfig": {
+      "properties": {
+        "domain": {
+          "type": "string"
+        },
+        "scheme": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    }
+  },
+  "properties": {
+    "app": {
+      "$ref": "#/definitions/AppConfig"
+    },
+    "auth": {
+      "$ref": "#/definitions/AuthConfig"
+    },
+    "errorPortal": {
+      "$ref": "#/definitions/ErrorPortalConfig"
+    },
+    "kv": {
+      "$ref": "#/definitions/Map<string,KeyValueConfig>"
+    },
+    "otel": {
+      "$ref": "#/definitions/OtelConfig"
+    },
+    "zinc": {
+      "$ref": "#/definitions/ZincConfig"
+    }
+  },
+  "type": "object"
+}

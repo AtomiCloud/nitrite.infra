@@ -1,0 +1,28 @@
+{{- /* dashboards/<name>.json = one dashboard. They are MADE by scripts/monitoring-dashboards.ts: change that file. */}}
+{{- if .Values.grafana.enabled }}
+apiVersion: grafana.integreatly.org/v1beta1
+kind: GrafanaFolder
+metadata:
+  name: snatcherseal
+  namespace: {{ .Release.Namespace }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "6"
+spec:
+  instanceSelector: { matchLabels: { grafana: snatcherseal } }
+  title: SnatcherSeal
+  uid: snatcherseal
+{{- range $path, $_ := .Files.Glob "dashboards/*.json" }}
+---
+apiVersion: grafana.integreatly.org/v1beta1
+kind: GrafanaDashboard
+metadata:
+  name: {{ base $path | trimSuffix ".json" }}
+  namespace: {{ $.Release.Namespace }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "6"
+spec:
+  instanceSelector: { matchLabels: { grafana: snatcherseal } }
+  folderRef: snatcherseal
+  json: {{ $.Files.Get $path | quote }}
+{{- end }}
+{{- end }}

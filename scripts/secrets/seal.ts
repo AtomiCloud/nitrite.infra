@@ -2,7 +2,7 @@
 // stdout or disk in plaintext.
 //
 //   env mode (default): every schema key <ns>.<key> whose fy name
-//   SNATCHERSEAL_<NS>_<KEY> (primordial_obs: PRIMORDIAL_OBS_<KEY>) is set in the environment is merged in:
+//   SNATCHERSEAL_<NS>_<KEY> is set in the environment is merged in:
 //     fy secret use -w SNATCHERSEAL_KTMB_EMAIL ... -- bun scripts/secrets/seal.ts
 //   (scripts/secrets/import does this for every fy secret that exists.)
 //
@@ -57,7 +57,7 @@ export function sealDec(dir: string = defaultSecretsDir): string[] {
 if (import.meta.main) {
   const set = process.argv.includes('--dec') ? sealDec() : seal(process.env);
   if (set.length === 0) {
-    console.error('nothing to seal: no SNATCHERSEAL_* / PRIMORDIAL_OBS_* secret from the schema is in the environment');
+    console.error('nothing to seal: no SNATCHERSEAL_* secret from the schema is in the environment');
     process.exit(1);
   }
   // Key NAMES only.

@@ -1,5 +1,5 @@
 // Spot nodes (gitops/platform/nodes/spot.yaml): cheap, and AWS may take them back.
-// Prod must never land there; only staging may.
+// Prod must never land there by accident; only staging and the watchers may.
 import { describe, expect, test } from 'bun:test';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -35,17 +35,28 @@ describe('spot pool', () => {
     expect(pool.spec.template.spec.nodeClassRef.name).toBe('nitrite');
   });
 
-  test('temporary hold: on-demand nodes are not merged, but updates and repair still run', () => {
+  test('the hold stays: on-demand nodes are not merged by themselves, but updates and repair still run', () => {
     expect(onDemand.spec.disruption.budgets).toEqual([{ nodes: '1' }, { nodes: '0', reasons: ['Underutilized'] }]);
   });
 
-  test('only staging and dev are sent to spot, and a broken policy never blocks pods', () => {
+  test('staging and dev are forced to spot, prod\'s watcher Jobs only prefer it, nobody else', () => {
     const bindings = spot.filter((d) => d.kind === 'MutatingAdmissionPolicyBinding');
     expect(bindings.map((b) => [b.metadata.name, b.spec.policyName, b.spec.matchResources])).toEqual([
       ['staging-on-spot', 'force-spot', { namespaceSelector: { matchLabels: { 'kubernetes.io/metadata.name': 'nitrite-staging' } } }],
       ['dev-on-spot', 'force-spot', { namespaceSelector: { matchLabels: { 'kubernetes.io/metadata.name': 'nitrite-dev' } } }],
+      ['prefer-spot-prod-watchers', 'prefer-spot', {
+        namespaceSelector: { matchLabels: { 'kubernetes.io/metadata.name': 'nitrite' } },
+        objectSelector: { matchLabels: { 'atomi.cloud/service': 'helium', 'atomi.cloud/module': 'pollee' } },
+      }],
     ]);
-    expect(get('MutatingAdmissionPolicy', 'force-spot').spec.failurePolicy).toBe('Ignore');
+  });
+
+  test('a broken policy never blocks pods, and watchers never push others out', () => {
+    for (const p of ['force-spot', 'prefer-spot']) expect(get('MutatingAdmissionPolicy', p).spec.failurePolicy).toBe('Ignore');
+    const pc = get('PriorityClass', 'interruptible');
+    expect([pc.value < 0, pc.preemptionPolicy, pc.globalDefault]).toEqual([true, 'Never', false]);
+    const patch = get('MutatingAdmissionPolicy', 'prefer-spot').spec.mutations[0].jsonPatch.expression;
+    expect(patch).toContain(`path: "/spec/priority", value: ${pc.value}`); // the API refuses a pod where the two differ
   });
 });
 
@@ -55,7 +66,10 @@ test('the guard refuses prod pods that tolerate spot', () => {
   expect(p.spec.matchConstraints.resourceRules[0].operations).toEqual(['CREATE', 'UPDATE']);
   expect(p.spec.failurePolicy).toBe('Ignore');
   expect([b.spec.policyName, b.spec.validationActions]).toEqual(['no-spot-in-prod', ['Deny']]);
-  expect(b.spec.matchResources).toEqual({ namespaceSelector: { matchLabels: { 'kubernetes.io/metadata.name': 'nitrite' } } });
+  expect(b.spec.matchResources).toEqual({ namespaceSelector: { matchLabels: { 'kubernetes.io/metadata.name': 'nitrite' } } }); // all of prod
+  // the only exemption: the full watcher identity, not one label
+  expect(p.spec.matchConditions.map((c: any) => c.name)).toEqual(['not-a-watcher']);
+  for (const part of ["atomi.cloud/service'].orValue('') == 'helium'", "atomi.cloud/module'].orValue('') == 'pollee'", "o.kind == 'Job'"]) expect(p.spec.matchConditions[0].expression).toContain(part);
 });
 
 const rendered = process.env.RENDER_DIR && join(process.env.RENDER_DIR, 'prod');
@@ -71,6 +85,12 @@ describe.if(Boolean(rendered && existsSync(rendered)))('rendered prod', () => {
       });
     }
     expect(seen).toBeGreaterThan(50);
+  });
+  test('nothing in prod that makes pods wears the watcher label (only tin\'s poller makes those Jobs)', () => {
+    for (const d of docs().filter((x) => x.kind !== 'ConfigMap')) // helium-pollee-config has it, harmless
+      walk(d, (k, v) => {
+        if (k === 'labels') expect({ doc: d.metadata?.name, watcher: v?.['atomi.cloud/module'] === 'pollee' }).toEqual({ doc: d.metadata?.name, watcher: false });
+      });
   });
 });
 
@@ -96,7 +116,21 @@ test('the policy logic is the one that was tried on a real API server', () => {
     ]`)],
   ]);
   const guard = get('ValidatingAdmissionPolicy', 'no-spot-in-prod').spec;
-  expect(Object.keys(guard).sort()).toEqual(['failurePolicy', 'matchConstraints', 'validations']); // no matchConditions
+  expect(guard.matchConditions.map((c: any) => [c.name, flat(c.expression)])).toEqual([
+    ['not-a-watcher', `!(has(object.metadata.labels) && object.metadata.labels[?'atomi.cloud/service'].orValue('') == 'helium' && object.metadata.labels[?'atomi.cloud/module'].orValue('') == 'pollee' && has(object.metadata.ownerReferences) && object.metadata.ownerReferences.exists(o, o.kind == 'Job' && o.apiVersion == 'batch/v1'))`],
+  ]);
+  const prefer = get('MutatingAdmissionPolicy', 'prefer-spot').spec;
+  expect(prefer.matchConstraints).toEqual(pods(['CREATE']));
+  expect(prefer.matchConditions.map((c: any) => [c.name, flat(c.expression)])).toEqual([
+    ['no-priority-class', `!has(object.spec.priorityClassName) || object.spec.priorityClassName == ''`],
+  ]);
+  expect(prefer.variables.map((v: any) => [v.name, flat(v.expression)])).toEqual([
+    ['toleration', `{"key": "durian.cloud/spot", "operator": "Equal", "value": "true", "effect": "NoSchedule"}`],
+    ['term', `{"weight": dyn(100), "preference": dyn({"matchExpressions": [{"key": dyn("karpenter.sh/capacity-type"), "operator": dyn("In"), "values": dyn(["spot"])}]})}`],
+  ]);
+  expect(prefer.mutations.map((m: any) => flat(m.jsonPatch.expression))).toEqual([
+    `[ has(object.spec.tolerations) ? JSONPatch{op: "add", path: "/spec/tolerations/-", value: variables.toleration} : JSONPatch{op: "add", path: "/spec/tolerations", value: [variables.toleration]}, !has(object.spec.affinity) ? JSONPatch{op: "add", path: "/spec/affinity", value: {"nodeAffinity": {"preferredDuringSchedulingIgnoredDuringExecution": [variables.term]}}} : !has(object.spec.affinity.nodeAffinity) ? JSONPatch{op: "add", path: "/spec/affinity/nodeAffinity", value: {"preferredDuringSchedulingIgnoredDuringExecution": [variables.term]}} : !has(object.spec.affinity.nodeAffinity.preferredDuringSchedulingIgnoredDuringExecution) ? JSONPatch{op: "add", path: "/spec/affinity/nodeAffinity/preferredDuringSchedulingIgnoredDuringExecution", value: [variables.term]} : JSONPatch{op: "add", path: "/spec/affinity/nodeAffinity/preferredDuringSchedulingIgnoredDuringExecution/-", value: variables.term}, JSONPatch{op: "add", path: "/spec/priorityClassName", value: "interruptible"}, JSONPatch{op: "add", path: "/spec/priority", value: -100}, JSONPatch{op: "add", path: "/spec/preemptionPolicy", value: "Never"} ]`,
+  ]);
   expect(guard.matchConstraints).toEqual(pods(['CREATE', 'UPDATE']));
   expect(guard.validations.map((v: any) => flat(v.expression))).toEqual([
     "!has(object.spec.tolerations) || !object.spec.tolerations.exists(t, !has(t.key) || t.key == '' || t.key == 'durian.cloud/spot')",
@@ -104,13 +138,13 @@ test('the policy logic is the one that was tried on a real API server', () => {
 });
 
 const envDir = (env: string) => process.env.RENDER_DIR && join(process.env.RENDER_DIR, env);
-test.if(['staging', 'prod'].every((e) => envDir(e) && existsSync(envDir(e)!)))('only staging\'s zinc and sign-in databases ask Karpenter to stay put (one instance: every move cuts it)', () => {
+test.if(['staging', 'prod'].every((e) => envDir(e) && existsSync(envDir(e)!)))('no database asks Karpenter to stay put: both envs have two copies and switch over', () => {
   const holders = (env: string) =>
     readdirSync(envDir(env)!)
       .flatMap((f) => docsOf(readFileSync(join(envDir(env)!, f), 'utf8')))
       .filter((d) => d.kind === 'Cluster' && d.spec.inheritedMetadata?.annotations?.['karpenter.sh/do-not-disrupt'] === 'true')
       .map((d) => d.metadata.name)
       .sort();
-  expect(holders('staging')).toEqual(['lithium-maindb', 'zinc-maindb']);
-  expect(holders('prod')).toEqual([]); // prod has a standby and switches over instead
+  expect(holders('staging')).toEqual([]); // two copies since the staging databases became like prod
+  expect(holders('prod')).toEqual([]); // the standby takes over
 });

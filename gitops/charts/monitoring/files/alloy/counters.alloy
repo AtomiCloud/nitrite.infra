@@ -1,0 +1,514 @@
+// COUNTERS made from log lines that tin, helium and zinc-api write today. Names as in the monitoring plan.
+// - one line = one block; the block first forgets all labels but `namespace`, then adds only what it names. Never an
+//   id, never a text from KTMB.
+// - the exact text of the line is the contract with tin / helium: gitops/monitoring-alloy.test.ts has one sample each.
+// - redact.alloy has written the JSON anew: no spaces, so `"msg":"..."` matches exactly.
+// One line, ONE of the blocks below: a block keeps only its own labels, so a later block no longer sees `service`.
+loki.process "counters" {
+	forward_to = []
+
+	// ------------------------------------------------------------ polling (helium-poller: both kinds of watcher)
+	stage.match {
+		selector = `{service="helium"} |= "\"msg\":\"multi-watch stream summary\""`
+
+		stage.label_keep {
+			values = ["namespace"]
+		}
+
+		stage.json {
+			expressions = {date = "", polls = "", fails = ""}
+		}
+
+		stage.template {
+			source   = "watched"
+			template = "1"
+		}
+
+		stage.metrics {
+			metric.counter {
+				name              = "polls_failed_total"
+				prefix            = "snatcherseal_"
+				description       = "Polls of KTMB that failed"
+				source            = "fails"
+				action            = "add"
+				max_idle_duration = "24h"
+			}
+		}
+
+		stage.labels {
+			values = {date = ""}
+		}
+
+		stage.metrics {
+			metric.counter {
+				name              = "polls_total"
+				prefix            = "snatcherseal_"
+				description       = "Polls of KTMB that worked, per travel date"
+				source            = "polls"
+				action            = "add"
+				max_idle_duration = "24h"
+			}
+
+			// Each date tells of itself every 2 minutes; one that is silent for 5 is not watched any more. The sum over
+			// `date` is how many dates are watched, however many helium-pollers share them.
+			metric.gauge {
+				name              = "dates_watched"
+				prefix            = "snatcherseal_"
+				description       = "1 for each travel date that is being watched"
+				source            = "watched"
+				action            = "set"
+				max_idle_duration = "5m"
+			}
+		}
+	}
+
+	// answerMs = [middle, slowest tenth, slowest] of the last 2 minutes; [0,0,0] = KTMB gave no answer at all
+	stage.match {
+		selector = `{service="helium"} |= "\"msg\":\"multi-watch total summary\"" |= "\"answerMs\":[" !~ "\"answerMs\":\\[0(\\.0)?,"`
+
+		stage.label_keep {
+			values = ["namespace"]
+		}
+
+		stage.json {
+			expressions = {middle = "answerMs[0]", slowest_tenth = "answerMs[1]"}
+		}
+
+		stage.metrics {
+			metric.gauge {
+				name              = "ktmb_answer_middle_ms"
+				prefix            = "snatcherseal_"
+				description       = "How long KTMB took for a poll: the middle one"
+				source            = "middle"
+				action            = "set"
+				max_idle_duration = "5m"
+			}
+
+			metric.gauge {
+				name              = "ktmb_answer_slowest_tenth_ms"
+				prefix            = "snatcherseal_"
+				description       = "How long KTMB took for a poll: nine of ten were faster"
+				source            = "slowest_tenth"
+				action            = "set"
+				max_idle_duration = "5m"
+			}
+		}
+	}
+
+	stage.match {
+		selector = `{service="helium"} |= "\"msg\":\"KTMB refused a call\""`
+
+		stage.label_keep {
+			values = ["namespace"]
+		}
+
+		stage.json {
+			expressions = {status = ""}
+		}
+
+		stage.labels {
+			values = {status = ""}
+		}
+
+		stage.metrics {
+			metric.counter {
+				name              = "ktmb_refused_total"
+				prefix            = "snatcherseal_"
+				description       = "Calls KTMB refused, per HTTP status"
+				source            = "status"
+				action            = "inc"
+				max_idle_duration = "24h"
+			}
+		}
+	}
+
+	stage.match {
+		selector = `{service="helium"} |= "\"msg\":\"Successfully updated Zinc API on new schedules\""`
+
+		stage.label_keep {
+			values = ["namespace"]
+		}
+
+		stage.json {
+			expressions = {released = ""}
+		}
+
+		stage.metrics {
+			metric.counter {
+				name              = "new_days_found_total"
+				prefix            = "snatcherseal_"
+				description       = "New days KTMB opened"
+				source            = "released"
+				action            = "add"
+				max_idle_duration = "24h"
+			}
+		}
+	}
+
+	// ------------------------------------------------------------ reserving (tin-reserver)
+	stage.match { // only a number that went UP: "Delta":3, not -3 and not 0
+		selector = `{service="tin"} |= "\"message\":\"Diff received\"" |~ "\"Delta\":[1-9]"`
+
+		stage.label_keep {
+			values = ["namespace"]
+		}
+
+		stage.json {
+			expressions = {seats = "diff.Delta.Delta"}
+		}
+
+		stage.metrics {
+			metric.counter {
+				name              = "seats_seen_total"
+				prefix            = "snatcherseal_"
+				description       = "Free seats that appeared"
+				source            = "seats"
+				action            = "add"
+				max_idle_duration = "24h"
+			}
+		}
+	}
+
+	stage.match {
+		selector = `{service="tin"} |= "\"message\":\"Successfully booked\""`
+
+		stage.label_keep {
+			values = ["namespace"]
+		}
+
+		stage.metrics {
+			metric.counter {
+				name              = "seats_held_total"
+				prefix            = "snatcherseal_"
+				description       = "Seats we got (held at KTMB)"
+				match_all         = true
+				action            = "inc"
+				max_idle_duration = "24h"
+			}
+		}
+
+		// Both are only there when a free seat started the try. The true age of the seat lies between them: a rival can
+		// take the first seat, and we get a newer one.
+		stage.match {
+			selector = `{namespace=~".+"} |= "\"sinceSeenMs\":"`
+
+			stage.json {
+				expressions = {ms = "sinceSeenMs"}
+			}
+
+			stage.template {
+				source   = "seconds"
+				template = "{{ divf .ms 1000 }}"
+			}
+
+			stage.metrics {
+				metric.histogram {
+					name              = "seen_to_held_seconds"
+					prefix            = "snatcherseal_"
+					description       = "From the first time tin-reserver heard of free seats until the seat is held"
+					source            = "seconds"
+					buckets           = [0.25, 0.5, 0.75, 1, 1.5, 2, 3, 5, 10, 30]
+					max_idle_duration = "24h"
+				}
+			}
+		}
+
+		stage.match {
+			selector = `{namespace=~".+"} |= "\"sinceRiseMs\":"`
+
+			stage.json {
+				expressions = {ms = "sinceRiseMs"}
+			}
+
+			stage.template {
+				source   = "seconds"
+				template = "{{ divf .ms 1000 }}"
+			}
+
+			stage.metrics {
+				metric.histogram {
+					name              = "rise_to_held_seconds"
+					prefix            = "snatcherseal_"
+					description       = "From the last time the free seats went up until the seat is held"
+					source            = "seconds"
+					buckets           = [0.25, 0.5, 0.75, 1, 1.5, 2, 3, 5, 10, 30]
+					max_idle_duration = "24h"
+				}
+			}
+		}
+	}
+
+	// A failed try writes this line two or three times. Counted is the one with the train and without the number of
+	// the call. tin writes KTMB's words only as a fingerprint: 719d90ca is "Not enough seat for onward trip." =
+	// somebody else was faster. Every other answer of KTMB is `refused`.
+	stage.match {
+		selector = `{service="tin"} |= "\"message\":\"Failed to reserve\"" |= "\"dir\":" != "\"call\":" != "\"attempt\":"`
+
+		stage.label_keep {
+			values = ["namespace"]
+		}
+
+		stage.json {
+			expressions = {error = "", errors = ""}
+		}
+
+		stage.template {
+			source   = "why"
+			template = `{{ $e := printf "%v %v" .error .errors }}{{ if contains "sha256=719d90ca" $e }}taken{{ else if contains "status code 429" $e }}too_many_calls{{ else if contains "status code 5" $e }}ktmb_down{{ else if or (contains "status code" $e) (contains "sha256=" $e) }}refused{{ else }}network{{ end }}`
+		}
+
+		stage.labels {
+			values = {why = ""}
+		}
+
+		stage.metrics {
+			metric.counter {
+				name              = "seats_not_held_total"
+				prefix            = "snatcherseal_"
+				description       = "Tries for a seat that failed, and why"
+				match_all         = true
+				action            = "inc"
+				max_idle_duration = "24h"
+			}
+		}
+	}
+
+	stage.match {
+		selector = `{service="tin"} |~ "\"message\":\"(Held seat released \\(KTMB confirmed\\)|Seat not needed, given back at once)\""`
+
+		stage.label_keep {
+			values = ["namespace"]
+		}
+
+		stage.metrics {
+			metric.counter {
+				name              = "seats_given_back_total"
+				prefix            = "snatcherseal_"
+				description       = "Seats given back to KTMB"
+				match_all         = true
+				action            = "inc"
+				max_idle_duration = "24h"
+			}
+		}
+	}
+
+	// ------------------------------------------------------------ buying (tin-buyer)
+	stage.match {
+		selector = `{service="tin"} |= "\"message\":\"Buy finished\"" |= "\"durationMs\":"`
+
+		stage.label_keep {
+			values = ["namespace"]
+		}
+
+		stage.json {
+			expressions = {ms = "durationMs"}
+		}
+
+		stage.template {
+			source   = "seconds"
+			template = "{{ divf .ms 1000 }}"
+		}
+
+		stage.metrics {
+			metric.histogram {
+				name              = "buy_seconds"
+				prefix            = "snatcherseal_"
+				description       = "How long buying a ticket takes"
+				source            = "seconds"
+				buckets           = [1, 2, 3, 5, 7, 10, 15, 20, 30, 60, 120]
+				max_idle_duration = "24h"
+			}
+		}
+	}
+
+	stage.match {
+		selector = `{service="tin"} |= "\"message\":\"Seat age at pop\""`
+
+		stage.label_keep {
+			values = ["namespace"]
+		}
+
+		stage.json {
+			expressions = {seatAgeSeconds = ""}
+		}
+
+		stage.metrics {
+			metric.histogram {
+				name              = "seat_age_at_buy_seconds"
+				prefix            = "snatcherseal_"
+				description       = "How old the held seat is when tin-buyer takes it"
+				source            = "seatAgeSeconds"
+				buckets           = [0.5, 1, 2, 5, 10, 20, 30, 60, 120, 300]
+				max_idle_duration = "24h"
+			}
+		}
+	}
+
+	stage.match {
+		selector = `{service="tin"} |~ "\"message\":\"(Successfully purchased Ticket|Transient buy failure|Duplicate-passenger conflict|Purchase captured but ticket retrieval failed|Failure before payment|Payment outcome uncertain, parking|Failed to report completed ticket to zinc|failed to buy\")"`
+
+		stage.label_keep {
+			values = ["namespace"]
+		}
+
+		stage.json {
+			expressions = {message = ""}
+		}
+
+		// bought = the ticket exists. The other lines come in place of it, only `ticket_missing` and `not_reported`
+		// can follow it: ticket bought, but the file or the word to zinc-api is missing.
+		stage.template {
+			source   = "result"
+			template = `{{ if hasPrefix "Successfully" .message }}bought{{ else if hasPrefix "Transient" .message }}sent_back{{ else if hasPrefix "Duplicate" .message }}duplicate_passenger{{ else if hasPrefix "Purchase" .message }}ticket_missing{{ else if hasPrefix "Failure" .message }}failed_before_payment{{ else if hasPrefix "Payment" .message }}payment_unclear{{ else if hasPrefix "Failed" .message }}not_reported{{ else }}failed{{ end }}`
+		}
+
+		stage.labels {
+			values = {result = ""}
+		}
+
+		stage.metrics {
+			metric.counter {
+				name              = "buy_result_total"
+				prefix            = "snatcherseal_"
+				description       = "How each purchase ended"
+				match_all         = true
+				action            = "inc"
+				max_idle_duration = "24h"
+			}
+		}
+	}
+
+	stage.match {
+		selector = `{service="tin"} |= "\"message\":\"KTMB wallet is low: holding bookings"`
+
+		stage.label_keep {
+			values = ["namespace"]
+		}
+
+		stage.metrics {
+			metric.counter {
+				name              = "ktmb_wallet_low"
+				prefix            = "snatcherseal_"
+				description       = "Times KTMB refused to pay from the wallet"
+				match_all         = true
+				action            = "inc"
+				max_idle_duration = "24h"
+			}
+		}
+	}
+
+	// ------------------------------------------------------------ KTMB login (without the account: tin does not say it yet)
+	// `account` is tin's short name of the account, never its e-mail. A line of an older tin has no result and no account.
+	stage.match {
+		selector = `{service="tin"} |~ "\"message\":\"(KTMB login\"|KTMB login failed: |KTMB refused the login\"|KTMB SESSION LOST|Ended the new KTMB session again)"`
+
+		stage.label_keep {
+			values = ["namespace"]
+		}
+
+		stage.json {
+			expressions = {message = "", result = "", account = ""}
+		}
+
+		stage.template {
+			source   = "result"
+			template = `{{ if .result }}{{ .result }}{{ else if hasPrefix "KTMB SESSION" .message }}lost{{ else }}refused{{ end }}`
+		}
+
+		stage.labels {
+			values = {result = "", account = ""}
+		}
+
+		stage.metrics {
+			metric.counter {
+				name              = "ktmb_login"
+				prefix            = "snatcherseal_"
+				description       = "Logins at KTMB and how they ended, per account"
+				match_all         = true
+				action            = "inc"
+				max_idle_duration = "24h"
+			}
+		}
+	}
+
+	// ------------------------------------------------------------ the money in KTMB's wallets
+	// tin-buyer reads it after a purchase, never in between. The limit is not in git: it comes from the
+	// Secret `alarms` and is written next to the number, so that the alarm can compare the two.
+	stage.match {
+		selector = `{service="tin"} |~ "\"account\":\".*\"walletBalance\":[0-9]"`
+
+		stage.label_keep {
+			values = ["namespace"]
+		}
+
+		stage.json {
+			expressions = {walletBalance = "", account = ""}
+		}
+
+		stage.template {
+			source   = "read"
+			template = "{{ now | unixEpoch }}"
+		}
+
+		stage.template {
+			source   = "limit"
+			template = coalesce(sys.env("KTMB_WALLET_LIMIT"), "none")
+		}
+
+		stage.metrics {
+			metric.gauge {
+				name              = "ktmb_wallet_limit_ringgit"
+				prefix            = "snatcherseal_"
+				description       = "Under this a wallet counts as low"
+				source            = "limit"
+				action            = "set"
+				max_idle_duration = "168h"
+			}
+		}
+
+		stage.labels {
+			values = {account = ""}
+		}
+
+		stage.metrics {
+			metric.gauge {
+				name              = "ktmb_wallet_ringgit"
+				prefix            = "snatcherseal_"
+				description       = "Money in the wallet when tin-buyer read it last"
+				source            = "walletBalance"
+				action            = "set"
+				max_idle_duration = "168h"
+			}
+
+			metric.gauge {
+				name              = "ktmb_wallet_read_seconds"
+				prefix            = "snatcherseal_"
+				description       = "When it was read (unix time)"
+				source            = "read"
+				action            = "set"
+				max_idle_duration = "168h"
+			}
+		}
+	}
+
+
+	// ------------------------------------------------------------ messages of Airwallex that failed on our side (zinc-api)
+	stage.match {
+		selector = `{service="zinc"} |~ "POST \\S*/webhook 5[0-9][0-9] [0-9]+ms|Could not record Airwallex refund progress|carries no captured amount; not crediting"`
+
+		stage.label_keep {
+			values = ["namespace"]
+		}
+
+		stage.metrics {
+			metric.counter {
+				name              = "payment_message_failed_total"
+				prefix            = "snatcherseal_"
+				description       = "Messages from Airwallex that failed on our side"
+				match_all         = true
+				action            = "inc"
+				max_idle_duration = "24h"
+			}
+		}
+	}
+}

@@ -10,6 +10,23 @@ image:
   tag: ""
   pullPolicy: IfNotPresent
 replicaCount: 1
+# Autoscaling (HPA v2, CPU only: the memory request is always ~80-110% used, so a memory target would pin the count at
+# the maximum). Off = the fixed replicaCount above. On = the HPA owns the count and the Deployment leaves replicas out.
+autoscaling:
+  enabled: false
+  minReplicas: 2
+  maxReplicas: 4
+  targetCPUUtilizationPercentage: 80
+# One pod per server etc.: Kubernetes topologySpreadConstraints. A rule without labelSelector counts this Deployment's own pods.
+# e.g. [{maxSkew: 1, topologyKey: kubernetes.io/hostname, whenUnsatisfiable: DoNotSchedule, matchLabelKeys: [pod-template-hash]}]
+topologySpreadConstraints: []
+# A drain or a server upgrade may not take more than maxUnavailable pods at once.
+podDisruptionBudget:
+  enabled: false
+  maxUnavailable: 1
+# Drain: the pod stays in service this long before SIGTERM (0 = off). The grace period INCLUDES it.
+preStopSleepSeconds: 0
+terminationGracePeriodSeconds: 30
 # Rollout safety: never fewer ready pods than desired, and the old pod stays until the new one has been
 # Ready for minReadySeconds (2026-12-21: a zinc rollout left zero ready endpoints; argon showed "fetch failed").
 minReadySeconds: 30

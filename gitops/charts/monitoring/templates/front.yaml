@@ -1,0 +1,121 @@
+{{- if .Values.grafana.enabled }}
+# The door in front of Grafana, the only way in from the internet: shared load balancer -> this small nginx -> Grafana.
+# It limits requests per address, closes the paths nobody needs from outside, and takes away every header that Grafana could
+# take for a login (files/front/nginx.tpl.conf). Who may enter is decided by Grafana, with our own sign-in.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: grafana-front
+  namespace: {{ .Release.Namespace }}
+  labels: {{- include "monitoring.labels" "grafana-front" | nindent 4 }}
+data:
+  nginx.conf: |
+    {{- tpl (.Files.Get "files/front/nginx.tpl.conf") . | nindent 4 }}
+---
+# Grafana's own pods by label. The operator makes a Service too, but only once Grafana exists: nginx would not start without a name.
+apiVersion: v1
+kind: Service
+metadata:
+  name: grafana-behind-front
+  namespace: {{ .Release.Namespace }}
+  labels: {{- include "monitoring.labels" "grafana-front" | nindent 4 }}
+spec:
+  selector:
+    durian.cloud/service: monitoring
+    durian.cloud/module: grafana
+  ports:
+    - { name: http, port: 3000, targetPort: 3000 }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: grafana-front
+  namespace: {{ .Release.Namespace }}
+  labels: {{- include "monitoring.labels" "grafana-front" | nindent 4 }}
+spec:
+  selector:
+    durian.cloud/service: monitoring
+    durian.cloud/module: grafana-front
+  ports:
+    - { name: http, port: 8080, targetPort: 8080 }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: grafana-front
+  namespace: {{ .Release.Namespace }}
+  labels: {{- include "monitoring.labels" "grafana-front" | nindent 4 }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "6"
+spec:
+  replicas: 1 # as many as Grafana; the limits below are counted per pod
+  selector:
+    matchLabels:
+      durian.cloud/service: monitoring
+      durian.cloud/module: grafana-front
+  template:
+    metadata:
+      labels: {{- include "monitoring.labels" "grafana-front" | nindent 8 }}
+      annotations:
+        checksum/conf: {{ tpl (.Files.Get "files/front/nginx.tpl.conf") . | sha256sum }}
+    spec:
+      {{- include "monitoring.place" . | nindent 6 }}
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 30
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 101
+        runAsGroup: 101
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: nginx
+          image: {{ .Values.grafana.front.image }}
+          command: ["nginx", "-g", "daemon off;", "-c", "/conf/nginx.conf"]
+          ports:
+            - { name: http, containerPort: 8080 }
+          securityContext: {{- include "monitoring.locked" . | nindent 12 }}
+          readinessProbe:
+            httpGet: { path: /front-health, port: 8080 }
+            periodSeconds: 5
+          livenessProbe:
+            httpGet: { path: /front-health, port: 8080 }
+            periodSeconds: 20
+          lifecycle:
+            preStop: { sleep: { seconds: 15 } } # the load balancer drops the pod first
+          resources: {{- toYaml .Values.grafana.front.resources | nindent 12 }}
+          volumeMounts:
+            - { name: conf, mountPath: /conf, readOnly: true }
+            - { name: tmp, mountPath: /tmp }
+      volumes:
+        - name: conf
+          configMap: { name: grafana-front }
+        - { name: tmp, emptyDir: { sizeLimit: 32Mi } }
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: grafana
+  namespace: {{ .Release.Namespace }}
+  labels: {{- include "monitoring.labels" "grafana-front" | nindent 4 }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "6"
+    alb.ingress.kubernetes.io/target-type: ip
+    alb.ingress.kubernetes.io/listen-ports: '[{"HTTP":80},{"HTTPS":443}]'
+    alb.ingress.kubernetes.io/ssl-redirect: "443"
+    alb.ingress.kubernetes.io/healthcheck-path: /front-health
+    # Behind all sites of production and staging in the shared load balancer group (they have none = 0), before dev (1000).
+    # Only -1000 to 1000 is allowed: ONE number outside and the controller applies no Ingress change for ANY site any more.
+    alb.ingress.kubernetes.io/group.order: "910"
+    # external-dns writes the Cloudflare CNAME (DNS-only). The certificate must be ISSUED before this Ingress exists
+    # (terraform acm.tf): a host without one stops the shared load balancer from applying changes for ALL sites.
+    external-dns.alpha.kubernetes.io/ttl: "60"
+spec:
+  ingressClassName: alb
+  rules:
+    - host: {{ .Values.grafana.host }}
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend: { service: { name: grafana-front, port: { number: 8080 } } }
+{{- end }}

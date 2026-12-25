@@ -22,6 +22,10 @@ locals {
   # Staging names; the site name is the certificate's primary domain.
   staging_fqdns   = [for k, h in var.staging_hostnames : "${h}.${var.brand_domain}"]
   staging_primary = "${var.staging_hostnames["site"]}.${var.brand_domain}"
+  # silicon (staff site), staging: ONE name on its own certificate
+  backoffice_staging_fqdn = "${var.backoffice_staging_hostname}.${var.brand_domain}"
+  # Grafana (monitoring of both environments): ONE name on its own certificate
+  grafana_fqdn = "${var.grafana_hostname}.${var.brand_domain}"
 }
 
 resource "aws_acm_certificate" "brand" {
@@ -60,6 +64,48 @@ resource "aws_acm_certificate" "staging" {
 resource "aws_acm_certificate_validation" "staging" {
   certificate_arn         = aws_acm_certificate.staging.arn
   validation_record_fqdns = [for r in cloudflare_dns_record.acm_validation_staging : r.name]
+
+  timeouts {
+    create = "30m"
+  }
+}
+
+# silicon (backoffice), staging: its OWN certificate, so no existing one changes (the ALB finds it by hostname).
+resource "aws_acm_certificate" "backoffice_staging" {
+  domain_name       = local.backoffice_staging_fqdn
+  validation_method = "DNS"
+
+  tags = { Name = "${local.cluster_name}-backoffice-staging" }
+
+  lifecycle {
+    create_before_destroy = true
+  }
+}
+
+resource "aws_acm_certificate_validation" "backoffice_staging" {
+  certificate_arn         = aws_acm_certificate.backoffice_staging.arn
+  validation_record_fqdns = [for r in cloudflare_dns_record.acm_validation_backoffice_staging : r.name]
+
+  timeouts {
+    create = "30m"
+  }
+}
+
+# Grafana: its OWN certificate, so no existing one changes (the ALB finds it by hostname).
+resource "aws_acm_certificate" "grafana" {
+  domain_name       = local.grafana_fqdn
+  validation_method = "DNS"
+
+  tags = { Name = "${local.cluster_name}-grafana" }
+
+  lifecycle {
+    create_before_destroy = true
+  }
+}
+
+resource "aws_acm_certificate_validation" "grafana" {
+  certificate_arn         = aws_acm_certificate.grafana.arn
+  validation_record_fqdns = [for r in cloudflare_dns_record.acm_validation_grafana : r.name]
 
   timeouts {
     create = "30m"

@@ -1,0 +1,69 @@
+# VictoriaMetrics (numbers) and VictoriaLogs (log lines), one pod each. Both ask for a login;
+# only /health is open, for the probes.
+{{- range $s := list
+  (dict "name" "victoria-metrics" "port" 8428 "v" .Values.victoriaMetrics "key" "VICTORIA_METRICS_PASSWORD" "args" (list))
+  (dict "name" "victoria-logs" "port" 9428 "v" .Values.victoriaLogs "key" "VICTORIA_LOGS_PASSWORD" "args" (list (printf "-retention.maxDiskSpaceUsageBytes=%s" .Values.victoriaLogs.maxDiskUsage))) }}
+---
+{{ include "monitoring.disk" (list $ $s.name $s.v.disk) }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $s.name }}
+  namespace: {{ $.Release.Namespace }}
+  labels: {{- include "monitoring.labels" $s.name | nindent 4 }}
+spec:
+  selector: { app.kubernetes.io/name: {{ $s.name }} }
+  ports: [{ name: http, port: {{ $s.port }}, targetPort: http }]
+---
+# StatefulSet: never two pods on one disk, also when a server is replaced
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ $s.name }}
+  namespace: {{ $.Release.Namespace }}
+  labels: {{- include "monitoring.labels" $s.name | nindent 4 }}
+spec:
+  replicas: 1
+  serviceName: {{ $s.name }}
+  selector:
+    matchLabels: { app.kubernetes.io/name: {{ $s.name }} }
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: {{ $s.name }}
+        {{- include "monitoring.labels" $s.name | nindent 8 }}
+      annotations:
+        karpenter.sh/do-not-disrupt: "true"
+    spec:
+      {{- include "monitoring.place" $ | nindent 6 }}
+      automountServiceAccountToken: false
+      securityContext: { runAsNonRoot: true, runAsUser: 1000, runAsGroup: 1000, fsGroup: 1000, seccompProfile: { type: RuntimeDefault } }
+      containers:
+        - name: {{ $s.name }}
+          image: {{ $s.v.image }}
+          args:
+            - -storageDataPath=/data
+            - -retentionPeriod={{ $s.v.retention }}
+            {{- range $s.args }}
+            - {{ . }}
+            {{- end }}
+            - -httpAuth.username=monitoring
+            - -httpAuth.password=%{PASSWORD}
+          env:
+            - name: PASSWORD
+              valueFrom: { secretKeyRef: { name: monitoring-logins, key: {{ $s.key }} } }
+          ports: [{ name: http, containerPort: {{ $s.port }} }]
+          readinessProbe:
+            httpGet: { path: /health, port: http }
+          livenessProbe:
+            httpGet: { path: /health, port: http }
+            periodSeconds: 30
+            failureThreshold: 5
+          resources: {{- toYaml $s.v.resources | nindent 12 }}
+          securityContext: {{- include "monitoring.locked" $ | nindent 12 }}
+          volumeMounts: [{ name: data, mountPath: /data }]
+      volumes:
+        - name: data
+          persistentVolumeClaim: { claimName: {{ $s.name }} }
+{{- end }}

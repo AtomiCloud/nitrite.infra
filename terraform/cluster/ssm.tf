@@ -66,6 +66,8 @@ locals {
     "staging:zinc/ATOMI_Booking__PassportKeySecret" = { length = 64, derived = ["staging_zinc", "passport_key_secret"] }
     "staging:tin/ATOMI_ENCRYPTOR__KEY"              = { length = 32, derived = ["staging_tin", "encryptor_key"] }
     "staging:argon/LOGTO_COOKIE_SECRET"             = { length = 48, derived = ["staging_argon", "logto_cookie_secret"] }
+    # silicon (the staff site), STAGING ONLY for now: its OWN cookie secret, never argon's (a customer-site cookie must not open the backoffice).
+    "staging:silicon/LOGTO_COOKIE_SECRET" = { length = 48, derived = ["staging_silicon", "logto_cookie_secret"] }
     # quote: the internal quote service (gitops/charts/quote). STAGING ONLY for now.
     # QUOTE_TOKEN: the shared X-Quote-Token header. The staging zinc ExternalSecret reads the SAME
     # parameter as Guarantee:QuoteToken, so both sides always hold one value (rotate it once, then
@@ -78,8 +80,16 @@ locals {
   # quote: the read-only GitHub DEPLOY key of the private service repo (its pod clones a pinned
   # commit at start). Register the public half (output generated_ssh_public_keys) on that repo,
   # read-only. STAGING ONLY for now.
+  # argocd: the READ-ONLY keys Argo CD reads the repos it reads with (they become private): REPO_KEY = this infra repo,
+  # REPO_KEY_ZINC = zinc, whose chart Argo reads by git path (a GitHub deploy key is per repo, so one key each; the charts of tin,
+  # helium and the sign-in are copies in this repo, and argon is not read by Argo, so they need no key). The same key is the CI
+  # secret that lets the render clone zinc (RUNBOOK "Make the repos private"). PROD tree, for the whole cluster (one Argo CD serves
+  # prod and staging). Register each public half (output generated_ssh_public_keys) as a read-only DEPLOY key on ITS repo. terraform/platform puts the private half into the cluster (Argo
+  # CD starts before the secrets operator, so this key cannot come through it).
   generated_ssh = {
     "staging:quote/DEPLOY_KEY" = { derived = ["staging_quote", "deploy_key"] }
+    "argocd/REPO_KEY"          = { derived = ["argocd", "repo_key"] }
+    "argocd/REPO_KEY_ZINC"     = { derived = ["argocd", "repo_key_zinc"] }
   }
 
   # Every generated key (random + SSH) -> its derived.sops.yaml [namespace, key].

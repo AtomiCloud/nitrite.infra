@@ -1,0 +1,32 @@
+snatcherseal_sql_groups:
+  query: |
+    SELECT s.status, COALESCE(g.n, 0)::float8 AS guaranteed_groups
+    FROM (VALUES ('open'),('active'),('held'),('parked'),('completed'),('cut'),('cancelled'),('ended')) s(status)
+    LEFT JOIN (SELECT "Status", count(*) n FROM "GuaranteedGroups" GROUP BY 1) g ON g."Status" = s.status
+  metrics:
+    - status: { usage: LABEL, description: "One of the 8 group statuses; cut = the failed group" }
+    - guaranteed_groups: { usage: GAUGE, description: "Guaranteed groups in that status" }
+
+# no settings row = no series (the alarm sees "missing", never a made-up 0)
+snatcherseal_sql_stopped:
+  query: |
+    SELECT CASE WHEN "Stopped" THEN 1 ELSE 0 END::float8 AS guarantee_stopped FROM "GuaranteeSettings" ORDER BY "Id" LIMIT 1
+  metrics:
+    - guarantee_stopped: { usage: GAUGE, description: "1 = selling guarantees is stopped" }
+
+snatcherseal_sql_needsgroups:
+  query: |
+    SELECT 'group_blocked' AS kind, count(*)::float8 AS needs_person FROM "GuaranteedGroups" WHERE "Status" = 'parked'
+  metrics:
+    - kind: { usage: LABEL, description: "What waits for a person" }
+    - needs_person: { usage: GAUGE, description: "How many" }
+
+# loss on guaranteed groups only (not the company's profit and loss). STAFF ONLY: anyone who can query the numbers reads it
+snatcherseal_sql_loss:
+  query: |
+    SELECT COALESCE(sum(GREATEST(-"PnlSgd",0)) FILTER (WHERE "ClosedAt" IS NOT NULL),0)::float8 AS guarantee_loss_sgd,
+      COALESCE(sum("ReserveSgd") FILTER (WHERE "ClosedAt" IS NULL AND "Status" <> 'completed'),0)::float8 AS guarantee_reserve_sgd
+    FROM "GuaranteedGroups"
+  metrics:
+    - guarantee_loss_sgd: { usage: GAUGE, description: "Loss of the closed guaranteed groups, S$" }
+    - guarantee_reserve_sgd: { usage: GAUGE, description: "Money kept back for the open guaranteed groups, S$" }

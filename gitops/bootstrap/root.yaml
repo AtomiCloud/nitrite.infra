@@ -13,8 +13,9 @@ metadata:
 spec:
   project: default
   source:
-    # PUBLIC repo (owner decision D7): Argo CD reads it with no credentials.
-    repoURL: https://github.com/AtomiCloud/nitrite.infra.git
+    # Argo CD reads this repo with a read-only SSH key (Secret argocd-key-infra, made by terraform/platform; RUNBOOK
+    # "Make the repos private"). Every other Application uses the same address.
+    repoURL: git@github.com:AtomiCloud/nitrite.infra.git
     targetRevision: main
     path: gitops/clusters/raichu-emerald
   destination:

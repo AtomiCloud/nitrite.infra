@@ -40,7 +40,8 @@ approved DurianCloud design (`ProtoDurian/diene-corpus` origin/main:
 - Only the built-in `system` pool is on. Prod and the platform land on the custom
   NodePool `nitrite`: amd64 on-demand t/m/c, 2–4 vCPU, capped at 32 vCPU / 128 GiB
   (was 12 / 48; sized for peak in COST.md "Peak size and the node cap"). Staging runs on a
-  second, tainted spot pool `nitrite-spot` (capped at 12 vCPU, COST.md "Spot nodes").
+  second, tainted spot pool `nitrite-spot` (capped at 12 vCPU, COST.md "Spot nodes"); prod's
+  KTMB watchers prefer it.
 - S11 caveat: fixed-IP NLB with EIP allocations under Auto Mode is still
   unproven. We do not need it: an ALB with a DNS name (D6) is enough here.
 
@@ -106,8 +107,9 @@ approved DurianCloud design (`ProtoDurian/diene-corpus` origin/main:
 
 ## D7 This repo is PUBLIC `AtomiCloud/nitrite.infra` — DECIDED (owner 2026-12-15)
 
-- The lead creates the repo and pushes. Argo CD reads
-  `https://github.com/AtomiCloud/nitrite.infra.git` anonymously: no deploy key, no repo secret.
+- The lead creates the repo and pushes. Argo CD reads it anonymously: no deploy key, no repo secret.
+  **Changed (the repo is going private): Argo CD reads `git@github.com:AtomiCloud/nitrite.infra.git` with a read-only deploy key**
+  (RUNBOOK "Make the repos private").
 - **Zero secrets and zero account ids in git.**
   - Bucket names are fixed strings (`bucket_prefix`), not `…-<account id>`.
   - The ACM ARN stays out (D6).
@@ -340,7 +342,7 @@ is verified there, then prod. Table and procedures: RUNBOOK "Environments".
   current account at once; prod then held the session and staging was rejected.)
 - **Airwallex:** staging uses the sandbox keys permanently; prod uses them until launch (live
   keys: launch PR). The webhook stays on prod's `api.` host.
-- **No backups for staging Postgres** (disposable). Cost: +~1 node at most (COST.md).
+- **Staging Postgres = prod setup** (owner 2026-12-25: "production the exact same setup as staging, just larger"): 2 copies, WAL archive + daily backup in its OWN bucket, kept 3 days (was: no backups, 1 copy). Cost: +$1.55 a month for the second copies' disks, plus their CPU/memory asks (COST.md).
 - Same landscape (`raichu`) for both: the env is the namespace. DurianCloud maps staging to
   its own landscape at the move (MIGRATION).
 

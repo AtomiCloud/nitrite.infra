@@ -1,0 +1,295 @@
+// Makes the 8 Grafana dashboards of SnatcherSeal: gitops/charts/monitoring/dashboards/*.json. Change them HERE, then:
+//   bun scripts/monitoring-dashboards.ts
+// The dropdown `namespace`, the units and the look are the same everywhere because they are written once.
+// gitops/monitoring-dashboards.test.ts checks that the JSON files are fresh.
+import { mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+
+export const OUT = join(import.meta.dir, '../gitops/charts/monitoring/dashboards');
+const NUMBERS = { type: 'prometheus', uid: 'numbers' };
+const LOGS = { type: 'victoriametrics-logs-datasource', uid: 'logs' };
+
+/** one of our numbers, always for the namespace of the dropdown */
+const n = (name: string, labels = '') => `snatcherseal_${name}{namespace="$namespace"${labels && `, ${labels}`}}`;
+/** how much it grew */
+const grew = (name: string, time: string, by = '', labels = '') => `sum(increase(${n(name, labels)}[${time}]))${by && ` by (${by})`}`;
+/** the same for a total that is read from the database: it can FALL (a refund that comes back). increase() would take that
+ * for a restart and add the whole total again; delta() counts a small total from 0 when the time begins without a number */
+const change = (name: string, time: string, by = '') => `sum(delta_prometheus(${n(name)}[${time}]))${by && ` by (${by})`}`;
+/** middle and slowest tenth of a duration */
+const spread = (name: string, time = '1h'): Query[] => [
+  [`histogram_quantile(0.5, sum(increase(${n(`${name}_bucket`)}[${time}])) by (le))`, 'middle'],
+  [`histogram_quantile(0.9, sum(increase(${n(`${name}_bucket`)}[${time}])) by (le))`, 'slowest tenth'],
+];
+
+type Query = [expr: string, name?: string];
+interface Panel {
+  type: string;
+  title: string;
+  w: number;
+  h: number;
+  /** what the number is, in plain words (the "i" of the panel) */
+  about: string;
+  unit?: string;
+  more?: Record<string, unknown>;
+  queries?: Query[];
+  instant?: boolean;
+  datasource?: typeof NUMBERS;
+}
+interface Options {
+  w?: number;
+  h?: number;
+  /** red from this value on. Only for things that need a person */
+  redFrom?: number;
+  decimals?: number;
+  names?: Record<string, string>;
+  mappings?: unknown[];
+  max?: number;
+  /** the axis goes at least up to here, so that a small number does not look like a big one */
+  softMax?: number;
+}
+const renamed = (names: Record<string, string> = {}) =>
+  Object.entries(names).map(([id, value]) => ({ matcher: { id: 'byName', options: id }, properties: [{ id: 'displayName', value }] }));
+const steps = (redFrom?: number) => ({
+  mode: 'absolute',
+  steps: [{ color: 'text', value: null }, ...(redFrom === undefined ? [] : [{ color: 'red', value: redFrom }])],
+});
+
+/** "1 booking", not "1 bookings" */
+const one = (unit: string, mappings: unknown[] = []) => {
+  const word = unit.match(/^suffix: (\w+)s$/)?.[1];
+  return word ? [{ type: 'value', options: { 1: { text: `1 ${word}` } } }, ...mappings] : mappings;
+};
+/** things that are counted have no half steps on the axis */
+const whole = (unit: string) => (/^suffix: [\w]+$/.test(unit) ? 0 : undefined);
+
+const stat = (title: string, unit: string, query: string | Query[], about: string, o: Options = {}): Panel => {
+  const several = typeof query !== 'string'; // one value under the other: side by side they are cut on a phone
+  return {
+  type: 'stat', title, unit, about, w: o.w ?? 8, h: o.h ?? 4, instant: true,
+  queries: typeof query === 'string' ? [[query]] : query,
+  more: {
+    fieldConfig: { defaults: { color: { mode: 'thresholds' }, thresholds: steps(o.redFrom), decimals: o.decimals, mappings: one(unit, o.mappings) }, overrides: renamed(o.names) },
+    options: { text: { titleSize: 14, valueSize: several ? 18 : 30 }, orientation: several ? 'horizontal' : 'auto', reduceOptions: { calcs: ['lastNotNull'], fields: '', values: false }, colorMode: 'value', graphMode: 'none', justifyMode: 'auto', textMode: 'auto', wideLayout: true },
+  },
+  };
+};
+const lines = (title: string, unit: string, queries: Query[], about: string, o: Options = {}): Panel => ({
+  type: 'timeseries', title, unit, about, w: o.w ?? 12, h: o.h ?? 8, queries,
+  more: {
+    fieldConfig: {
+      // the colour follows the name, so a line keeps its colour when another one comes or goes
+      defaults: { color: { mode: 'palette-classic-by-name' }, decimals: o.decimals ?? whole(unit), min: 0, max: o.max, custom: { lineWidth: 2, fillOpacity: 0, showPoints: 'auto', pointSize: 4, spanNulls: 300_000, axisSoftMax: o.softMax ?? 1 } },
+      overrides: renamed(o.names),
+    },
+    options: { legend: { displayMode: 'list', placement: 'bottom', showLegend: queries.length > 1 || Boolean(queries[0]![1]) }, tooltip: { mode: 'multi', sort: 'desc' } },
+  },
+});
+const bars = (title: string, unit: string, queries: Query[], about: string, o: Options = {}): Panel => ({
+  type: 'bargauge', title, unit, about, w: o.w ?? 12, h: o.h ?? 8, queries, instant: true,
+  more: {
+    fieldConfig: { defaults: { color: o.redFrom === undefined ? { mode: 'fixed', fixedColor: 'blue' } : { mode: 'thresholds' }, thresholds: steps(o.redFrom), min: 0, max: o.max, decimals: o.decimals, mappings: one(unit, o.mappings) }, overrides: renamed(o.names) },
+    options: { text: { titleSize: 13, valueSize: 14 }, orientation: 'horizontal', sizing: 'manual', displayMode: 'basic', showUnfilled: false, valueMode: 'text', namePlacement: 'left', minVizHeight: 14, maxVizHeight: 24, reduceOptions: { calcs: ['lastNotNull'], fields: '', values: false } },
+  },
+});
+const note = (text: string, h = 3): Panel => ({ type: 'text', title: '', about: '', w: 24, h, more: { options: { mode: 'markdown', content: text }, transparent: true } });
+const logs = (title: string, query: string, about: string, h = 10): Panel => ({
+  type: 'logs', title, about, w: 24, h, datasource: LOGS, queries: [[query]],
+  more: { options: { showTime: true, wrapLogMessage: true, sortOrder: 'Descending', enableLogDetails: true } },
+});
+
+/** numbers from the database: a missing one is not 0, this namespace does not have it (an older zinc-api) */
+const DATABASE = /snatcherseal_(bookings|needs_person|queue_(bookings|oldest)|tickets|guarantee|together|card_|money_|refunds|paynow|withdrawals|success)/;
+const AGO = 'dateTimeFromNow'; // wants milliseconds
+const STATUS = {
+  pending: 'waiting (Pending)', buying: 'in buying (Buying)', completed: 'bought (Completed)', cancelled: 'cancelled', refunded: 'no ticket (Refunded)',
+  terminated: 'given back (Terminated)', recovering: 'checked (Recovering)', duplicate: 'duplicate', manual_intervention: 'booking by hand',
+  awaiting_payment: 'PayNow not paid yet', payment_needed: 'bought, card not paid', payment_expired: 'card never paid',
+};
+const KIND = {
+  booking_manual: 'booking by hand', booking_buying_stuck: 'stuck in buying', booking_recovering_overdue: 'check takes too long', ktmb_payment_unclear: 'KTMB payment unclear',
+  ticket_file_missing: 'ticket file missing', termination_unconfirmed: 'give-back not confirmed', payment_recovery: 'payment to be recovered', card_charge_unknown: 'card charge unclear',
+  card_refund_failed: 'card refund failed', card_refund_unknown_owner: 'card refund, no owner', card_hold_problem: 'card hold problem', paynow_order_manual: 'PayNow, wrong amount',
+  paynow_refund_manual: 'PayNow refund by hand', withdrawal_manual: 'withdrawal by hand', group_blocked: 'group needs a decision',
+};
+const jobs = stat('Jobs: last good run', AGO, [[`max(${n('job_last_good_run_seconds')}) by (job) * 1000`, '{{job}}']], 'When each job that runs by the clock last worked.', { w: 24, h: 5 });
+
+export const DASHBOARDS: Record<string, { title: string; about: string; panels: Panel[] }> = {
+  polling: {
+    title: '1 Polling', about: 'How we ask KTMB for free seats',
+    panels: [
+      stat('Polls now', 'suffix: polls/s', `sum(rate(${n('polls_total')}[6m]))`, 'Polls that worked, a second, over the last 6 minutes. The poller writes its number every 2 minutes.', { decimals: 1 }),
+      stat('Dates watched', 'suffix: dates', `sum(${n('dates_watched')})`, 'Travel dates that are polled. A date that was silent for 5 minutes is gone.'),
+      stat('Polls that fail', 'percentunit', `sum(increase(${n('polls_failed_total')}[1h])) / (sum(increase(${n('polls_failed_total')}[1h])) + sum(increase(${n('polls_total')}[1h])))`, 'Share of all polls of the last hour that failed.', { decimals: 1 }),
+      stat('"Too many calls"', 'suffix: times', grew('ktmb_refused_total', '24h', '', 'status=~"429|200"'), 'How often KTMB said "too many calls" (429, or 200 with these words) in the last 24 hours. The poller then pauses by itself.', { redFrom: 1 }),
+      stat('Other refusals', 'suffix: times', grew('ktmb_refused_total', '24h', '', 'status!~"429|200"'), 'Every other refusal of KTMB (for example 403) in the last 24 hours.'),
+      stat('New days opened', 'suffix: days', grew('new_days_found_total', '7d'), 'New travel days that KTMB opened in the last 7 days.'),
+      lines('Polls', 'suffix: polls/s', [[`sum(rate(${n('polls_total')}[6m]))`, 'worked'], [`sum(rate(${n('polls_failed_total')}[6m]))`, 'failed']], 'All dates together, a second.', { decimals: 1 }),
+      lines('Polls of the 10 soonest dates', 'suffix: polls/s', [[`limitk(10, sort_by_label(sum(rate(${n('polls_total')}[6m])) by (date), "date"))`, '{{date}}']], 'Each line is one travel date.', { decimals: 1 }),
+      lines("KTMB's answer time", 'ms', [[`max(${n('ktmb_answer_middle_ms')})`, 'middle'], [`max(${n('ktmb_answer_slowest_tenth_ms')})`, 'slowest tenth']], 'How long KTMB needs for one poll. "slowest tenth" = nine of ten were faster.'),
+      lines('Refusals', 'suffix: times/hour', [[grew('ktmb_refused_total', '1h', 'status'), '{{status}}']], 'Calls KTMB refused, by its number.', { names: { 429: 'too many calls (429)', 200: 'too many calls (200)', 403: 'not allowed (403)' } }),
+      jobs,
+    ],
+  },
+  reserving: {
+    title: '2 Reserving and buying', about: 'From a free seat to a bought ticket',
+    panels: [
+      stat('Free seats seen', 'suffix: seats', grew('seats_seen_total', '24h'), 'Free seats that appeared in the last 24 hours, on trains somebody waits for.'),
+      stat('Seats we got', 'suffix: seats', grew('seats_held_total', '24h'), 'Seats tin-reserver holds at KTMB, last 24 hours.'),
+      stat('Tries that failed', 'suffix: tries', grew('seats_not_held_total', '24h'), 'Tries to take a seat that did not work, last 24 hours. Why: see below.'),
+      stat('Seats given back', 'suffix: seats', grew('seats_given_back_total', '24h'), 'Held seats that nobody needed any more and that went back to KTMB, last 24 hours.'),
+      stat('Held now', 'suffix: seats', `sum(${n('holds_open')})`, 'Seats that are held at KTMB at this moment.'),
+      stat('Purchases that worked', 'suffix: purchases', grew('buy_result_total', '24h', '', 'result="bought"'), 'What tin-buyer bought, from its log, last 24 hours. "Tickets" on the dashboard Bookings comes from the database, also with tickets that a person entered.'),
+      lines('Seats', 'suffix: seats/hour', [[grew('seats_seen_total', '1h'), 'seen'], [grew('seats_held_total', '1h'), 'got'], [grew('seats_given_back_total', '1h'), 'given back']], 'Free seats seen, got and given back, in the hour before each point.'),
+      bars('Why a try failed', 'suffix: tries', [[grew('seats_not_held_total', '24h', 'why'), '{{why}}']], 'Last 24 hours. "KTMB refused" is every answer of KTMB that is not one of the others.', { names: { taken: 'others were faster', refused: 'KTMB refused', too_many_calls: 'too many calls', ktmb_down: 'KTMB is down', network: 'network' } }),
+      lines('From seen to held', 's', [...spread('seen_to_held_seconds').map(([q, w]): Query => [q, `${w}, at most`]), ...spread('rise_to_held_seconds').map(([q, w]): Query => [q, `${w}, at least`])], 'From the moment tin-reserver hears of a free seat until we hold it. The true time lies between "at least" and "at most": somebody can take the first seat, and we get a newer one. Only tries that a free seat started. The way from tin-poller to tin-reserver is not in it.', { decimals: 1 }),
+      lines('How long buying takes', 's', spread('buy_seconds'), 'One purchase of tin-buyer, from start to end.', { decimals: 1 }),
+      lines('Age of the seat when buying begins', 's', spread('seat_age_at_buy_seconds'), 'How long the seat was already held when tin-buyer took it.', { decimals: 1 }),
+      bars('How purchases ended', 'suffix: purchases', [[grew('buy_result_total', '24h', 'result'), '{{result}}']], 'Last 24 hours.', { names: { bought: 'bought', sent_back: 'sent back to waiting', duplicate_passenger: 'already has this ticket', ticket_missing: 'paid, no ticket file', failed_before_payment: 'failed before paying', payment_unclear: 'payment unclear', not_reported: 'bought, not reported', failed: 'failed' } }),
+      lines('Work waiting in our caches', 'suffix: items', [[`max(${n('queue_length')}) by (queue)`, '{{queue}}']], 'Length of each queue. A line that stays high means its worker is behind or switched off.', { w: 24, h: 11, names: { reserver: 'bookings to look for (reserver)', terminator: 'tickets to give back (terminator)', recover: 'purchases to repair (recover)', 'recover-feature': 'purchases to repair, with a report (recover-feature)', 'buyer-pending-release': 'seats to give back (buyer-pending-release)', 'ktmb-check': 'questions to KTMB (ktmb-check)' } }),
+    ],
+  },
+  bookings: {
+    title: '3 Bookings', about: 'What customers wait for',
+    panels: [
+      stat('Waiting', 'suffix: bookings', `sum(${n('bookings', 'status="pending"')})`, 'Bookings that wait for a free seat (Pending).'),
+      stat('Oldest one waits', 's', `max(${n('queue_oldest_seconds')})`, 'Time since the oldest waiting booking was made.', { decimals: 1 }),
+      stat('Tickets, 24 hours', 'suffix: tickets', change('tickets_bought_total', '24h'), 'Tickets bought in the last 24 hours, from the database, also those that a person entered. Right only when monitoring runs for 24 hours.'),
+      stat('Tickets, 7 days', 'suffix: tickets', change('tickets_bought_total', '7d'), 'Tickets bought in the last 7 days. Right only when monitoring runs for 7 days.'),
+      stat('Boosted, waiting', 'suffix: bookings', `sum(${n('bookings_boosted', 'state="waiting"')})`, 'Boosted bookings that still wait.'),
+      stat('Boosted, ever', 'suffix: bookings', `sum(${n('bookings_boosted', 'state="ever"')})`, 'All bookings that were ever boosted.'),
+      bars('Bookings by status', 'suffix: bookings', [[`sum(${n('bookings')}) by (status)`, '{{status}}']], 'All bookings of the database, by their status now.', { h: 11, names: STATUS }),
+      bars('Waiting, next 14 days', 'suffix: bookings', [[`label_replace(label_map(sort_by_label(sum(${n('queue_bookings')}) by (date, direction), "date", "direction"), "direction", "JToW", "Woodlands", "WToJ", "Johor"), "date", "$1", "date", "[0-9]+-(.*)")`, '{{date}} {{direction}}']], 'Month-day, and where the train goes. Bookings for later dates are only in "Waiting" above. A booking with several times counts once.', { h: 11 }),
+      lines('Waiting and in buying', 'suffix: bookings', [[`sum(${n('bookings', 'status="pending"')})`, 'waiting'], [`sum(${n('bookings', 'status="buying"')})`, 'in buying']], 'Over time.'),
+      lines('Tickets bought', 'suffix: tickets/hour', [[change('tickets_bought_total', '1h'), '']], 'In the hour before each point.'),
+      bars('Guaranteed groups', 'suffix: groups', [[`sum(${n('guaranteed_groups')}) by (status)`, '{{status}}']], 'All groups with a guarantee, by status.', { names: { open: 'PayNow not paid (open)', active: 'running (active)', held: 'being decided (held)', parked: 'for a person (parked)', completed: 'complete', cut: 'FAILED, paid back (cut)', cancelled: 'cancelled', ended: 'ended' } }),
+      bars('Groups without a guarantee', 'suffix: groups', [[`sum(${n('together_groups')}) by (result)`, '{{result}}']], 'Groups that travel together, travel dates of the last 7 full days: who got a ticket.', { names: { all: 'everybody got a ticket', some: 'some got a ticket', none: 'nobody got a ticket' } }),
+    ],
+  },
+  'needs-a-person': {
+    title: '4 Needs a person', about: 'Everything that waits for us',
+    panels: [
+      stat('Stuck in buying', 'suffix: bookings', `sum(${n('needs_person', 'kind="booking_buying_stuck"')})`, 'In Buying for more than 10 minutes. Normal is under 3 minutes. The same number as in the list below.', { redFrom: 1 }),
+      stat('Oldest in buying', 's', `max(${n('bookings_buying_oldest_seconds')})`, 'How long the oldest booking has been in Buying. 0 = none.', { redFrom: 600 }),
+      stat('Waiting for a person', 'suffix: cases', `sum(${n('needs_person')})`, 'All kinds together that are collected here.', { redFrom: 1 }),
+      stat('Payments that became unclear', 'suffix: times', grew('buy_result_total', '24h', '', 'result="payment_unclear"'), 'KTMB did not say whether the payment went through, last 24 hours, also those that are solved by now. What is still open is "KTMB payment unclear" in the list below. Do not send such a booking back before you looked at KTMB.', { w: 12, redFrom: 1 }),
+      stat('Not collected here', 'suffix: kinds', `15 - count(sum(${n('needs_person')}) by (kind))`, 'Of the 15 kinds below, so many are not known to the zinc-api of this namespace. They are missing in the list: that does not mean 0.', { w: 12 }),
+      bars('What waits, by kind', 'suffix: cases', [[`sum(${n('needs_person')}) by (kind)`, '{{kind}}']], 'One line for each kind. A kind that is not listed is not known to this version of zinc-api: that is not the same as 0.', { h: 14, redFrom: 1, names: KIND }),
+      { type: 'alertlist', title: 'Alarms that are on, both namespaces', about: 'This list does not follow the dropdown: it shows production and staging. The text of each one says what to do.', w: 12, h: 14, more: { options: { viewMode: 'list', groupMode: 'default', maxItems: 30, sortOrder: 1, folder: { uid: 'snatcherseal', title: 'SnatcherSeal' }, alertInstanceLabelFilter: '{alertname!="sign-of-life"}', stateFilter: { firing: true, pending: true, error: true, noData: true, normal: false, recovering: true } } } },
+      lines('Over time', 'suffix: cases', [[`sum(${n('needs_person')}) by (kind) > 0`, '{{kind}}']], 'Only kinds that were not 0.', { w: 24, names: KIND }),
+    ],
+  },
+  money: {
+    title: '5 Money', about: 'Holds, money in and out. For watching, not for bookkeeping',
+    panels: [
+      note('**Airwallex is still DEMO money in both namespaces.** These panels are for watching, not for bookkeeping. "24 hours" is right only when monitoring runs for 24 hours.', 3),
+      stat('Held on cards now', 'prefix:S$ ', `sum(${n('card_held_sgd')})`, 'Money that is reserved on cards and not charged.', { decimals: 2 }),
+      stat('Holds not finished', 'suffix: holds', `sum(${n('card_holds', 'state=~"placing|held|unclear|ending"')})`, 'In the bars below: being placed + held + unclear + ending.'),
+      stat('Money in, 24 hours', 'prefix:S$ ', change('money_in_sgd_total', '24h'), 'Charged on cards and paid by PayNow.', { decimals: 2 }),
+      stat('Money out, 24 hours', 'prefix:S$ ', change('money_out_sgd_total', '24h'), 'Paid back to cards and by PayNow.', { decimals: 2 }),
+      stat('Open PayNow codes', 'suffix: codes', `sum(${n('paynow_orders_waiting')})`, 'Codes that customers have not paid yet. One code can pay for several bookings.'),
+      stat('PayNow overdue', 'suffix: codes', `sum(${n('paynow_orders_overdue')})`, 'Codes that ran out more than 10 minutes ago and are still open. zinc-api closes them by itself; it should be 0.', { redFrom: 1 }),
+      lines('Money in', 'prefix:S$ ', [[change('money_in_sgd_total', '24h', 'via'), '{{via}}']], 'In the 24 hours before each point.', { decimals: 2, names: { card: 'card', paynow: 'PayNow' } }),
+      lines('Money out', 'prefix:S$ ', [[change('money_out_sgd_total', '24h', 'via'), '{{via}}']], 'In the 24 hours before each point.', { decimals: 2, names: { card: 'card', paynow: 'PayNow' } }),
+      bars('Card holds by state', 'suffix: holds', [[`sum(${n('card_holds')}) by (state)`, '{{state}}']], 'All holds ever made. "released" = let go, nothing charged.', { names: { placing: 'being placed', held: 'held', refused: 'refused by the bank', unclear: 'unclear', ending: 'ending', captured: 'charged', released: 'released', lost: 'lost' } }),
+      lines('Held on cards', 'prefix:S$ ', [[`sum(${n('card_held_sgd')})`, '']], 'Over time.', { decimals: 2 }),
+      bars('Refunds on the way', 'suffix: refunds', [[`sum(${n('refunds_waiting')}) by (via)`, '{{via}}']], 'Owed, and paid back by itself. Refunds that wait for a person are on the dashboard Needs a person.', { h: 5, names: { card: 'card', paynow: 'PayNow' } }),
+      bars('Withdrawals', 'suffix: withdrawals', [[`sum(${n('withdrawals')}) by (status)`, '{{status}}']], 'Withdrawals that are not finished.', { h: 5, names: { pending: 'waiting', processing: 'on the way', manual: 'by hand' } }),
+      stat('Lost on guaranteed groups', 'prefix:S$ ', `sum(${n('guarantee_loss_sgd')})`, 'Loss on guaranteed groups that ended, since the beginning. Not the profit or loss of the company.', { w: 12, decimals: 2 }),
+      stat('Set aside for guaranteed groups', 'prefix:S$ ', `sum(${n('guarantee_reserve_sgd')})`, 'Set aside for guaranteed groups that still run.', { w: 12, decimals: 2 }),
+    ],
+  },
+  'ktmb-wallets': {
+    title: '6 KTMB wallets', about: 'The accounts we buy with',
+    panels: [
+      note("**An old number is no proof.** tin reads the wallet only when tin-buyer buys, and KTMB's own number can stand still. Look at \"read\" next to the money.", 2),
+      stat('In the wallet', 'prefix:RM ', [[`max(last_over_time(${n('ktmb_wallet_ringgit')}[7d])) by (account)`, 'account {{account}}']], 'Ringgit, when tin-buyer read it last (7 days back at most).', { w: 12, h: 5, decimals: 2 }),
+      stat('Read', AGO, [[`max(last_over_time(${n('ktmb_wallet_read_seconds')}[7d])) by (account) * 1000`, 'account {{account}}']], 'When tin-buyer read that number. The accounts are numbered in the order of our list.', { w: 12, h: 5 }),
+      lines('Wallets', 'prefix:RM ', [[`max(${n('ktmb_wallet_ringgit')}) by (account)`, 'account {{account}}']], 'One line for each account.', { decimals: 2 }),
+      bars('Logins', 'suffix: times', [[`label_map(${grew('ktmb_login', '7d', 'account, result')} > 0, "result", "ok", "worked", "refused", "refused", "failed", "no answer", "lost", "SESSION LOST")`, 'account {{account}}: {{result}}']], 'Last 7 days. "SESSION LOST" = KTMB has a session open that we do not know any more: the next login will be refused.'),
+      stat('KTMB refused to pay', 'suffix: times', grew('ktmb_wallet_low', '7d'), 'How often the wallet was empty in the last 7 days. The sure sign, unlike the number above.', { w: 24, redFrom: 1 }),
+      logs('What tin wrote about logins and wallets', '{namespace="$namespace", service="tin"} _msg:~"KTMB (login|refused the login|SESSION LOST|wallet)"', 'The newest lines first.'),
+    ],
+  },
+  success: {
+    title: '7 Success', about: 'How many bookings get a ticket',
+    panels: [
+      note('**Success rate = tickets bought / bookings that really had their chance**, travel days of the last 7 full days (Singapore time). Left out: a customer who cancelled before a ticket, PayNow never paid or paid late, duplicates, and guaranteed groups whose card said no or whose unpaid seat never got a ticket. Admin counts differently, so the two are not the same.', 6),
+      stat('Success rate', 'percentunit', `sum(${n('success_bought')}) / (sum(${n('success_counted')}) > 0)`, 'Travel dates of the last 7 full days.', { w: 8, h: 6, decimals: 0 }),
+      stat('Got a ticket', 'suffix: bookings', `sum(${n('success_bought')})`, 'Of the bookings that had their chance.', { w: 8, h: 6 }),
+      stat('Had their chance', 'suffix: bookings', `sum(${n('success_counted')})`, 'With few bookings the percentage says little.', { w: 8, h: 6 }),
+      lines('Success rate over time', 'percentunit', [[`sum(${n('success_bought')}) / (sum(${n('success_counted')}) > 0)`, '']], 'Each point looks at the 7 full days before it.', { w: 24, h: 9, decimals: 0, max: 1 }),
+    ],
+  },
+  'website-and-pods': {
+    title: '8 Website and pods', about: 'Does everything run?',
+    panels: [
+      stat('Does it answer?', 'suffix: ', [[`max(${n('site_up')}) by (site)`, '{{site}}']], 'We ask the public address once a minute.', { w: 12, h: 5, mappings: [{ type: 'value', options: { 0: { text: 'NO ANSWER', color: 'red' }, 1: { text: 'answers', color: 'text' } } }] }),
+      stat('Certificate runs out in', 's', [['min(probe_ssl_earliest_cert_expiry{namespace="$namespace"}) by (site) - time()', '{{site}}']], 'It is renewed by itself. Under 14 days something is wrong.', { w: 12, h: 5, decimals: 0 }),
+      stat('Pods not ready', 'suffix: pods', `sum((1 - max(${n('pod_ready')}) by (pod)) unless on (pod) (max(kube_pod_status_phase{namespace="$namespace", phase=~"Succeeded|Failed"}) by (pod) == 1))`, 'Jobs that are finished are left out.', { w: 6, redFrom: 1 }),
+      stat('Pod restarts', 'suffix: restarts', grew('pod_restarts_total', '24h'), 'Last 24 hours, all pods.', { w: 6 }),
+      stat('Failed payment messages', 'suffix: messages', grew('payment_message_failed_total', '24h'), 'Messages from Airwallex that failed on our side, last 24 hours. zinc-api also asks Airwallex itself, so a lost one is slow, not lost.', { w: 6 }),
+      stat('Log lines not stored', 'suffix: lines', 'sum(increase(loki_process_dropped_lines_by_label_total{label_value=~"$namespace/.*"}[24h]))', 'A part that writes more than 100 lines a second loses the rest. Last 24 hours.', { w: 6 }),
+      lines('Answer time', 's', [['max(probe_duration_seconds{namespace="$namespace"}) by (site)', '{{site}}']], 'How long the public address needs.', { decimals: 2 }),
+      lines('Pod restarts, by pod', 'suffix: restarts/hour', [[`${grew('pod_restarts_total', '1h', 'pod')} > 0`, '{{pod}}']], 'In the hour before each point, only pods that restarted.'),
+      lines('CPU, by service', 'suffix: CPUs', [
+        [`topk_avg(8, sum(increase(container_cpu_usage_seconds_total{namespace="$namespace"}[5m])) by (service) / 300, "service=all others")`, '{{service}}'],
+        [`max(rollup_rate(container_cpu_usage_seconds_total{namespace="$namespace", service="helium-pollee"}[5m], "max"))`, 'largest single pollee'],
+      ], '1 = one whole CPU. Each service: all its pods together, average of 5 minutes, the 8 biggest. Largest single pollee: the one that used most, in its busiest 15 seconds, so it can be above the line of all pollees.', { decimals: 2, softMax: 0.2 }),
+      lines('Memory, by service', 'bytes', [
+        [`topk_avg(8, sum(container_memory_working_set_bytes{namespace="$namespace"}) by (service), "service=all others")`, '{{service}}'],
+        [`max(max_over_time(container_memory_working_set_bytes{namespace="$namespace", service="helium-pollee"}[5m]))`, 'largest single pollee'],
+      ], 'What the pods hold and cannot give back at once. Each service: all its pods together, the 8 biggest. Largest single pollee: the biggest one of the last 5 minutes.', { decimals: 0 }),
+      bars('Disks', 'percentunit', [[`1 - min(${n('disk_free_bytes')}) by (disk) / max(${n('disk_size_bytes')}) by (disk)`, '{{disk}}']], 'How full. An alarm comes at 85%.', { max: 1, redFrom: 0.85, decimals: 0, h: 7 }),
+      bars('Disks of the monitoring itself', 'percentunit', [['1 - min(snatcherseal_disk_free_bytes{namespace="monitoring"}) by (disk) / max(snatcherseal_disk_size_bytes{namespace="monitoring"}) by (disk)', '{{disk}}']], 'The same for both namespaces.', { max: 1, redFrom: 0.85, decimals: 0, h: 7 }),
+      lines("Alloy's CPU", 'percentunit', [['sum(rate(process_cpu_seconds_total{namespace="monitoring", job="alloy"}[5m]))', '']], 'Alloy reads all logs. It may use one CPU: at 100% it is late, and so are alarms from log lines. The same for both namespaces.', { h: 7, decimals: 0 }),
+      lines('Log lines not stored, by part', 'suffix: lines/hour', [['sum(increase(loki_process_dropped_lines_by_label_total{label_value=~"$namespace/.*"}[1h])) by (label_value)', '{{label_value}}']], 'A part that writes more than 100 lines a second loses the rest. Its counters still see every line.', { h: 7, decimals: 0 }),
+      jobs,
+      logs('Errors in the logs', '{namespace="$namespace"} (level:in(error, fatal, "50", "60") or _msg:~"^(fail|crit):")', 'The newest lines first. Private data is taken out before a line is stored.', 12),
+    ],
+  },
+};
+
+const variable = {
+  name: 'namespace', label: 'namespace', type: 'custom', description: 'nitrite = production, nitrite-staging = staging',
+  query: 'nitrite,nitrite-staging', includeAll: false, multi: false, hide: 0, skipUrlSync: false,
+  options: ['nitrite', 'nitrite-staging'].map((v) => ({ text: v, value: v, selected: v === 'nitrite-staging' })),
+  current: { text: 'nitrite-staging', value: 'nitrite-staging' }, // production is still switched off
+};
+
+export function render(uid: string) {
+  const d = DASHBOARDS[uid]!;
+  let [x, y, row] = [0, 0, 0];
+  const panels = d.panels.map((p, i) => {
+    if (x + p.w > 24) [x, y, row] = [0, y + row, 0];
+    const gridPos = { x, y, w: p.w, h: p.h };
+    [x, row] = [x + p.w, Math.max(row, p.h)];
+    const ds = p.datasource ?? NUMBERS;
+    const { fieldConfig, ...more } = (p.more ?? {}) as { fieldConfig?: any };
+    return {
+      id: i + 1, type: p.type, title: p.title, ...(p.about && { description: p.about }), gridPos,
+      ...(p.queries && {
+        datasource: ds,
+        targets: p.queries.map(([expr, name], k) => ({
+          refId: String.fromCharCode(65 + k), datasource: ds, expr,
+          ...(ds === LOGS ? { queryType: 'instant', maxLines: 200 } : { legendFormat: name || p.title, instant: Boolean(p.instant), range: !p.instant }),
+        })),
+      }),
+      ...(p.unit && { fieldConfig: { defaults: { unit: p.unit, noValue: DATABASE.test(JSON.stringify(p.queries)) ? 'not collected here' : 'no number yet', ...fieldConfig.defaults }, overrides: fieldConfig.overrides } }),
+      ...more,
+    };
+  });
+  return {
+    uid, title: d.title, description: d.about, tags: ['snatcherseal'], schemaVersion: 41, editable: false, graphTooltip: 1, refresh: '1m', timezone: 'browser',
+    time: { from: 'now-24h', to: 'now' }, templating: { list: [variable] }, annotations: { list: [] },
+    links: [{ type: 'dashboards', title: 'Other dashboards', tags: ['snatcherseal'], asDropdown: true, includeVars: true, keepTime: true, icon: 'external link', targetBlank: false }],
+    panels,
+  };
+}
+export const files = () => Object.fromEntries(Object.keys(DASHBOARDS).map((uid) => [`${uid}.json`, `${JSON.stringify(render(uid), null, 1)}\n`]));
+
+if (import.meta.main) {
+  mkdirSync(OUT, { recursive: true });
+  for (const f of readdirSync(OUT)) if (f.endsWith('.json')) rmSync(join(OUT, f));
+  for (const [f, text] of Object.entries(files())) writeFileSync(join(OUT, f), text);
+}

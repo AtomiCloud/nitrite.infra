@@ -1,0 +1,13 @@
+# Numbers from zinc's database, read by Alloy with the read-only user `monitoring_ro` (single columns only).
+# EVERY file of this folder: one query = one top-level key `snatcherseal_sql_<query>` (letters only after sql_), and each
+# value column is NAMED LIKE THE FINAL METRIC: Alloy cuts `snatcherseal_sql_<query>_` off (database.tpl.alloy), so the
+# column `bookings` of the key `snatcherseal_sql_bookings` is `snatcherseal_bookings`. Label columns are `usage: LABEL`.
+# Rules: no ids, no names and no dates of single people in a label. A count that is 0 is a row with 0; a query that
+# fails (a table or column is gone) gives NO series and snatcherseal_database_scrape_error = 1: never a silent 0.
+# Dashboards must not add `or vector(0)` to these numbers.
+snatcherseal_sql_read:
+  query: "SELECT extract(epoch FROM now())::float8 AS database_read_seconds"
+  metrics:
+    - database_read_seconds:
+        usage: GAUGE
+        description: The database's own clock (unix seconds) at the moment of the last read; how long ago is time() minus this

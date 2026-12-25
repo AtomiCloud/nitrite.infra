@@ -42,16 +42,16 @@ run "first_build_plans" {
     error_message = "expected one ACM validation record per brand name"
   }
   assert {
-    condition     = length(aws_ssm_parameter.user) == 12
-    error_message = "with no KTMB values, exactly the 3 optional Airwallex + 2 optional Google parameters (placeholders) are planned, for prod AND staging, plus the 2 STAGING-ONLY telemetry Access-token parameters"
+    condition     = length(aws_ssm_parameter.user) == 10
+    error_message = "with no KTMB values, exactly the 3 optional Airwallex + 2 optional Google parameters (placeholders) are planned, for prod AND staging"
   }
   assert {
     condition     = aws_ssm_parameter.user["staging:zinc/ATOMI_Payment__Airwallex__ClientId"].name == "/nitrite-staging/raichu/zinc/ATOMI_Payment__Airwallex__ClientId" && aws_ssm_parameter.user["zinc/ATOMI_Payment__Airwallex__ClientId"].name == "/nitrite/raichu/zinc/ATOMI_Payment__Airwallex__ClientId"
     error_message = "staging params go under /nitrite-staging/raichu, prod ones stay under /nitrite/raichu"
   }
   assert {
-    condition     = length(aws_ssm_parameter.generated) == 15 && aws_ssm_parameter.generated["staging:zinc/ATOMI_Encryption__Secret"].name == "/nitrite-staging/raichu/zinc/ATOMI_Encryption__Secret" && aws_ssm_parameter.generated["zinc/ATOMI_Encryption__Secret"].name == "/nitrite/raichu/zinc/ATOMI_Encryption__Secret"
-    error_message = "staging has its OWN 9 generated keys (incl. its multi-slot passport key and the 3 quote service keys), prod has 6 (incl. its own passport key); the prod keys keep their names (and addresses)"
+    condition     = length(aws_ssm_parameter.generated) == 18 && aws_ssm_parameter.generated["staging:zinc/ATOMI_Encryption__Secret"].name == "/nitrite-staging/raichu/zinc/ATOMI_Encryption__Secret" && aws_ssm_parameter.generated["zinc/ATOMI_Encryption__Secret"].name == "/nitrite/raichu/zinc/ATOMI_Encryption__Secret"
+    error_message = "staging has its OWN 10 generated keys (prod 8 with Argo CD's 2 read keys) (incl. its multi-slot passport key, the 3 quote service keys and silicon's cookie secret), prod has 8 (incl. its own passport key and the 2 Argo CD read keys); the prod keys keep their names (and addresses)"
   }
   assert {
     condition     = aws_acm_certificate.brand.domain_name == "snatcherseal.com" && toset(aws_acm_certificate.brand.subject_alternative_names) == toset(["www.snatcherseal.com", "auth.snatcherseal.com", "api.snatcherseal.com"])
@@ -64,6 +64,75 @@ run "first_build_plans" {
   assert {
     condition     = length(cloudflare_dns_record.acm_validation_staging) == 3 && length(cloudflare_dns_record.acm_validation) == 4
     error_message = "one validation record per staging name, prod's 4 records unchanged"
+  }
+  assert {
+    condition = (
+      aws_acm_certificate.backoffice_staging.domain_name == "backoffice.staging.snatcherseal.com" &&
+      length(cloudflare_dns_record.acm_validation_backoffice_staging) == 1 &&
+      aws_acm_certificate.staging.domain_name == "staging.snatcherseal.com" &&
+      length(cloudflare_dns_record.acm_validation_staging) == 3
+    )
+    error_message = "silicon (backoffice) staging has its OWN certificate with one name and one record; no existing certificate or record changes"
+  }
+  assert {
+    condition = (
+      aws_acm_certificate.grafana.domain_name == "grafana.snatcherseal.com" &&
+      length(cloudflare_dns_record.acm_validation_grafana) == 1 &&
+      length(cloudflare_dns_record.acm_validation) == 4
+    )
+    error_message = "Grafana has its OWN certificate with one name and one record; the existing ones do not change"
+  }
+  assert {
+    condition = (
+      aws_ssm_parameter.generated["staging:silicon/LOGTO_COOKIE_SECRET"].name == "/nitrite-staging/raichu/silicon/LOGTO_COOKIE_SECRET" &&
+      random_password.generated["staging:silicon/LOGTO_COOKIE_SECRET"].length == 48 &&
+      length([for k in keys(aws_ssm_parameter.generated) : k if strcontains(k, "silicon/")]) == 1 &&
+      length([for k in keys(aws_ssm_parameter.generated) : k if strcontains(k, "silicon/") && !startswith(k, "staging:")]) == 0
+    )
+    error_message = "silicon's cookie secret is in the STAGING tree only, its own value (never argon's), 48 characters"
+  }
+  assert {
+    condition = (
+      aws_s3_bucket.this["backup"].bucket == "snatcherseal-nitrite-raichu-backup" &&
+      aws_s3_bucket.this["staging_backup"].bucket == "snatcherseal-nitrite-raichu-staging-backup" &&
+      aws_s3_bucket_lifecycle_configuration.this["backup"].rule[0].noncurrent_version_expiration[0].noncurrent_days == 30 &&
+      aws_s3_bucket_lifecycle_configuration.this["backup"].rule[1].expiration[0].days == 30 &&
+      aws_s3_bucket_lifecycle_configuration.this["staging_backup"].rule[0].noncurrent_version_expiration[0].noncurrent_days == 3 &&
+      aws_s3_bucket_lifecycle_configuration.this["staging_backup"].rule[1].expiration[0].days == 14 &&
+      aws_s3_bucket_lifecycle_configuration.this["staging_store"].rule[0].noncurrent_version_expiration[0].noncurrent_days == 30 &&
+      length(aws_s3_bucket_lifecycle_configuration.this["staging_store"].rule) == 1
+    )
+    error_message = "production's buckets keep their retention (backup 30 days, old versions 30); only the staging backup bucket is short (14 days, old versions 3)"
+  }
+  assert {
+    condition = (
+      aws_eks_pod_identity_association.pod["zinc_maindb_staging"].namespace == "nitrite-staging" &&
+      aws_eks_pod_identity_association.pod["zinc_maindb_staging"].service_account == "zinc-maindb" &&
+      aws_eks_pod_identity_association.pod["lithium_maindb_staging"].namespace == "nitrite-staging" &&
+      aws_eks_pod_identity_association.pod["lithium_maindb_staging"].service_account == "lithium-maindb" &&
+      aws_eks_pod_identity_association.pod["zinc_maindb"].namespace == "nitrite" &&
+      aws_eks_pod_identity_association.pod["lithium_maindb"].namespace == "nitrite"
+    )
+    error_message = "staging's two database roles live in nitrite-staging; prod's two stay in nitrite (same addresses)"
+  }
+  assert {
+    condition = (
+      output.database_backup_resources["zinc_maindb"] == tolist(["arn:aws:s3:::snatcherseal-nitrite-raichu-backup", "arn:aws:s3:::snatcherseal-nitrite-raichu-backup/cnpg/zinc-maindb/*"]) &&
+      output.database_backup_resources["lithium_maindb"] == tolist(["arn:aws:s3:::snatcherseal-nitrite-raichu-backup", "arn:aws:s3:::snatcherseal-nitrite-raichu-backup/cnpg/lithium-maindb/*"]) &&
+      output.database_backup_resources["zinc_maindb_staging"] == tolist(["arn:aws:s3:::snatcherseal-nitrite-raichu-staging-backup", "arn:aws:s3:::snatcherseal-nitrite-raichu-staging-backup/cnpg/zinc-maindb/*"]) &&
+      output.database_backup_resources["lithium_maindb_staging"] == tolist(["arn:aws:s3:::snatcherseal-nitrite-raichu-staging-backup", "arn:aws:s3:::snatcherseal-nitrite-raichu-staging-backup/cnpg/lithium-maindb/*"])
+    )
+    error_message = "a staging database role reaches ONLY the staging backup bucket and only its own prefix; production's roles never name staging"
+  }
+  assert {
+    condition = (
+      aws_ssm_parameter.generated["argocd/REPO_KEY"].name == "/nitrite/raichu/argocd/REPO_KEY" &&
+      tls_private_key.generated["argocd/REPO_KEY"].algorithm == "ED25519" &&
+      aws_ssm_parameter.generated["argocd/REPO_KEY_ZINC"].name == "/nitrite/raichu/argocd/REPO_KEY_ZINC" &&
+      alltrue([for k in keys(aws_ssm_parameter.generated) : tls_private_key.generated[k].algorithm == "ED25519" if strcontains(k, "argocd/")]) &&
+      toset([for k in keys(aws_ssm_parameter.generated) : k if strcontains(k, "argocd/")]) == toset(["argocd/REPO_KEY", "argocd/REPO_KEY_ZINC"])
+    )
+    error_message = "Argo CD gets one ed25519 read key per repo it reads (infra, zinc; none for tin, helium, argon: their charts are copies in this repo), all in the PROD tree"
   }
   assert {
     condition     = aws_eks_pod_identity_association.pod["zinc_api_staging"].namespace == "nitrite-staging" && aws_s3_bucket.this["staging_store"].bucket == "snatcherseal-nitrite-raichu-staging-store"
@@ -110,7 +179,7 @@ run "handed_over_store_bucket_leaves_config" {
     handed_over_buckets         = ["store"]
   }
   assert {
-    condition     = keys(aws_s3_bucket.this) == ["backup", "staging_store"] && length(aws_s3_bucket_policy.this) == 2
+    condition     = keys(aws_s3_bucket.this) == ["backup", "staging_backup", "staging_store"] && length(aws_s3_bucket_policy.this) == 3
     error_message = "a handed-over bucket must leave this stack (no re-create after state rm)"
   }
 }
@@ -120,12 +189,14 @@ run "rotation_of_one_key_plans" {
   variables {
     rotate_generated_secrets = ["argon/LOGTO_COOKIE_SECRET"]
     derived_secrets = {
-      zinc          = { encryption_secret = "a0000000000000000000000000000000", email_token_key = "b0000000000000000000000000000000", pii_reference_key = "p000000000000000000000000000000000000000000000000000000000000000", passport_key_secret = "j000000000000000000000000000000000000000000000000000000000000000" }
-      tin           = { encryptor_key = "c0000000000000000000000000000000" }
-      staging_zinc  = { encryption_secret = "e0000000000000000000000000000000", email_token_key = "f0000000000000000000000000000000", pii_reference_key = "q000000000000000000000000000000000000000000000000000000000000000", passport_key_secret = "k000000000000000000000000000000000000000000000000000000000000000" }
-      staging_tin   = { encryptor_key = "g0000000000000000000000000000000" }
-      staging_argon = { logto_cookie_secret = "h00000000000000000000000000000000000000000000000" }
-      staging_quote = { quote_token = "t00000000000000000000000000000000000000000000000", db_password = "w000000000000000000000000000000000000000", deploy_key = "not-a-real-key" }
+      zinc            = { encryption_secret = "a0000000000000000000000000000000", email_token_key = "b0000000000000000000000000000000", pii_reference_key = "p000000000000000000000000000000000000000000000000000000000000000", passport_key_secret = "j000000000000000000000000000000000000000000000000000000000000000" }
+      tin             = { encryptor_key = "c0000000000000000000000000000000" }
+      staging_zinc    = { encryption_secret = "e0000000000000000000000000000000", email_token_key = "f0000000000000000000000000000000", pii_reference_key = "q000000000000000000000000000000000000000000000000000000000000000", passport_key_secret = "k000000000000000000000000000000000000000000000000000000000000000" }
+      staging_tin     = { encryptor_key = "g0000000000000000000000000000000" }
+      staging_argon   = { logto_cookie_secret = "h00000000000000000000000000000000000000000000000" }
+      staging_silicon = { logto_cookie_secret = "s00000000000000000000000000000000000000000000000" }
+      argocd          = { repo_key = "not-a-real-key", repo_key_zinc = "not-a-real-key" }
+      staging_quote   = { quote_token = "t00000000000000000000000000000000000000000000000", db_password = "w000000000000000000000000000000000000000", deploy_key = "not-a-real-key" }
     }
   }
 }
@@ -147,13 +218,15 @@ run "restore_with_derived_plans" {
   command = plan
   variables {
     derived_secrets = {
-      zinc          = { encryption_secret = "a0000000000000000000000000000000", email_token_key = "b0000000000000000000000000000000", pii_reference_key = "p000000000000000000000000000000000000000000000000000000000000000", passport_key_secret = "j000000000000000000000000000000000000000000000000000000000000000" }
-      tin           = { encryptor_key = "c0000000000000000000000000000000" }
-      argon         = { logto_cookie_secret = "d00000000000000000000000000000000000000000000000" }
-      staging_zinc  = { encryption_secret = "e0000000000000000000000000000000", email_token_key = "f0000000000000000000000000000000", pii_reference_key = "q000000000000000000000000000000000000000000000000000000000000000", passport_key_secret = "k000000000000000000000000000000000000000000000000000000000000000" }
-      staging_tin   = { encryptor_key = "g0000000000000000000000000000000" }
-      staging_argon = { logto_cookie_secret = "h00000000000000000000000000000000000000000000000" }
-      staging_quote = { quote_token = "t00000000000000000000000000000000000000000000000", db_password = "w000000000000000000000000000000000000000", deploy_key = "not-a-real-key" }
+      zinc            = { encryption_secret = "a0000000000000000000000000000000", email_token_key = "b0000000000000000000000000000000", pii_reference_key = "p000000000000000000000000000000000000000000000000000000000000000", passport_key_secret = "j000000000000000000000000000000000000000000000000000000000000000" }
+      tin             = { encryptor_key = "c0000000000000000000000000000000" }
+      argon           = { logto_cookie_secret = "d00000000000000000000000000000000000000000000000" }
+      staging_zinc    = { encryption_secret = "e0000000000000000000000000000000", email_token_key = "f0000000000000000000000000000000", pii_reference_key = "q000000000000000000000000000000000000000000000000000000000000000", passport_key_secret = "k000000000000000000000000000000000000000000000000000000000000000" }
+      staging_tin     = { encryptor_key = "g0000000000000000000000000000000" }
+      staging_argon   = { logto_cookie_secret = "h00000000000000000000000000000000000000000000000" }
+      staging_silicon = { logto_cookie_secret = "s00000000000000000000000000000000000000000000000" }
+      argocd          = { repo_key = "not-a-real-key", repo_key_zinc = "not-a-real-key" }
+      staging_quote   = { quote_token = "t00000000000000000000000000000000000000000000000", db_password = "w000000000000000000000000000000000000000", deploy_key = "not-a-real-key" }
     }
   }
 }
@@ -294,12 +367,14 @@ run "adding_pii_reference_key_needs_the_explicit_flag" {
   command = plan
   variables {
     derived_secrets = {
-      zinc          = { encryption_secret = "a0000000000000000000000000000000", email_token_key = "b0000000000000000000000000000000" }
-      tin           = { encryptor_key = "c0000000000000000000000000000000" }
-      argon         = { logto_cookie_secret = "d00000000000000000000000000000000000000000000000" }
-      staging_zinc  = { encryption_secret = "e0000000000000000000000000000000", email_token_key = "f0000000000000000000000000000000" }
-      staging_tin   = { encryptor_key = "g0000000000000000000000000000000" }
-      staging_argon = { logto_cookie_secret = "h00000000000000000000000000000000000000000000000" }
+      zinc            = { encryption_secret = "a0000000000000000000000000000000", email_token_key = "b0000000000000000000000000000000" }
+      tin             = { encryptor_key = "c0000000000000000000000000000000" }
+      argon           = { logto_cookie_secret = "d00000000000000000000000000000000000000000000000" }
+      staging_zinc    = { encryption_secret = "e0000000000000000000000000000000", email_token_key = "f0000000000000000000000000000000" }
+      staging_tin     = { encryptor_key = "g0000000000000000000000000000000" }
+      staging_argon   = { logto_cookie_secret = "h00000000000000000000000000000000000000000000000" }
+      staging_silicon = { logto_cookie_secret = "s00000000000000000000000000000000000000000000000" }
+      argocd          = { repo_key = "not-a-real-key", repo_key_zinc = "not-a-real-key" }
     }
   }
   override_data {
@@ -318,12 +393,14 @@ run "adding_pii_reference_key_with_the_flag_keeps_live_keys" {
   variables {
     allow_new_generated_secrets = true
     derived_secrets = {
-      zinc          = { encryption_secret = "a0000000000000000000000000000000", email_token_key = "b0000000000000000000000000000000" }
-      tin           = { encryptor_key = "c0000000000000000000000000000000" }
-      argon         = { logto_cookie_secret = "d00000000000000000000000000000000000000000000000" }
-      staging_zinc  = { encryption_secret = "e0000000000000000000000000000000", email_token_key = "f0000000000000000000000000000000" }
-      staging_tin   = { encryptor_key = "g0000000000000000000000000000000" }
-      staging_argon = { logto_cookie_secret = "h00000000000000000000000000000000000000000000000" }
+      zinc            = { encryption_secret = "a0000000000000000000000000000000", email_token_key = "b0000000000000000000000000000000" }
+      tin             = { encryptor_key = "c0000000000000000000000000000000" }
+      argon           = { logto_cookie_secret = "d00000000000000000000000000000000000000000000000" }
+      staging_zinc    = { encryption_secret = "e0000000000000000000000000000000", email_token_key = "f0000000000000000000000000000000" }
+      staging_tin     = { encryptor_key = "g0000000000000000000000000000000" }
+      staging_argon   = { logto_cookie_secret = "h00000000000000000000000000000000000000000000000" }
+      staging_silicon = { logto_cookie_secret = "s00000000000000000000000000000000000000000000000" }
+      argocd          = { repo_key = "not-a-real-key", repo_key_zinc = "not-a-real-key" }
     }
   }
   override_data {
@@ -539,42 +616,6 @@ run "google_client_sealed_reaches_both_trees" {
   }
 }
 
-run "telemetry_access_token_defaults_to_the_placeholder_in_staging_only" {
-  command = plan
-  variables {
-    allow_new_generated_secrets = true
-  }
-  assert {
-    condition     = nonsensitive(aws_ssm_parameter.user["staging:telemetry/CF_ACCESS_CLIENT_ID"].value) == "__UNSET__" && nonsensitive(aws_ssm_parameter.user["staging:telemetry/CF_ACCESS_CLIENT_SECRET"].value) == "__UNSET__"
-    error_message = "unsealed telemetry Access token = the placeholder, never an empty value"
-  }
-  assert {
-    condition     = aws_ssm_parameter.user["staging:telemetry/CF_ACCESS_CLIENT_ID"].name == "/nitrite-staging/raichu/telemetry/CF_ACCESS_CLIENT_ID" && aws_ssm_parameter.user["staging:telemetry/CF_ACCESS_CLIENT_SECRET"].name == "/nitrite-staging/raichu/telemetry/CF_ACCESS_CLIENT_SECRET"
-    error_message = "the telemetry Access token sits under telemetry/ in the STAGING SSM tree"
-  }
-  assert {
-    condition     = length([for k in keys(aws_ssm_parameter.user) : k if strcontains(k, "telemetry/")]) == 2 && length([for p in values(aws_ssm_parameter.user) : p.name if startswith(p.name, "/nitrite/raichu/telemetry/")]) == 0
-    error_message = "prod has NO telemetry parameter: only the two staging ones exist"
-  }
-}
-
-run "telemetry_access_token_sealed_reaches_staging_only" {
-  command = plan
-  variables {
-    allow_new_generated_secrets            = true
-    primordial_obs_cf_access_client_id     = "test-client-id.access"
-    primordial_obs_cf_access_client_secret = "test-client-secret"
-  }
-  assert {
-    condition     = nonsensitive(aws_ssm_parameter.user["staging:telemetry/CF_ACCESS_CLIENT_ID"].value) == "test-client-id.access" && nonsensitive(aws_ssm_parameter.user["staging:telemetry/CF_ACCESS_CLIENT_SECRET"].value) == "test-client-secret"
-    error_message = "the sealed Access token lands in the staging tree"
-  }
-  assert {
-    condition     = length([for p in values(aws_ssm_parameter.user) : p.name if startswith(p.name, "/nitrite/raichu/telemetry/")]) == 0
-    error_message = "even when sealed, prod gets no telemetry parameter"
-  }
-}
-
 # zinc PR 51 (multi-slot): Booking:PassportKeySecret added to the RUNNING staging env only.
 # derived.sops.yaml and SSM hold every older key; the apply needs the flag once, mints ONLY
 # the staging passport key, and every live key keeps its derived value.
@@ -582,12 +623,14 @@ run "adding_staging_passport_key_needs_the_explicit_flag" {
   command = plan
   variables {
     derived_secrets = {
-      zinc          = { encryption_secret = "a0000000000000000000000000000000", email_token_key = "b0000000000000000000000000000000", pii_reference_key = "p000000000000000000000000000000000000000000000000000000000000000", passport_key_secret = "j000000000000000000000000000000000000000000000000000000000000000" }
-      tin           = { encryptor_key = "c0000000000000000000000000000000" }
-      argon         = { logto_cookie_secret = "d00000000000000000000000000000000000000000000000" }
-      staging_zinc  = { encryption_secret = "e0000000000000000000000000000000", email_token_key = "f0000000000000000000000000000000", pii_reference_key = "q000000000000000000000000000000000000000000000000000000000000000" }
-      staging_tin   = { encryptor_key = "g0000000000000000000000000000000" }
-      staging_argon = { logto_cookie_secret = "h00000000000000000000000000000000000000000000000" }
+      zinc            = { encryption_secret = "a0000000000000000000000000000000", email_token_key = "b0000000000000000000000000000000", pii_reference_key = "p000000000000000000000000000000000000000000000000000000000000000", passport_key_secret = "j000000000000000000000000000000000000000000000000000000000000000" }
+      tin             = { encryptor_key = "c0000000000000000000000000000000" }
+      argon           = { logto_cookie_secret = "d00000000000000000000000000000000000000000000000" }
+      staging_zinc    = { encryption_secret = "e0000000000000000000000000000000", email_token_key = "f0000000000000000000000000000000", pii_reference_key = "q000000000000000000000000000000000000000000000000000000000000000" }
+      staging_tin     = { encryptor_key = "g0000000000000000000000000000000" }
+      staging_argon   = { logto_cookie_secret = "h00000000000000000000000000000000000000000000000" }
+      staging_silicon = { logto_cookie_secret = "s00000000000000000000000000000000000000000000000" }
+      argocd          = { repo_key = "not-a-real-key", repo_key_zinc = "not-a-real-key" }
     }
   }
   override_data {
@@ -606,12 +649,14 @@ run "adding_staging_passport_key_with_the_flag_keeps_live_keys" {
   variables {
     allow_new_generated_secrets = true
     derived_secrets = {
-      zinc          = { encryption_secret = "a0000000000000000000000000000000", email_token_key = "b0000000000000000000000000000000", pii_reference_key = "p000000000000000000000000000000000000000000000000000000000000000", passport_key_secret = "j000000000000000000000000000000000000000000000000000000000000000" }
-      tin           = { encryptor_key = "c0000000000000000000000000000000" }
-      argon         = { logto_cookie_secret = "d00000000000000000000000000000000000000000000000" }
-      staging_zinc  = { encryption_secret = "e0000000000000000000000000000000", email_token_key = "f0000000000000000000000000000000", pii_reference_key = "q000000000000000000000000000000000000000000000000000000000000000" }
-      staging_tin   = { encryptor_key = "g0000000000000000000000000000000" }
-      staging_argon = { logto_cookie_secret = "h00000000000000000000000000000000000000000000000" }
+      zinc            = { encryption_secret = "a0000000000000000000000000000000", email_token_key = "b0000000000000000000000000000000", pii_reference_key = "p000000000000000000000000000000000000000000000000000000000000000", passport_key_secret = "j000000000000000000000000000000000000000000000000000000000000000" }
+      tin             = { encryptor_key = "c0000000000000000000000000000000" }
+      argon           = { logto_cookie_secret = "d00000000000000000000000000000000000000000000000" }
+      staging_zinc    = { encryption_secret = "e0000000000000000000000000000000", email_token_key = "f0000000000000000000000000000000", pii_reference_key = "q000000000000000000000000000000000000000000000000000000000000000" }
+      staging_tin     = { encryptor_key = "g0000000000000000000000000000000" }
+      staging_argon   = { logto_cookie_secret = "h00000000000000000000000000000000000000000000000" }
+      staging_silicon = { logto_cookie_secret = "s00000000000000000000000000000000000000000000000" }
+      argocd          = { repo_key = "not-a-real-key", repo_key_zinc = "not-a-real-key" }
     }
   }
   override_data {
@@ -642,12 +687,14 @@ run "adding_staging_quote_keys_needs_the_explicit_flag" {
   command = plan
   variables {
     derived_secrets = {
-      zinc          = { encryption_secret = "a0000000000000000000000000000000", email_token_key = "b0000000000000000000000000000000", pii_reference_key = "p000000000000000000000000000000000000000000000000000000000000000", passport_key_secret = "j000000000000000000000000000000000000000000000000000000000000000" }
-      tin           = { encryptor_key = "c0000000000000000000000000000000" }
-      argon         = { logto_cookie_secret = "d00000000000000000000000000000000000000000000000" }
-      staging_zinc  = { encryption_secret = "e0000000000000000000000000000000", email_token_key = "f0000000000000000000000000000000", pii_reference_key = "q000000000000000000000000000000000000000000000000000000000000000", passport_key_secret = "k000000000000000000000000000000000000000000000000000000000000000" }
-      staging_tin   = { encryptor_key = "g0000000000000000000000000000000" }
-      staging_argon = { logto_cookie_secret = "h00000000000000000000000000000000000000000000000" }
+      zinc            = { encryption_secret = "a0000000000000000000000000000000", email_token_key = "b0000000000000000000000000000000", pii_reference_key = "p000000000000000000000000000000000000000000000000000000000000000", passport_key_secret = "j000000000000000000000000000000000000000000000000000000000000000" }
+      tin             = { encryptor_key = "c0000000000000000000000000000000" }
+      argon           = { logto_cookie_secret = "d00000000000000000000000000000000000000000000000" }
+      staging_zinc    = { encryption_secret = "e0000000000000000000000000000000", email_token_key = "f0000000000000000000000000000000", pii_reference_key = "q000000000000000000000000000000000000000000000000000000000000000", passport_key_secret = "k000000000000000000000000000000000000000000000000000000000000000" }
+      staging_tin     = { encryptor_key = "g0000000000000000000000000000000" }
+      staging_argon   = { logto_cookie_secret = "h00000000000000000000000000000000000000000000000" }
+      staging_silicon = { logto_cookie_secret = "s00000000000000000000000000000000000000000000000" }
+      argocd          = { repo_key = "not-a-real-key", repo_key_zinc = "not-a-real-key" }
     }
   }
   override_data {
@@ -666,12 +713,14 @@ run "adding_staging_quote_keys_with_the_flag_keeps_live_keys" {
   variables {
     allow_new_generated_secrets = true
     derived_secrets = {
-      zinc          = { encryption_secret = "a0000000000000000000000000000000", email_token_key = "b0000000000000000000000000000000", pii_reference_key = "p000000000000000000000000000000000000000000000000000000000000000", passport_key_secret = "j000000000000000000000000000000000000000000000000000000000000000" }
-      tin           = { encryptor_key = "c0000000000000000000000000000000" }
-      argon         = { logto_cookie_secret = "d00000000000000000000000000000000000000000000000" }
-      staging_zinc  = { encryption_secret = "e0000000000000000000000000000000", email_token_key = "f0000000000000000000000000000000", pii_reference_key = "q000000000000000000000000000000000000000000000000000000000000000", passport_key_secret = "k000000000000000000000000000000000000000000000000000000000000000" }
-      staging_tin   = { encryptor_key = "g0000000000000000000000000000000" }
-      staging_argon = { logto_cookie_secret = "h00000000000000000000000000000000000000000000000" }
+      zinc            = { encryption_secret = "a0000000000000000000000000000000", email_token_key = "b0000000000000000000000000000000", pii_reference_key = "p000000000000000000000000000000000000000000000000000000000000000", passport_key_secret = "j000000000000000000000000000000000000000000000000000000000000000" }
+      tin             = { encryptor_key = "c0000000000000000000000000000000" }
+      argon           = { logto_cookie_secret = "d00000000000000000000000000000000000000000000000" }
+      staging_zinc    = { encryption_secret = "e0000000000000000000000000000000", email_token_key = "f0000000000000000000000000000000", pii_reference_key = "q000000000000000000000000000000000000000000000000000000000000000", passport_key_secret = "k000000000000000000000000000000000000000000000000000000000000000" }
+      staging_tin     = { encryptor_key = "g0000000000000000000000000000000" }
+      staging_argon   = { logto_cookie_secret = "h00000000000000000000000000000000000000000000000" }
+      staging_silicon = { logto_cookie_secret = "s00000000000000000000000000000000000000000000000" }
+      argocd          = { repo_key = "not-a-real-key", repo_key_zinc = "not-a-real-key" }
     }
   }
   override_data {
@@ -709,13 +758,15 @@ run "live_quote_deploy_key_missing_from_derived_fails" {
   variables {
     allow_new_generated_secrets = true
     derived_secrets = {
-      zinc          = { encryption_secret = "a0000000000000000000000000000000", email_token_key = "b0000000000000000000000000000000", pii_reference_key = "p000000000000000000000000000000000000000000000000000000000000000", passport_key_secret = "j000000000000000000000000000000000000000000000000000000000000000" }
-      tin           = { encryptor_key = "c0000000000000000000000000000000" }
-      argon         = { logto_cookie_secret = "d00000000000000000000000000000000000000000000000" }
-      staging_zinc  = { encryption_secret = "e0000000000000000000000000000000", email_token_key = "f0000000000000000000000000000000", pii_reference_key = "q000000000000000000000000000000000000000000000000000000000000000", passport_key_secret = "k000000000000000000000000000000000000000000000000000000000000000" }
-      staging_tin   = { encryptor_key = "g0000000000000000000000000000000" }
-      staging_argon = { logto_cookie_secret = "h00000000000000000000000000000000000000000000000" }
-      staging_quote = { quote_token = "t00000000000000000000000000000000000000000000000", db_password = "w000000000000000000000000000000000000000" }
+      zinc            = { encryption_secret = "a0000000000000000000000000000000", email_token_key = "b0000000000000000000000000000000", pii_reference_key = "p000000000000000000000000000000000000000000000000000000000000000", passport_key_secret = "j000000000000000000000000000000000000000000000000000000000000000" }
+      tin             = { encryptor_key = "c0000000000000000000000000000000" }
+      argon           = { logto_cookie_secret = "d00000000000000000000000000000000000000000000000" }
+      staging_zinc    = { encryption_secret = "e0000000000000000000000000000000", email_token_key = "f0000000000000000000000000000000", pii_reference_key = "q000000000000000000000000000000000000000000000000000000000000000", passport_key_secret = "k000000000000000000000000000000000000000000000000000000000000000" }
+      staging_tin     = { encryptor_key = "g0000000000000000000000000000000" }
+      staging_argon   = { logto_cookie_secret = "h00000000000000000000000000000000000000000000000" }
+      staging_silicon = { logto_cookie_secret = "s00000000000000000000000000000000000000000000000" }
+      argocd          = { repo_key = "not-a-real-key", repo_key_zinc = "not-a-real-key" }
+      staging_quote   = { quote_token = "t00000000000000000000000000000000000000000000000", db_password = "w000000000000000000000000000000000000000" }
     }
   }
   override_data {
@@ -730,13 +781,15 @@ run "rotating_the_quote_deploy_key_takes_the_fresh_key" {
   variables {
     rotate_generated_secrets = ["staging:quote/DEPLOY_KEY"]
     derived_secrets = {
-      zinc          = { encryption_secret = "a0000000000000000000000000000000", email_token_key = "b0000000000000000000000000000000", pii_reference_key = "p000000000000000000000000000000000000000000000000000000000000000", passport_key_secret = "j000000000000000000000000000000000000000000000000000000000000000" }
-      tin           = { encryptor_key = "c0000000000000000000000000000000" }
-      argon         = { logto_cookie_secret = "d00000000000000000000000000000000000000000000000" }
-      staging_zinc  = { encryption_secret = "e0000000000000000000000000000000", email_token_key = "f0000000000000000000000000000000", pii_reference_key = "q000000000000000000000000000000000000000000000000000000000000000", passport_key_secret = "k000000000000000000000000000000000000000000000000000000000000000" }
-      staging_tin   = { encryptor_key = "g0000000000000000000000000000000" }
-      staging_argon = { logto_cookie_secret = "h00000000000000000000000000000000000000000000000" }
-      staging_quote = { quote_token = "t00000000000000000000000000000000000000000000000", db_password = "w000000000000000000000000000000000000000", deploy_key = "old-key-from-derived" }
+      zinc            = { encryption_secret = "a0000000000000000000000000000000", email_token_key = "b0000000000000000000000000000000", pii_reference_key = "p000000000000000000000000000000000000000000000000000000000000000", passport_key_secret = "j000000000000000000000000000000000000000000000000000000000000000" }
+      tin             = { encryptor_key = "c0000000000000000000000000000000" }
+      argon           = { logto_cookie_secret = "d00000000000000000000000000000000000000000000000" }
+      staging_zinc    = { encryption_secret = "e0000000000000000000000000000000", email_token_key = "f0000000000000000000000000000000", pii_reference_key = "q000000000000000000000000000000000000000000000000000000000000000", passport_key_secret = "k000000000000000000000000000000000000000000000000000000000000000" }
+      staging_tin     = { encryptor_key = "g0000000000000000000000000000000" }
+      staging_argon   = { logto_cookie_secret = "h00000000000000000000000000000000000000000000000" }
+      staging_silicon = { logto_cookie_secret = "s00000000000000000000000000000000000000000000000" }
+      argocd          = { repo_key = "not-a-real-key", repo_key_zinc = "not-a-real-key" }
+      staging_quote   = { quote_token = "t00000000000000000000000000000000000000000000000", db_password = "w000000000000000000000000000000000000000", deploy_key = "old-key-from-derived" }
     }
   }
   override_resource {

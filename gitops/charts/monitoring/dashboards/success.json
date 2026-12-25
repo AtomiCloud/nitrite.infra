@@ -1,0 +1,367 @@
+{
+ "uid": "success",
+ "title": "7 Success",
+ "description": "How many bookings get a ticket",
+ "tags": [
+  "snatcherseal"
+ ],
+ "schemaVersion": 41,
+ "editable": false,
+ "graphTooltip": 1,
+ "refresh": "1m",
+ "timezone": "browser",
+ "time": {
+  "from": "now-24h",
+  "to": "now"
+ },
+ "templating": {
+  "list": [
+   {
+    "name": "namespace",
+    "label": "namespace",
+    "type": "custom",
+    "description": "nitrite = production, nitrite-staging = staging",
+    "query": "nitrite,nitrite-staging",
+    "includeAll": false,
+    "multi": false,
+    "hide": 0,
+    "skipUrlSync": false,
+    "options": [
+     {
+      "text": "nitrite",
+      "value": "nitrite",
+      "selected": false
+     },
+     {
+      "text": "nitrite-staging",
+      "value": "nitrite-staging",
+      "selected": true
+     }
+    ],
+    "current": {
+     "text": "nitrite-staging",
+     "value": "nitrite-staging"
+    }
+   }
+  ]
+ },
+ "annotations": {
+  "list": []
+ },
+ "links": [
+  {
+   "type": "dashboards",
+   "title": "Other dashboards",
+   "tags": [
+    "snatcherseal"
+   ],
+   "asDropdown": true,
+   "includeVars": true,
+   "keepTime": true,
+   "icon": "external link",
+   "targetBlank": false
+  }
+ ],
+ "panels": [
+  {
+   "id": 1,
+   "type": "text",
+   "title": "",
+   "gridPos": {
+    "x": 0,
+    "y": 0,
+    "w": 24,
+    "h": 6
+   },
+   "options": {
+    "mode": "markdown",
+    "content": "**Success rate = tickets bought / bookings that really had their chance**, travel days of the last 7 full days (Singapore time). Left out: a customer who cancelled before a ticket, PayNow never paid or paid late, duplicates, and guaranteed groups whose card said no or whose unpaid seat never got a ticket. Admin counts differently, so the two are not the same."
+   },
+   "transparent": true
+  },
+  {
+   "id": 2,
+   "type": "stat",
+   "title": "Success rate",
+   "description": "Travel dates of the last 7 full days.",
+   "gridPos": {
+    "x": 0,
+    "y": 6,
+    "w": 8,
+    "h": 6
+   },
+   "datasource": {
+    "type": "prometheus",
+    "uid": "numbers"
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "numbers"
+     },
+     "expr": "sum(snatcherseal_success_bought{namespace=\"$namespace\"}) / (sum(snatcherseal_success_counted{namespace=\"$namespace\"}) > 0)",
+     "legendFormat": "Success rate",
+     "instant": true,
+     "range": false
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "percentunit",
+     "noValue": "not collected here",
+     "color": {
+      "mode": "thresholds"
+     },
+     "thresholds": {
+      "mode": "absolute",
+      "steps": [
+       {
+        "color": "text",
+        "value": null
+       }
+      ]
+     },
+     "decimals": 0,
+     "mappings": []
+    },
+    "overrides": []
+   },
+   "options": {
+    "text": {
+     "titleSize": 14,
+     "valueSize": 30
+    },
+    "orientation": "auto",
+    "reduceOptions": {
+     "calcs": [
+      "lastNotNull"
+     ],
+     "fields": "",
+     "values": false
+    },
+    "colorMode": "value",
+    "graphMode": "none",
+    "justifyMode": "auto",
+    "textMode": "auto",
+    "wideLayout": true
+   }
+  },
+  {
+   "id": 3,
+   "type": "stat",
+   "title": "Got a ticket",
+   "description": "Of the bookings that had their chance.",
+   "gridPos": {
+    "x": 8,
+    "y": 6,
+    "w": 8,
+    "h": 6
+   },
+   "datasource": {
+    "type": "prometheus",
+    "uid": "numbers"
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "numbers"
+     },
+     "expr": "sum(snatcherseal_success_bought{namespace=\"$namespace\"})",
+     "legendFormat": "Got a ticket",
+     "instant": true,
+     "range": false
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "suffix: bookings",
+     "noValue": "not collected here",
+     "color": {
+      "mode": "thresholds"
+     },
+     "thresholds": {
+      "mode": "absolute",
+      "steps": [
+       {
+        "color": "text",
+        "value": null
+       }
+      ]
+     },
+     "mappings": [
+      {
+       "type": "value",
+       "options": {
+        "1": {
+         "text": "1 booking"
+        }
+       }
+      }
+     ]
+    },
+    "overrides": []
+   },
+   "options": {
+    "text": {
+     "titleSize": 14,
+     "valueSize": 30
+    },
+    "orientation": "auto",
+    "reduceOptions": {
+     "calcs": [
+      "lastNotNull"
+     ],
+     "fields": "",
+     "values": false
+    },
+    "colorMode": "value",
+    "graphMode": "none",
+    "justifyMode": "auto",
+    "textMode": "auto",
+    "wideLayout": true
+   }
+  },
+  {
+   "id": 4,
+   "type": "stat",
+   "title": "Had their chance",
+   "description": "With few bookings the percentage says little.",
+   "gridPos": {
+    "x": 16,
+    "y": 6,
+    "w": 8,
+    "h": 6
+   },
+   "datasource": {
+    "type": "prometheus",
+    "uid": "numbers"
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "numbers"
+     },
+     "expr": "sum(snatcherseal_success_counted{namespace=\"$namespace\"})",
+     "legendFormat": "Had their chance",
+     "instant": true,
+     "range": false
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "suffix: bookings",
+     "noValue": "not collected here",
+     "color": {
+      "mode": "thresholds"
+     },
+     "thresholds": {
+      "mode": "absolute",
+      "steps": [
+       {
+        "color": "text",
+        "value": null
+       }
+      ]
+     },
+     "mappings": [
+      {
+       "type": "value",
+       "options": {
+        "1": {
+         "text": "1 booking"
+        }
+       }
+      }
+     ]
+    },
+    "overrides": []
+   },
+   "options": {
+    "text": {
+     "titleSize": 14,
+     "valueSize": 30
+    },
+    "orientation": "auto",
+    "reduceOptions": {
+     "calcs": [
+      "lastNotNull"
+     ],
+     "fields": "",
+     "values": false
+    },
+    "colorMode": "value",
+    "graphMode": "none",
+    "justifyMode": "auto",
+    "textMode": "auto",
+    "wideLayout": true
+   }
+  },
+  {
+   "id": 5,
+   "type": "timeseries",
+   "title": "Success rate over time",
+   "description": "Each point looks at the 7 full days before it.",
+   "gridPos": {
+    "x": 0,
+    "y": 12,
+    "w": 24,
+    "h": 9
+   },
+   "datasource": {
+    "type": "prometheus",
+    "uid": "numbers"
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "numbers"
+     },
+     "expr": "sum(snatcherseal_success_bought{namespace=\"$namespace\"}) / (sum(snatcherseal_success_counted{namespace=\"$namespace\"}) > 0)",
+     "legendFormat": "Success rate over time",
+     "instant": false,
+     "range": true
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "percentunit",
+     "noValue": "not collected here",
+     "color": {
+      "mode": "palette-classic-by-name"
+     },
+     "decimals": 0,
+     "min": 0,
+     "max": 1,
+     "custom": {
+      "lineWidth": 2,
+      "fillOpacity": 0,
+      "showPoints": "auto",
+      "pointSize": 4,
+      "spanNulls": 300000,
+      "axisSoftMax": 1
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "legend": {
+     "displayMode": "list",
+     "placement": "bottom",
+     "showLegend": false
+    },
+    "tooltip": {
+     "mode": "multi",
+     "sort": "desc"
+    }
+   }
+  }
+ ]
+}

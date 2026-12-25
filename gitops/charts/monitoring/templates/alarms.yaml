@@ -1,0 +1,165 @@
+{{- /* alarms/alarms.yaml -> Grafana rules. Grafana shows them as soon as it runs; they are SENT only with `alarms.send`. */}}
+{{- if .Values.grafana.enabled }}
+{{- $on := include "monitoring.namespaces" . | fromJsonArray }}
+{{- $every := list }}
+{{- range $on }}{{ $every = append $every (printf "label_set(vector(1), \"namespace\", %q)" .) }}{{ end }}
+{{- $selector := dict "matchLabels" (dict "grafana" "snatcherseal") }}
+{{- $level := "{{ if or" }}
+{{- range .Values.alarms.pages }}{{ $level = printf "%s (eq $labels.namespace %q)" $level . }}{{ end }}
+{{- $level = printf "%s false }}page{{ else }}message{{ end }}" $level }}
+{{- $rules := list }}
+{{- range $a := .Files.Get "alarms/alarms.yaml" | fromYamlArray }}
+{{- $expr := default "" $a.expr | replace "$EVERY_NAMESPACE" (printf "(%s)" (join " or " $every)) | trim }}
+{{- $ask := dict "refId" "A" "datasourceUid" "numbers" "relativeTimeRange" (dict "from" 600 "to" 0)
+  "model" (dict "refId" "A" "expr" $expr "instant" true "range" false) }}
+{{- if $a.logs }}{{- /* how far back it looks stands in the question itself (_time) */}}
+{{- $ask = dict "refId" "A" "datasourceUid" "logs" "relativeTimeRange" (dict "from" 7200 "to" 0)
+  "model" (dict "refId" "A" "expr" (trim $a.logs) "queryType" "stats") }}
+{{- end }}
+{{- $data := list $ask
+  (dict "refId" "B" "datasourceUid" "__expr__" "relativeTimeRange" (dict "from" 600 "to" 0)
+    "model" (dict "refId" "B" "type" "threshold" "expression" "A" "conditions" (list (dict "evaluator" (dict "type" "gt" "params" (list 0)))))) }}
+{{- $rules = append $rules (dict
+  "uid" $a.name "title" $a.name "condition" "B" "for" $a.for "data" $data
+  "noDataState" "OK"
+  "execErrState" "KeepLast"
+  "labels" (dict "level" (ternary $level "message" $a.page))
+  "annotations" (dict "summary" $a.means "description" $a.do "no_data" $a.no_data)) }}
+{{- end }}
+---
+apiVersion: grafana.integreatly.org/v1beta1
+kind: GrafanaAlertRuleGroup
+metadata:
+  name: alarms
+  namespace: {{ .Release.Namespace }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "6"
+spec:
+  instanceSelector: {{ toJson $selector }}
+  folderRef: snatcherseal
+  interval: 1m
+  # no answer (noDataState OK) = nothing is wrong; what missing numbers mean stands at each alarm. A store that does not
+  # answer (execErrState KeepLast) changes no alarm: then the sign of life stops, and that is alarm 8
+  rules: {{- toYaml $rules | nindent 4 }}
+{{- if .Values.alarms.send }}
+---
+apiVersion: external-secrets.io/v1
+kind: SecretStore
+metadata:
+  name: aws-ssm
+  namespace: {{ .Release.Namespace }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-5"
+spec:
+  provider:
+    aws:
+      service: ParameterStore
+      region: ap-southeast-1
+      prefix: {{ .Values.alarms.ssmPath }}
+      # No auth block: ESO uses its EKS Pod Identity role. This store reads only the path above
+---
+# from terraform. The on-call tool is changed HERE and nowhere else
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: alarms
+  namespace: {{ .Release.Namespace }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "6"
+spec:
+  refreshInterval: 1h
+  secretStoreRef: { kind: SecretStore, name: aws-ssm }
+  target:
+    name: alarms
+    creationPolicy: Owner
+  data:
+    - { secretKey: WEBHOOK_URL, remoteRef: { key: ALARM_WEBHOOK_URL } }
+    - { secretKey: MESSAGE_URL, remoteRef: { key: ALARM_MESSAGE_URL } }
+    - { secretKey: SIGN_OF_LIFE_URL, remoteRef: { key: ALARM_SIGN_OF_LIFE_URL } }
+    - { secretKey: KTMB_WALLET_LIMIT, remoteRef: { key: KTMB_WALLET_LIMIT } }
+{{- range $name, $key := dict "alarms" "WEBHOOK_URL" "messages" "MESSAGE_URL" "sign-of-life" "SIGN_OF_LIFE_URL" }}
+---
+apiVersion: grafana.integreatly.org/v1beta1
+kind: GrafanaContactPoint
+metadata:
+  name: {{ $name }}
+  namespace: {{ $.Release.Namespace }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "6"
+spec:
+  instanceSelector: {{ toJson $selector }}
+  name: {{ $name }}
+  receivers:
+    - uid: {{ $name }}
+      type: webhook
+      disableResolveMessage: {{ eq $name "sign-of-life" }} # "resolved" would look like a sign of life
+      valuesFrom:
+        - targetPath: url
+          valueFrom: { secretKeyRef: { name: alarms, key: {{ $key }} } }
+      settings:
+        httpMethod: POST
+        {{- if ne $name "sign-of-life" }}
+        {{- /* `case` changes while the trouble is still there: its old value ends, and that alone is not "Over" */}}
+        {{- $over := `{{ if .Labels.case }}Over, or a newer message goes on from here: {{ else }}Over: {{ end }}` }}
+        title: {{ `{{ if eq .Status "firing" }}{{ if eq .CommonLabels.level "message" }}MESSAGE{{ else }}PAGE{{ end }}{{ else }}OVER{{ if .CommonLabels.case }} OR REPLACED{{ end }}{{ end }}: {{ .CommonLabels.alertname }} ({{ .CommonLabels.namespace }})` | quote }}
+        message: {{ printf `{{ range .Alerts.Firing }}{{ .Annotations.summary }}. {{ .Annotations.description }}{{ "\n" }}{{ end }}{{ range .Alerts.Resolved }}%s{{ .Annotations.summary }}{{ "\n" }}{{ end }}` $over | quote }}
+        {{- end }}
+{{- end }}
+---
+apiVersion: grafana.integreatly.org/v1beta1
+kind: GrafanaNotificationPolicy
+metadata:
+  name: alarms
+  namespace: {{ .Release.Namespace }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "6"
+spec:
+  instanceSelector: {{ toJson $selector }}
+  route:
+    receiver: alarms
+    # One group = one alert of the on-call tool, and that calls ONCE until it is over. So whatever is a new case for a
+    # person is a group of its own; pods, disks and reasons are not, one message is enough for them
+    group_by: [alertname, namespace, level, case, kind, site, account]
+    group_wait: 10s
+    group_interval: 1m
+    repeat_interval: 4h
+    # only what says `message` goes the quiet way. Everything else, also an alarm without a level, calls a person
+    routes:
+      - receiver: messages
+        object_matchers: [[level, "=", message]]
+---
+# Alarm 8, monitoring-silent. This rule is ALWAYS true while Alloy's numbers arrive, VictoriaMetrics answers and Grafana
+# works. When one of the three is gone it stops, and the on-call tool must call after 10 minutes without it.
+apiVersion: grafana.integreatly.org/v1beta1
+kind: GrafanaAlertRuleGroup
+metadata:
+  name: sign-of-life
+  namespace: {{ .Release.Namespace }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "6"
+spec:
+  instanceSelector: {{ toJson $selector }}
+  folderRef: snatcherseal
+  interval: 1m
+  rules:
+    - uid: sign-of-life
+      title: sign-of-life
+      condition: B
+      for: 0s
+      noDataState: OK
+      execErrState: OK
+      labels: { level: sign-of-life }
+      annotations:
+        summary: Monitoring works. This is no alarm; the alarm is when it does NOT come for 10 minutes
+      notificationSettings: { receiver: sign-of-life, group_by: [alertname, grafana_folder], group_wait: 0s, group_interval: 1m, repeat_interval: 2m }
+      data:
+        - refId: A
+          datasourceUid: numbers
+          relativeTimeRange: { from: 600, to: 0 }
+          model: { refId: A, expr: 'min(up{job="alloy"}) > 0', instant: true, range: false }
+        - refId: B
+          datasourceUid: __expr__
+          relativeTimeRange: { from: 600, to: 0 }
+          model: { refId: B, type: threshold, expression: A, conditions: [{ evaluator: { type: gt, params: [0] } }] }
+{{- end }}
+{{- end }}

@@ -1,0 +1,143 @@
+# Alloy, ONE pod: it reads the logs through the Kubernetes API, asks everything for its numbers, takes private data
+# out and sends the rest to the two stores. Rights: pods + pods/log in the collected namespaces, nothing else there;
+# for the disks and for the CPU and memory of the pods the servers' own numbers (nodes/metrics; never nodes/proxy: that one can run commands in pods).
+{{- $on := include "monitoring.namespaces" . | fromJsonArray }}
+{{ include "monitoring.disk" (list . "alloy" .Values.alloy.disk) }}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: alloy
+  namespace: {{ .Release.Namespace }}
+{{- range $on }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: monitoring-alloy
+  namespace: {{ . }}
+rules:
+  - { apiGroups: [""], resources: [pods], verbs: [get, list, watch] }
+  - { apiGroups: [""], resources: [pods/log], verbs: [get] }
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: monitoring-alloy
+  namespace: {{ . }}
+subjects:
+  - { kind: ServiceAccount, name: alloy, namespace: {{ $.Release.Namespace }} }
+roleRef: { apiGroup: rbac.authorization.k8s.io, kind: Role, name: monitoring-alloy }
+{{- end }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: monitoring-alloy-disks
+rules:
+  - { apiGroups: [""], resources: [nodes], verbs: [get, list, watch] }
+  - { apiGroups: [""], resources: [nodes/metrics], verbs: [get] }
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: monitoring-alloy-disks
+subjects:
+  - { kind: ServiceAccount, name: alloy, namespace: {{ .Release.Namespace }} }
+roleRef: { apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: monitoring-alloy-disks }
+---
+# Alloy reads every *.alloy file of the folder as one configuration
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: alloy
+  namespace: {{ .Release.Namespace }}
+data:
+  {{- range $path, $_ := .Files.Glob "files/{alloy,queries}/*" }}
+  {{- if ne (base $path) "README.md" }}
+  {{ base $path }}: |
+    {{- if hasSuffix ".tpl.alloy" $path }}
+    {{- tpl ($.Files.Get $path) $ | nindent 4 }}
+    {{- else }}
+    {{- $.Files.Get $path | nindent 4 }}
+    {{- end }}
+  {{- end }}
+  {{- end }}
+  {{- /* the queries of each namespace: the common file and the files of its groups, as ONE file for the one reader */}}
+  {{- range $ns := $on }}
+  {{- with (index $.Values.collect $ns).database }}
+  zinc-{{ $ns }}.yaml: |
+    {{- $.Files.Get "files/database/common.yaml" | nindent 4 }}
+    {{- range .groups }}
+    {{- required (printf "no queries for the group %s" .) ($.Files.Get (printf "files/database/%s.yaml" .)) | nindent 4 }}
+    {{- end }}
+  {{- end }}
+  {{- end }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: alloy
+  namespace: {{ .Release.Namespace }}
+  labels: {{- include "monitoring.labels" "alloy" | nindent 4 }}
+spec:
+  selector: { app.kubernetes.io/name: alloy }
+  ports: [{ name: http, port: 12345, targetPort: http }]
+---
+# StatefulSet: never two at a time (each line would count twice)
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: alloy
+  namespace: {{ .Release.Namespace }}
+  labels: {{- include "monitoring.labels" "alloy" | nindent 4 }}
+spec:
+  replicas: 1
+  serviceName: alloy
+  selector:
+    matchLabels: { app.kubernetes.io/name: alloy }
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: alloy
+        {{- include "monitoring.labels" "alloy" | nindent 8 }}
+      annotations:
+        karpenter.sh/do-not-disrupt: "true"
+        # a changed configuration restarts it
+        checksum/config: {{ (print (.Files.Glob "files/{alloy,queries,database}/**").AsConfig (toJson .Values.collect)) | sha256sum }}
+    spec:
+      {{- include "monitoring.place" . | nindent 6 }}
+      serviceAccountName: alloy
+      securityContext: { runAsNonRoot: true, runAsUser: 473, runAsGroup: 473, fsGroup: 473, seccompProfile: { type: RuntimeDefault } }
+      containers:
+        - name: alloy
+          image: {{ .Values.alloy.image }}
+          args: [run, /etc/alloy, --storage.path=/data, "--server.http.listen-addr=0.0.0.0:12345", --disable-reporting]
+          env:
+            - { name: ALLOY_PASSWORD, valueFrom: { secretKeyRef: { name: monitoring-logins, key: ALLOY_PASSWORD } } }
+            - { name: VICTORIA_METRICS_PASSWORD, valueFrom: { secretKeyRef: { name: monitoring-logins, key: VICTORIA_METRICS_PASSWORD } } }
+            - { name: VICTORIA_LOGS_PASSWORD, valueFrom: { secretKeyRef: { name: monitoring-logins, key: VICTORIA_LOGS_PASSWORD } } }
+            {{- range $ns := $on }}
+            {{- if (index $.Values.collect $ns).database }}
+            - { name: ZINC_DB_{{ $ns | snakecase | upper | replace "-" "_" }}, valueFrom: { secretKeyRef: { name: zinc-db-{{ $ns }}, key: DSN } } }
+            {{- end }}
+            {{- end }}
+            # optional: until the Secret exists there is no limit, and only KTMB's own "no" makes the alarm ktmb-wallet-low
+            - { name: KTMB_WALLET_LIMIT, valueFrom: { secretKeyRef: { name: alarms, key: KTMB_WALLET_LIMIT, optional: true } } }
+            {{- range $on }}
+            - { name: CACHE_STATE_{{ . | snakecase | upper | replace "-" "_" }}, valueFrom: { secretKeyRef: { name: caches-{{ . }}, key: STATE } } }
+            - { name: CACHE_STREAM_{{ . | snakecase | upper | replace "-" "_" }}, valueFrom: { secretKeyRef: { name: caches-{{ . }}, key: STREAM } } }
+            {{- end }}
+          ports: [{ name: http, containerPort: 12345 }]
+          readinessProbe:
+            httpGet: { path: /-/ready, port: http }
+          resources: {{- toYaml .Values.alloy.resources | nindent 12 }}
+          securityContext: {{- include "monitoring.locked" . | nindent 12 }}
+          volumeMounts:
+            - { name: config, mountPath: /etc/alloy, readOnly: true }
+            - { name: data, mountPath: /data }
+            - { name: tmp, mountPath: /tmp }
+      volumes:
+        - { name: config, configMap: { name: alloy } }
+        - { name: data, persistentVolumeClaim: { claimName: alloy } }
+        - { name: tmp, emptyDir: { sizeLimit: 32Mi } }

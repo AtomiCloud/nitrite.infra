@@ -4,25 +4,10 @@
 # module that copied it. gitops/environments.test.ts renders BOTH envs and fails
 # if a prod host, prod namespace or prod bucket leaks into staging.
 image: &image
-  tag: v1.25.1 # image-tag:helium (scripts/set-image-tags --env staging)
+  tag: v1.29.0 # image-tag:helium (scripts/set-image-tags --env staging)
 
-# Top level = ConfigMap helium-pollee-config (tin poller configRef, and the Rust poller below).
+# Top level = ConfigMap helium-pollee-config (tin poller configRef; the Rust pollee reads it too).
 appSettings:
-  app:
-    searcher:
-      spoofIp: true # the default, like the other pollers; written down because the speed tests need it
-    # tin's pollers (the Rust poller has its own settings below): two poller sets of a date overlap, so they take turns
-    # (8% fewer calls to KTMB) and publish a list of seats only when it changes, or every 400 ms (12 times fewer messages,
-    # 56% less reserver CPU). Checked on 10 real releases of a seat: it is seen at the same moment as before. Staging
-    # first; prod: base defaults false and 0.
-    poller:
-      takeTurns: true
-      repeatUnchangedMs: 400
-      # The Rust poller's speed test. In this file until the chart of its next release has them as `poller.settings`.
-      service:
-        callsPerDate: 26 # so that 25 really arrive
-        callsAtOnce: 2 # calls for one date that may wait for an answer together, like two pollers that overlap
-        logRates: true # one line per second with the lists per date, answer times and CPU time
   auth: &auth
     logto:
       tokenEndpoint: https://auth.staging.snatcherseal.com/oidc/token
@@ -32,28 +17,21 @@ appSettings:
 cronSettings: &appSettings
   auth: *auth
 
-# The Rust poller, for the owner's speed tests: one pod, up to 240 dates at 25 calls per second each, and the first refusal ends it.
-# It asks nothing until somebody writes a list to `ktmb:poller:targets` in LIVE Redis (a list that is there already
-# counts at once): tin's poller is off here and its engine stays `jobs`. The prefix keeps its messages away from the reserver.
-# gitops/environments.test.ts refuses a higher speed or a second pod.
-poller:
-  enabled: true
-  serviceTree: { landscape: raichu }
-  replicaCount: 1
-  image: { tag: 30318e-feat-poller-calls-at-once } # the build of nitrite.helium pull request 34, only for this test
-  settings:
-    callsPerSecond: 6200
-    stopAtRefusal: true
-    channelPrefix: 'rust-small:'
-  nodeSelector: { durian.cloud/pinned: 'true' }
-  tolerations:
-    - { key: durian.cloud/pinned, operator: Exists, effect: NoSchedule }
-
 scheduler:
   image: *image
   appSettings: *appSettings
 
+# Refund right after every departure (owner, 2026-12-24): a booking whose last wanted train has left without a ticket is
+# ended and paid back. Every KTMB train leaves at :00, :15, :30 or :45, so a run every 5 minutes starts in that minute;
+# the later ones catch a seat that was still being bought then, and trains with other times.
 refunder:
+  enabled: true
+  schedule: '*/5 * * * *'
+  concurrencyPolicy: Forbid
+  activeDeadlineSeconds: 240 # a run that hangs must not block the next one
+  resources: # as the scheduler
+    requests: { cpu: 50m, memory: 64Mi }
+    limits: { cpu: 250m, memory: 512Mi }
   image: *image
   appSettings: *appSettings
 

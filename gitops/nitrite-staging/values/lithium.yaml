@@ -14,13 +14,42 @@ app:
   testAccount:
     email: audit@snatcherseal.com
     domain: snatcherseal.com
+  # Logto's default is 20 per pool, up to 60 connections per pod; the database allows 200.
+  databasePoolSize: 10
+# Logto's own loading picture and buttons, no moving seal (owner 2026-12-24, extras row 6). aldehyde.logto PR 6,
+# otherwise the same code as the base's image; the base (prod) follows on production day.
+image:
+  tag: sha-c20b0043ae280662ff953872c206d732b7c6a558
+# TWO PODS OR MORE (owner 2026-12-24), needs chart v1.9.0. CPU only (Logto uses ~80-110% of its memory request: a memory target
+# would pin it at the max). The HPA owns the count. Two new pods at once, never fewer ready.
+# One more pod at 200% of what it asks for = 0.2 CPU (limit 1), for the same reason as argon.
+# Drain: 15 s sleep, grace 45.
+autoscaling: { enabled: true, minReplicas: 2, maxReplicas: 3, targetCPUUtilizationPercentage: 200 }
+rollingUpdate: { maxSurge: 2, maxUnavailable: 0 }
+minReadySeconds: 10
+preStopSleepSeconds: 15
+terminationGracePeriodSeconds: 45
+# nodeTaintsPolicy Honor: servers our pods may not use (tainted) are IGNORED; minDomains 2: two pods stay on two servers. With 3 usable servers a 4th pod may share one.
+topologySpreadConstraints:
+  - { maxSkew: 1, topologyKey: kubernetes.io/hostname, whenUnsatisfiable: DoNotSchedule, minDomains: 2, nodeTaintsPolicy: Honor, matchLabelKeys: [pod-template-hash] }
+podDisruptionBudget: { enabled: true, maxUnavailable: 1 }
 # ALB success-codes 200,204 and the commit-pinned fork image come from the base (both envs).
 ingress:
+  annotations:
+    # A dead server leaves the load balancer after ~20 s (2 failures x 10 s), not ~30 s (15 s x 2) as before (owner 2026-12-24, two pods).
+    alb.ingress.kubernetes.io/healthcheck-interval-seconds: "10"
+    alb.ingress.kubernetes.io/healthcheck-timeout-seconds: "5"
+    alb.ingress.kubernetes.io/unhealthy-threshold-count: "2"
   hosts:
     - host: auth.staging.snatcherseal.com
       paths:
         - path: /
           pathType: Prefix
+
+# What sign-in really uses (346-370 MiB, measured 2026-12-23; the base asks 256Mi), so it is not the first to go
+# when a server runs out of memory.
+resources:
+  requests: { memory: 384Mi }
 
 # Asks only for what it uses (11-16 MB, measured 2026-12-23); the base asks 256Mi. Its 512Mi limit stays.
 maincache:

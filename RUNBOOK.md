@@ -210,6 +210,8 @@ scripts/set-image-tags --env prod zinc=<tag> tin=<tag> helium=<tag> argon=<tag>
 git commit -am "prod: pin image tags"       # by PR
 ```
 
+Pinning `tin`, `helium` or `lithium=<vX.Y.Z>` also **vendors that chart version** into `gitops/charts/` and points the Application at it, and removes unused copies
+(RUNBOOK "Make the repos private"; commit the new directory with the pin). A build that was never published: `VENDOR_TIN_CHECKOUT=<checkout> scripts/set-image-tags tin=<sha6-branch>`.
 In prod, `zinc=<X.Y.Z>` moves the image **and** zinc's chart with its settings (git tag `vX.Y.Z` of nitrite.zinc).
 Staging reads the chart from nitrite.zinc's `main`, so a zinc settings change shows up there first.
 **Undo a prod zinc update with `git revert`** of the pin commit, not by setting an old version: that would also take
@@ -217,25 +219,14 @@ the old chart (before v1.115.0: no `startupProbe`, no `minReadySeconds`).
 
 ### After a zinc deploy: look once at the termination fee
 
-Our Terms promise a termination fee of 50% of the ticket, at most S$5.00. zinc (from nitrite.zinc
-PR 116) checks this at every start, but only writes a log line, and no log collector runs here
-(D13). So a person looks once after each zinc deploy to prod:
+Our Terms promise a termination fee of 50% of the ticket, at most S$5.00. zinc refuses a new fee above
+that, but it does not check the stored one when it starts. So a person looks once after each zinc
+deploy to prod: on the admin fee page (`/fees`) the termination fee reads 50%, at most S$5.00, with
+no red line.
 
-1. Admin fee page (`/fees`): the termination fee reads 50%, at most S$5.00, with no red line.
-2. The log of one new pod, a few minutes after the rollout:
-
-```bash
-scripts/ss kubectl -n nitrite logs deploy/zinc-api --since=1h \
-  | awk '/fee_termination_above_terms/{print; n++} END{print NR " log lines read, " n+0 " fee warnings"}'
-# good = many log lines read, 0 fee warnings.
-# "0 log lines read" = the log was NOT reached (e.g. no .kube/config here): run scripts/kubeconfig, again.
-# A warning = customers pay more than we promised, or the check could not run.
-```
-
-A line or a red mark: an admin queues a termination fee of 50%, at most S$5.00, on `/fees` (it
-works at once), then restart `deploy/zinc-api` and look again. Tickets ended in the meantime keep
-their old refund: list them and tell the owner. The FIRST prod deploy with PR 116 sets the maximum
-by itself.
+A red line: an admin queues a termination fee of 50%, at most S$5.00, on `/fees` (it works at once),
+then look at the page again. Tickets ended in the meantime keep their old refund: list them and tell
+the owner. The FIRST prod deploy with nitrite.zinc PR 116 sets the maximum by itself.
 
 ### Once, after the first zinc deploy with nitrite.zinc PR 119: save open invoice drafts again
 
@@ -296,8 +287,9 @@ What the provisioner makes (same names and shapes as zinc `infra/local/logto/see
 (staging, `SignInAndRegister` since 2026-12-19). Reviewed commit, push; the next `nitrite-lithium` / `nitrite-staging-lithium`
 sync applies it (one write). Sign-up is username + password, plus a verified email where
 `EMAIL=ses` (staging, then prod, each by its own PR: "Email (SES)" below). Google sign-in: `GOOGLE=on` (staging now; prod by its own PR). A new user's first sign-in creates their zinc profile (argon
-`AUTO_ONBOARDING: "true"`, both envs); Terms acceptance is Logto's checkbox (`ManualRegistrationOnly`).
-CI (`gitops/environments.test.ts`) checks prod and staging open, onboarding on.
+`AUTO_ONBOARDING: "true"` in prod; Terms acceptance is Logto's checkbox, `ManualRegistrationOnly`). **Staging since 2026-12-24:
+`AUTO_ONBOARDING: "false"`**: a new customer lands on argon's /register page and must tick "I accept the terms" and "I accept the
+privacy policy" (owner: "show them please"); prod follows by its own PR. CI (`gitops/environments.test.ts`) checks prod and staging open.
 
 **Logto user deletion on account erasure (STAGING ONLY for now):** zinc `LogtoUserDeletion`
 (env `ATOMI_LogtoUserDeletion__*`) uses the `nitrite-zinc` M2M app (`ZINC_CLIENT_ID/SECRET` in
@@ -471,12 +463,13 @@ there, then prod.**
 | Image + chart pins | `gitops/nitrite/values`, `nitrite.yaml` | `gitops/nitrite-staging/values`, `staging/apps.yaml` |
 | SSM tree / store | `/nitrite/raichu/`, `aws-ssm` | `/nitrite-staging/raichu/`, `aws-ssm-staging` |
 | Generated keys | own (`derived.sops.yaml` `zinc/tin/argon`) | own (`staging_zinc/tin/argon`) |
-| Postgres / Dragonfly | own; daily backups | own; **no backups** (disposable) |
+| Postgres / Dragonfly | own; 2 copies, daily backups kept 30 days (`…-raichu-backup`) | own; the SAME setup: 2 copies, daily backups kept 3 days (`…-raichu-staging-backup`). Practise restores here |
 | Logto | own, provisioner run, sign-up OPEN (2026-12-17) | own, own provisioner run, sign-up OPEN (2026-12-19) |
 | Email (SES, one `snatcherseal.com` identity) | OFF: `EMAIL=off`, not in terraform `email_envs` (its own PR) | ON: `EMAIL=ses`, sign-up asks for a verified email (SES production access granted 2026-12-19: any address receives) |
 | Google sign-in | OFF: `GOOGLE` unset (own draft PR) | ON: `GOOGLE=on`, client from the staging SSM tree |
 | Logto fork image | chart v1.4.0, image tag `1.46.0` (CI never moves this tag) | chart v1.6.0 (v1.5.0+ needed), image `sha-<aldehyde.logto commit>` with `image.alterationTarget: 1.46.0` (migrations stay on the upstream version; the migrate/setup Jobs get a hash suffix); `app.testAccount` (audit@snatcherseal.com, code 123456) ON. Promote image + chart to prod in the owner batch; the test account stays OFF in prod until the owner says yes |
 | Ticket bucket | `…-raichu-store` | `…-raichu-staging-store` |
+| Backup bucket | `…-raichu-backup` | `…-raichu-staging-backup` (own, so a staging role never reaches prod's backups) |
 | Airwallex | sandbox (DEMO) until launch, then live (launch PR, `airwallex.live_*`, owner only). The webhook stays on prod's `api.` host | the same sandbox keys, permanently |
 | KTMB login (ONE session per account: never shared) | until launch: `ktmb.*` (the current account; prod is the test bed). At launch: `ktmb_prod.*` | OFF until launch (`ktmbLoginReplicas: 0`); after the launch swap: `ktmb.*` |
 | tin | manual sync, buyer + pay OFF | manual sync, buyer + pay OFF |
@@ -690,11 +683,27 @@ scripts/ss kubectl -n nitrite delete pod <old pod>
 Never delete an old pod before the newest one is READY: the site is then down for some seconds (it happened in the drill).
 There can be more than one old pod, when another change was rolling out at the same time.
 
+**Two or more pods (staging since the two-pods change; prod when its PR follows).** Sales are fully stopped only when the
+LAST old pod is gone, not when the first new one is ready: the list in check 2 must show NO old pod (AGE of every pod is
+minutes). A rollout starts two new pods at once (maxSurge 2) and takes the old ones away after the new ones passed 60 s of
+readiness. With 3 to 4 pods the rollout goes in two waves (about a minute more). `kubectl delete pod` IGNORES the PDB: in step b delete
+ONE old pod, wait until the newest pod is READY 1/1, then the next. A pod that is leaving can still sell for up to 35 s after it shows
+`Terminating`: sales are stopped only when NO old pod is listed any more, `Terminating` ones included (`kubectl rollout status deploy/zinc-api`
+waits for all pods, use it as the sure sign).
+
 What a customer sees: a fresh checkout page says "Booking is switched off right now" and the pay button is off. Refunds,
 "pay again", Trips and saving a card go on.
 
 **Never use `Payment:Airwallex:Enabled` for this**, nor `Card:Enabled` or `PayNow:Enabled`: they stop money that is
 already moving (payment messages from Airwallex, paying again, PayNow orders and refunds). Selling again: `git revert`.
+
+### Back to one pod (zinc, argon, Logto)
+
+Staging runs 2 to 4 pods of zinc-api and argon (Logto: 2 to 3 when the chart v1.9.0 is in). To go back to one: in ONE commit set
+`autoscaling.enabled: false` and `replicaCount: 1` in `gitops/nitrite-staging/values/{zinc,argon}.yaml` (zinc: under `api:`) and,
+if you like, remove `topologySpreadConstraints` and the PDB (`podDisruptionBudget` for argon, `gitops/nitrite-staging/data/zinc-api-pdb.yaml`
+for zinc: the data app does not prune, delete the PDB by hand). A PDB with ONE pod and maxUnavailable 1 still lets a server drain pass.
+Nothing else depends on the count.
 
 ### Emergency: switch several-times booking off
 
@@ -725,6 +734,167 @@ A newer zinc (being written, Dec 2026) starts anyway and only logs a warning; al
 Back on: `git revert` that commit. Rolling zinc or tin back to an older version needs more steps: "Rollback" in
 `docs/contributor/booking/features/multi-slot-runbook.mdx` of nitrite.zinc.
 
+### A card hold needs a developer: a refund made by hand
+
+Staff get the mail "card hold ... needs a look", and the staff page says "A refund of S$ ... is not in our system": somebody
+gave money back on the bank's page. zinc then refunds NOTHING more of that payment by itself, until a developer has opened it.
+A wrong step here pays a customer twice, so do them in this order. Staging: `-n nitrite-staging`.
+
+```bash
+scripts/ss kubectl -n nitrite exec -it zinc-maindb-1 -c postgres -- psql -d nitrite-zinc
+```
+
+**1. Look, change nothing.** The hold id is in the mail; the bank's page shows the same refund id.
+
+```sql
+\set hold '<hold id>'
+BEGIN READ ONLY;
+-- the payment: taken in all, the guarantee fee in it, where the refund of that fee stands
+SELECT "State", "CaptureAmount", "FeeCapturedSgd", "FeeRefundState", "FallbackState" FROM "CardHolds" WHERE "Id" = :'hold';
+-- the refunds that are not ours; "SettledAt" empty = nobody has opened the payment yet
+SELECT f."ProviderRefundId", f."Amount", f."FirstSeenAt", f."SettledAt", f."BookingId" FROM "HoldForeignRefunds" f
+  JOIN "CardHolds" h ON f."IntentId" IN (h."IntentId", h."FallbackIntentId") WHERE h."Id" = :'hold';
+-- the seats and OUR refund of each: 0 due, 1 asked for, 2 at the bank, 3 paid, 4 failed
+SELECT c."BookingId", c."CapturedAmount", r."Id" AS refund_row, r."Amount" AS refund, r."Status", r."DispatchToken" IS NOT NULL AS sending
+  FROM "CardCharges" c LEFT JOIN "CardRefunds" r ON r."CardChargeId" = c."Id" WHERE c."HoldId" = :'hold' ORDER BY 1;
+COMMIT;
+```
+
+**Now the bank's page: is this refund FINISHED (settled)?** zinc does not store that, only the bank knows.
+
+| The bank says | Do |
+|---|---|
+| finished | go on below |
+| still on its way | stop here, look again tomorrow. Nothing is sent meanwhile. The bank can still fail it days later, and what step 2 closed would then never be paid, with no mail and no list entry |
+| failed | nothing was paid, and zinc already goes on by itself. Skip steps 2 and 3; step 4 with `NULL` only takes the entry off the list |
+
+Ask the person who made the refund whose money it was. **Do not guess from the sum.** Then:
+
+| The money was for | Step 2 | `"BookingId"` in step 4 |
+|---|---|---|
+| exactly one seat | nothing | that seat |
+| several seats | B, once for every seat except the one you name in step 4 | the one seat left |
+| the guarantee fee | A | `NULL` |
+| seats and the fee | A and B | the one seat left |
+| a present, or what the bank took too much (its own entry, "the bank FAILED the refund ...", stays in the list for ever: only OUR refund ends it) | nothing | `NULL` |
+
+**2. Close what this refund already paid.** Without this, zinc pays that part a second time. A line closes the WHOLE debt (the whole
+fee, a seat's whole refund), so only when all of it was paid. Only a part was paid: refund the rest on the bank's page too, wait until
+that one is finished as well, then do step 2 ONCE and step 4 once for each of the two refunds.
+
+```sql
+BEGIN;
+-- A: the guarantee fee
+UPDATE "CardHolds" SET "FeeRefundState" = 'done', "UpdatedAt" = now()
+ WHERE "Id" = :'hold' AND ("FeeRefundState" IS NULL OR "FeeRefundState" IN ('due', 'foreign', 'alert'));
+-- B: one seat, by its refund_row from step 1
+UPDATE "CardRefunds" SET "Status" = 3, "UpdatedAt" = now()
+ WHERE "Id" = '<refund_row>' AND ("Status" = 4 OR ("Status" IN (0, 1) AND "DispatchToken" IS NULL));
+```
+
+Leave out the line you do not need. **Every line you ran said `UPDATE 1`? `COMMIT;` Anything else: `ROLLBACK;` and stop**: zinc
+already sent that money itself, or the seat has no refund yet. Then the hand-made refund needs a person, not SQL.
+
+**3. Wait 2 minutes, then do step 1 again.** A job that was already running can put the old value back. Still `done` / `3`:
+go on. Not: step 2 again.
+
+**4. Open the payment.**
+
+```sql
+BEGIN;
+UPDATE "HoldForeignRefunds" SET "SettledAt" = now(), "SettledBy" = '<your name>', "BookingId" = NULL, "Reason" = '<why>'
+ WHERE "ProviderRefundId" = '<refund id>' AND "SettledAt" IS NULL;
+```
+
+`UPDATE 1`: `COMMIT;` Anything else: `ROLLBACK;`. Within about 10 minutes zinc sends what is still owed: the named seat counts as paid
+back for that sum, everybody else gets theirs. Look at step 1 and the bank's page once more.
+
+- **A failed refund that staff paid by hand** (the retry button says no, on purpose): the same steps, line B with that seat's row, and
+  `NULL` in step 4. Here too: only when the hand-made refund is finished at the bank and paid the whole sum.
+  Did the hand-made one fail as well: the retry button works again.
+- **"Refund it whole"** (the bank took the normal charge after the tickets were handed back): give the whole payment back on the
+  bank's page. The entry stays in the list and the customer's account can't be deleted; nothing closes it.
+
+### Make the repos private: Argo CD reads them with read-only keys (ONE order for the day)
+**What changes.** Argo CD reads TWO repos by ssh, each with its own read-only deploy key (a GitHub deploy key belongs to one repo): this infra repo
+(`argocd/REPO_KEY`) and zinc (`argocd/REPO_KEY_ZINC`, for its chart at the prod release tag). Nothing else is read from a service repo: the deploy
+charts of **tin, helium and the sign-in chart (lithium) are copies inside this repo** (`gitops/charts/nitrite-tin|nitrite-helium|aldehyde-lithium/<version>`),
+built with their dependencies CLEAN and listed in `CHECKSUMS` (`scripts/vendor-chart`). Why copies, not git paths: Argo CD (v3.6) runs `helm template` and builds a
+dependency only when it is MISSING, so a `charts/*.tgz` committed in the service repo is used as it is; tin commits stale ones (26 lines of settings behind at v1.66.0 and
+v1.76.0, e.g. `featureQueueName`, `slotAware`, `walletCheck*`) and could not be changed. Argon is not read by Argo CD. Argo CD starts BEFORE the secrets operator, so the keys do not
+come through ExternalSecrets: `terraform/cluster` makes the 2 ed25519 keys (SSM `/nitrite/raichu/argocd/REPO_KEY*`, SOPS `argocd.repo_key*`), `terraform/platform` reads them and creates
+the Secrets `argocd-key-infra` and `argocd-key-zinc` (label `argocd.argoproj.io/secret-type=repository`). GitHub's host keys are Argo CD's own. (The names are NOT `argocd-repo-*`: Argo CD's own helm install owns Secrets with names like that, and a clash would appear on the way back.)
+
+**Pinning a version moves its chart by itself.** `scripts/set-image-tags [--env ...] tin=<tag> helium=<tag> lithium=<vX.Y.Z>` vendors that chart version (the published package;
+for a build that was never published `VENDOR_TIN_CHECKOUT=<checkout of nitrite.tin>` builds it from the commit), points the env's Application at the new directory and removes every
+copy no Application names (`scripts/vendor-chart --prune`). A release X.Y.Z gives chart X.Y.Z; any other tag <t> gives `0.0.0-<t>`. Once the packages are deleted use the checkout form
+for every pin: `scripts/vendor-chart <tin|helium|lithium> <version> --from-git <checkout> <tag-or-commit>` (git object, committed charts/ thrown away, dependencies built clean, packaged with
+the publish step's appVersion rewrite; proven to render identical to the published chart for all 6 pinned versions: tin 1.66.0/1.76.0, helium 1.22.1/1.29.0, lithium v1.6.0/v1.9.0).
+`scripts/vendor-chart --check` (offline) re-checks every checksum; CI runs the same test.
+
+**The order** (every step is checked before the next; nothing changes the cluster before step 4). The owner decided: **no Team plan, no own server; no tests at GitHub** (a repo is marked "tested here", `private/tested-here`, instead of the green-checks rule); two waves.
+0. **The organisation's switch for deploy keys must be ON** (GitHub: organisation Settings > Member privileges > Deploy keys; `gh api orgs/AtomiCloud` says `deploy_keys_enabled_for_repositories`; today it says **false**).
+   With it off GitHub may refuse NEW deploy keys (and may stop old ones). It is the owner's setting: look first, ask for it before step 3. https://docs.github.com/en/organizations/managing-organization-settings/restricting-deploy-keys-in-your-organization
+1. *(Images are not part of this order: they stay on ghcr.io for now; the pull key for private images has its own section "Private images".)*
+2. `scripts/tf cluster apply -var allow_new_generated_secrets=true`: first plan **4 to add** (2 `tls_private_key`, 2 SSM parameters), 0 change, 0 destroy. Then
+   `bun scripts/secrets/writeback.ts` and commit `secrets/derived.sops.yaml` (the 2 new keys).
+2b. **Merge soon after step 2.** Until the branch is merged, a cluster apply from main stops with an error (it would have to delete the 2 protected keys). Nothing breaks meanwhile.
+3. `scripts/tf cluster output -json generated_ssh_public_keys`: register each PUBLIC half as a **READ-ONLY deploy key** (never "allow write") on its own repo:
+   `argocd/REPO_KEY` → AtomiCloud/nitrite.infra, `argocd/REPO_KEY_ZINC` → AtomiCloud/nitrite.zinc. (A repo admin does this; the repos are still public.)
+   **Then compare, do not trust "Successful" alone** (while a repo is public, a key put on the wrong repo may pass too and fail only after the switch): `gh api repos/AtomiCloud/nitrite.infra/keys` and
+   `gh api repos/AtomiCloud/nitrite.zinc/keys` must list: **infra 1 key** (Argo's `argocd/REPO_KEY`), **zinc 2 keys** (Argo's `argocd/REPO_KEY_ZINC` and the CI key titled "infra CI read (gitops check)", see "CI key for zinc"; before that key exists, 1). ALL `read_only: true`, and each Argo key's `key` text equals terraform's public half of its own repo (`generated_ssh_public_keys`),
+   and neither Argo key may appear on the other repo. Stop on any difference.
+4. Two halves. **(a)** `scripts/tf platform apply -target='kubernetes_secret_v1.argocd_repo'`: **2 to add, 1 to change** (the 2 Secrets `argocd-key-infra`, `argocd-key-zinc` are added; `-target` also takes what the Secret depends on, so Argo CD's own
+   install (`helm_release.argocd`) changes already here: the 4 old repository Secrets of its values go; I rendered the chart both ways: nothing else differs, Argo CD does not restart). Anything else: stop.
+   Check in Argo CD, Settings > Repositories: both ssh addresses appear as **Successful**, and the comparison of step 3 holds. Stop until both are.
+   **(b)** then the full `scripts/tf platform apply`: **0 to add, 1 to change**, 0 destroy: only the ROOT Application (`helm_release.root`) moves to the ssh address (so it must come AFTER the check that both keys work). Anything else in that plan: stop.
+5. **First write down `argocd app list`** (name, sync, health). **`nitrite-tin` AND `nitrite-staging-tin` are OutOfSync TODAY** (tin-reserver and its config) and stay so: do NOT press Sync on either (a sync starts tin-loginer = a KTMB login, and could restart the ticket buyer). "Same as the list" below means exactly this list.
+   **Before the merge, dev:** copy `gitops/charts/aldehyde-lithium` from this branch onto `ets` and push (see step 8). Then merge the branch (every address ssh; tin, helium and lithium from the copies). Argo CD re-reads everything: **expected: every Application as in the list written down before (Synced + Healthy, except `nitrite-tin`, OutOfSync as before), no pod restarts, and no
+   rendered difference at all** (0 lines for prod, staging, monitoring; helium's labels too: the copies are the published charts). Check: `argocd app list`.
+6. Only now, **after step 5 is stable**, make repos private on GitHub, in TWO WAVES (owner: no Team plan, no server, no tests at GitHub): **first zinc**, then, later, **second infra**, tin, helium, lithium (aldehyde.lithium) and argon (if it is still public). A read key also works on a public repo, so the whole branch (infra AND zinc by ssh) is merged ONCE, before either wave.
+   **Order (owner/gasper): 1 the owner's click (step 0) > 2 the keys (step 3, and the CI key "CI key for zinc" below) > 3 a pull request of THIS repo is green WITH the CI key (its log shows "authenticated by ssh as the deploy key of AtomiCloud/nitrite.zinc"; the key itself is never printed) > 4 zinc private > 5 run the check `gitops` again on main (re-run, or the next PR).** The check `gitops` STAYS required on infra main; it reads zinc by its own key, so zinc private does not block any infra merge, production's included.
+   Argo CD reads only infra and zinc; the others are not read by the cluster. **aldehyde.logto is a FORK**: GitHub does not let a fork change its visibility by itself ("You cannot change the visibility of a fork by itself"), so it is NOT in this list;
+   it is its own task (a new private repo). Hard-refresh every Application after each wave: same list as written down in step 5 (they now work only through the keys). Repositories: two Successful.
+7. **CI at GitHub while infra is public:** the 3 checks (`check`, `terraform`, `gitops`) stay and stay required (they cost no minutes on a public repo). Only `gitops` needs zinc: it gets its OWN read-only deploy key (**not Argo's**), see "CI key for zinc" below. No secret in a run (a fork's pull request has none) = the render reads zinc without a login: green while zinc is public, red after it is private (a fork cannot read it, as it should).
+   **Only when infra itself turns private (wave 2)** does the branch `chore/no-checks-at-github` come in: it switches every job off (`workflow_dispatch` only: the free private minutes are 2,000 a month for ALL our repos). Its trap: it can only be merged when the repo is private (the free plan drops the rule then) or after the 3 checks are taken out of the rule on main first (a PR that switches them off can never turn them green). Never merge it before.
+   The same checks run here: `direnv exec . bun scripts/render-envs.ts .render` then `RENDER_DIR=.render bun test gitops scripts` (a laptop without read access to zinc can use `RENDER_GITHUB_TOKEN` / `GH_TOKEN`). **After infra is private nothing at GitHub guards infra main: a direct push goes live.** Merge only after the local run (`private/tested-here`) and a review.
+
+### CI key for zinc (the GitHub check `gitops`)
+
+A THIRD key pair: read-only, registered on **nitrite.zinc only**, used by one step ("Render both environments" of the job `gitops` in `.github/workflows/secrets.yaml`) through the Actions secret `ZINC_READ_KEY` of THIS repo. It is not in terraform or SSM and not Argo's keys. The step: the secret is that step's `env` only (never the job, never an action),
+a file of mode 600 under `RUNNER_TEMP`, `GIT_SSH_COMMAND` with `IdentitiesOnly=yes` and the pinned github.com host key, removed when the step ends, never printed; before the render it asks GitHub who the key is ("Hi AtomiCloud/nitrite.zinc!") and fails on any other answer, and the render has no https way back (`RENDER_SSH_ONLY=1`).
+The tests step after it downloads nothing (it reads the clone the render made, `.render/.charts`). When the render step ends (also when it fails) everything of zinc's clone except its chart (`infra/root_chart`) is deleted, because infra is PUBLIC and the clone holds zinc's whole source; the workflow has no upload-artifact and no cache (tested). Never `pull_request_target`. (`gitops/ci-zinc-key.test.ts` checks all of it.)
+
+**Make it** (a repo admin; on this machine, nothing is typed into chat). **Order inside: the deploy key on zinc FIRST, check the list, THEN the secret.** Deploy keys may still be off for the organisation (step 0): a refused key must stop here, because a secret without a working key makes `gitops` red on every PR once this branch is on main, production's too.
+```
+umask 077; d="$(mktemp -d)"; chmod 700 "$d"
+ssh-keygen -t ed25519 -N "" -C "nitrite.infra CI: read nitrite.zinc" -f "$d/k"
+gh repo deploy-key add "$d/k.pub" -R AtomiCloud/nitrite.zinc -t "infra CI read (gitops check)"   # NO --allow-write; stop here if refused
+gh repo deploy-key list -R AtomiCloud/nitrite.zinc     # the new key is there, read-only (zinc: Argo's key + this one)
+gh secret set ZINC_READ_KEY -R AtomiCloud/nitrite.infra < "$d/k"                      # only now; from the file, by stdin
+shred -u "$d/k" "$d/k.pub"; rmdir "$d"
+```
+Check: `gh secret list -R AtomiCloud/nitrite.infra` shows `ZINC_READ_KEY`. The deploy-keys switch of the organisation must be ON (step 0).
+**Renew:** make a new pair as above (deploy key first, list, then the secret), THEN `gh repo deploy-key delete <old id> -R AtomiCloud/nitrite.zinc` (the id is in the list), then re-run the check. **Take away:** `gh secret delete ZINC_READ_KEY -R AtomiCloud/nitrite.infra` and `gh repo deploy-key delete <id> -R AtomiCloud/nitrite.zinc`; the check then reads zinc without a login again (works only while zinc is public).
+**Proof before zinc goes private:** open a pull request of this repo (same repo, so it has the secret); in the log of "Render both environments" the line `zinc read key: authenticated by ssh as the deploy key of AtomiCloud/nitrite.zinc` must show and the render must be green; a missing or wrong key makes the step fail, it never falls back to the public address.
+8. Dev (branch `ets`) **cannot be rebased first**: main has `gitops/charts/aldehyde-lithium` only AFTER this branch is merged, and `ets` has no such directory today. So, BEFORE the merge (step 5):
+   put `gitops/charts/aldehyde-lithium` from this branch on `ets` and push; rebase `ets` on main later (the copy itself merges without a conflict, but **once this branch is on main, `ets` with main CONFLICTS in `gitops/clusters/raichu-emerald/dev/apps.yaml` and `gitops/dev-rendered.test.ts`: take main's `dev/apps.yaml`, and resolve the test by hand. Do that BEFORE zinc goes private: until then `ets` still reads zinc by https in its own render**). Without it, after the merge dev's sign-in Application shows an
+   error and dev's zinc and argon may wait behind it; running pods stay, and prod and staging never wait for dev. Dev's Applications use git@ addresses that differ from the old https ones, so they can show red for some minutes until their own addresses change. Dev uses the same two keys.
+9. New cluster (`scripts/up`): after step 2 (cluster) register the 2 public halves (step 3), THEN step 4 (platform). Before the keys are on GitHub the root Application shows a ComparisonError and retries by itself.
+
+**The way back (each step undoes alone):**
+- Repos made private by mistake / anything fails after step 6: make the repo **public again**; Argo CD keeps working (ssh with a key also works on a public repo).
+- Address change (step 5) wrong: revert the merge commit(s). **A revert does not move the ROOT Application back**: only terraform does (root is set by terraform). Harmless while the key works; do it when the key is wrong, and write it **`scripts/tf platform apply -target='helm_release.root'`**. A plain `platform apply` after a full revert FAILS in the plan ("dial tcp 127.0.0.1:80: connection refused"): the reverted code has no kubernetes provider, but the state still holds the 2 Secrets (tried in a toy copy; the plan with `-target` passes). Or keep `terraform/platform` out of the revert. That brings back OCI charts for tin, helium and lithium, so the published packages must still exist: do NOT delete them before step 5 has been stable for a week.
+- A key is wrong: rotate it (`TF_VAR_rotate_generated_secrets='["argocd/REPO_KEY_ZINC"]'` as in "Add a generated key"; the keys have `prevent_destroy`), swap the deploy key on GitHub, `scripts/tf platform apply`.
+- Nothing in steps 2-4 is destructive: the Secrets and SSM keys can stay unused.
+
+**What still reads anonymously after this** (public on purpose; if one goes private it needs its own key or a copy): Argo CD's third-party charts (cloudnative-pg, external-secrets, jetstack, stakater,
+metrics-server, external-dns, grafana, dragonfly-operator); `ghcr.io/atomicloud/sulfoxide.bromine` (an AtomiCloud package: a dependency of the zinc chart; zinc's prod chart is read by git path and Argo builds it,
+so this package must stay public; the copies of tin and lithium already contain it); `ghcr.io/dragonflydb/dragonfly/helm` (zinc's dependency); the **images** the pods pull (`ghcr.io/atomicloud/nitrite.*`):
+until the images move (not decided here) they stay public; the `nix-registry` flake input of the service repos. The packages `ghcr.io/atomicloud/nitrite.tin/root-chart`, `nitrite.helium/root-chart`
+and `aldehyde.lithium` are NOT read by anything here any more and may be deleted after step 5 has been stable (they remain the first source of `scripts/vendor-chart`; after that use `--from-git`).
+**Not proven:** (a) that a deploy key clones a private repo's chart from Argo's repo-server (standard; the first sync after step 6 is the proof); (b) the first real zinc pin after the packages are gone, built with `--from-git` (tested only against the published copies).
+
 ### Add a generated key (e.g. zinc `Pii:ReferenceKey`, zinc PR 36)
 
 A new entry in `local.generated` (`terraform/cluster/ssm.tf`) is in neither
@@ -749,6 +919,32 @@ zinc PR 36 also reads `Pii:KnownNetworks` (in `gitops/nitrite/values/zinc.yaml`,
 the ALB's public subnets, so `X-Forwarded-For` is trusted only from the ALB. After the
 rollout, one staff reveal on staging must log the caller's public IP, not a `10.80.x.x` one.
 
+### Staging databases: 1 → 2 copies, backups on (one-time switch)
+Staging's Postgres was one copy without backups; it now has prod's setup (2 copies, WAL archive, daily backup). Order matters:
+1. **Terraform apply first** (new bucket `…-staging-backup` + roles `zinc-maindb-staging`/`lithium-maindb-staging`). Check the bucket is EMPTY: CNPG refuses to archive into a folder that already has WAL or backups (`Expected empty archive`). A new bucket is; to reuse a name, empty it first.
+2. **Then merge the gitops change**, in a quiet moment and nothing else in the same minutes. CNPG first makes the second copy (no break), then restarts the primary on its disk with the backup sidecar: zinc and sign-in have no database for that moment. It does not switch over during this. Never merge before the apply: without the role the archive fails and WAL piles up on the disk. **Wait for `ContinuousArchiving` = True on both databases** (`scripts/ss kubectl -n nitrite-staging describe cluster`) before anything else touches them: while archiving fails, the next switchover hangs.
+3. After: `scripts/ss kubectl -n nitrite-staging get cluster` (2 ready), run a backup (`cnpg backup zinc-maindb -n nitrite-staging --method plugin --plugin-name barman-cloud.cloudnative-pg.io`) and wait for phase `completed`.
+4. **Practise a restore here, not in prod:** new Cluster from the staging backup (`bootstrap.recovery` + `externalClusters` with the barman plugin, `serverName` = the old cluster name) in a scratch name. It needs `serviceAccountName: zinc-maindb` (or `lithium-maindb`), else it has no right to read the bucket, and NO `isWALArchiver` plugin of its own (it would write into the real archive). Check the data, delete it. `quote-store` stays one copy, no backups.
+
+### silicon (backoffice, STAGING ONLY): pin an image, switch it off
+silicon is the staff site: https://backoffice.staging.snatcherseal.com, one pod, namespace nitrite-staging, Argo app
+`nitrite-staging-silicon`. Files: `gitops/nitrite-staging/values/silicon.yaml`, `gitops/nitrite-staging/secrets/silicon`,
+and its small sign-in step in `gitops/nitrite-staging/lithium/silicon` (a Sync hook of the silicon app, wave -2; staging only; the shared
+provisioner and the sign-in app's render are untouched).
+Its cookie secret is its own (SSM `/nitrite-staging/raichu/silicon/LOGTO_COOKIE_SECRET`), never argon's.
+
+- **Before the first merge:** the image package `nitrite-silicon` must be **public** (no pull secret here: a private one turns the
+  app, `nitrite-staging` and root red). Its certificate is ISSUED (2026-12-24): an Ingress host with no certificate stops the
+  shared load balancer from applying changes for ALL sites.
+- **Pin an image** (public image `ghcr.io/atomicloud/nitrite.silicon/nitrite-silicon`): in `gitops/nitrite-staging/values/silicon.yaml`
+  set `image.tag` to the release tag (never `latest`) AND `replicaCount: 1`, open a PR.
+- **Switch it off**: `replicaCount: 0` in the same values file (Ingress, Secret and certificate stay).
+- **Remove it completely, in this order:** (1) set `replicaCount: 0` and delete the Ingress first (remove the app from
+  `gitops/clusters/raichu-emerald/staging/apps.yaml`; its finalizer makes Argo delete its objects, the Ingress included), wait until
+  the Ingress is gone; (2) only then remove the certificate in terraform (a certificate still used by a listener cannot be deleted
+  and a removed one with a live rule breaks the shared load balancer); (3) the Logto app by hand last. Its sign-in step is a Sync
+  hook of the same app (`gitops/nitrite-staging/lithium/silicon`); the sign-in app `nitrite-staging-lithium` is not involved.
+
 ### Quote service (STAGING ONLY): the internal quote service zinc calls
 
 zinc (`Guarantee:Mode`, staging `Shadow`) calls an internal quote service at
@@ -763,7 +959,7 @@ In-cluster only (ClusterIP, no Ingress). Prod: nothing (no app, no keys, zinc de
 |---|---|
 | Token, DB password, deploy key | terraform generated keys `staging:quote/*` (`ssm.tf`), SOPS `staging_quote.*` |
 | zinc's copy of the token | none: the staging zinc ExternalSecret reads the SAME parameter `quote/QUOTE_TOKEN` |
-| Read-only DB role `quote_ro` | CNPG managed role on staging `zinc-maindb` (`gitops/nitrite-staging/data`): `pg_read_all_data`, LOGIN, connection limit 10 (service pool 4 x 2 during a rollout + the 2 retrain ticks), nothing else. Password Secret `quote-maindb-role` (ESO). The service connects through `zinc-maindb-rw` (staging runs ONE instance, so `-ro` has no endpoints; switch to `-ro` if a standby is added) |
+| Read-only DB role `quote_ro` | CNPG managed role on staging `zinc-maindb` (`gitops/nitrite-staging/data`): `pg_read_all_data`, LOGIN, connection limit 10 (service pool 4 x 2 during a rollout + the 2 retrain ticks), nothing else. Password Secret `quote-maindb-role` (ESO). The service connects through `zinc-maindb-rw` (it follows the primary after a switchover; `-ro`, the second copy, would work too now) |
 
 First rollout (done once; same order as "Add a generated key"): `scripts/tf cluster plan -var
 allow_new_generated_secrets=true` (expect 6 to add: 2 `random_password`, 1 `tls_private_key`, 3
@@ -931,7 +1127,7 @@ providers, so users see only a different sender path.
 2. **Freeze (a quiet 10 minutes):** announce it; merge nothing else touching `nitrite[-staging]-lithium`;
    pause that app's auto-sync if you want it explicit. Prod only: take a Logto DB backup first,
    `scripts/ss kubectl cnpg backup lithium-maindb -n nitrite --method plugin --plugin-name barman-cloud.cloudnative-pg.io`
-   and wait until that `Backup` shows phase `completed` (`scripts/ss kubectl -n nitrite get backup`) before step 3 (staging has no backups: its data is disposable, so there the connector note below is the only record). Note the current connector: Logto console →
+   and wait until that `Backup` shows phase `completed` (`scripts/ss kubectl -n nitrite get backup`) before step 3 (staging has backups too now, 3 days: take one the same way in `nitrite-staging`). Note the current connector: Logto console →
    Connectors → Email.
 3. **Switch (one reviewed PR):** in that env's Job/overlay keep the mode you run today and change only
    the provider: `EMAIL: ses` → `EMAIL: smtp` (mandatory email stays), `EMAIL: connector` → `EMAIL: connector`
@@ -1033,10 +1229,6 @@ Turn it off (ORDER matters: while `GOOGLE=on` every sync recreates the connector
 1. Set `GOOGLE` to off (or remove it) in git, sync `<app>-lithium` (off touches nothing).
 2. Console: Connectors → Social → delete Google; Sign-in experience → Social sign-in: remove Google
    and set "Automatic account linking" back to what you want.
-
-### Staging telemetry Access token (Primordial)
-
-STAGING only (prod has no telemetry parameter). Owner: `fy secret set PRIMORDIAL_OBS_CF_ACCESS_CLIENT_ID` and `PRIMORDIAL_OBS_CF_ACCESS_CLIENT_SECRET` (the `snatcherseal-staging` Access service token from charlotte's Primordial tofu), then `bun scripts/secrets/import.ts primordial_obs` → commit `secrets/secrets.sops.yaml` → `scripts/tf cluster apply` (SSM `/nitrite-staging/raichu/telemetry/CF_ACCESS_CLIENT_ID` + `_SECRET`, `__UNSET__` until sealed) (the ExternalSecret that reads them ships with the collector's own PR).
 
 ### KTMB blocks AWS IPs (contingency, D9)
 

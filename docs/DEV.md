@@ -7,14 +7,14 @@ It runs the long-running branch `ets` of argon and zinc: today's site, rebased o
 
 - `https://dev.snatcherseal.com` = argon. `https://auth.dev.snatcherseal.com` = dev's own Logto (its own users, own database).
 - zinc has no public address. argon talks to it inside the cluster.
-- Pods (6): argon, zinc-api, Logto, Logto's own small cache (its chart cannot leave it out), ONE Postgres (two databases), ONE Dragonfly.
+- Pods (7): argon, silicon (the back office, `backoffice.dev.snatcherseal.com`, staff only), zinc-api, Logto, Logto's own small cache (its chart cannot leave it out), ONE Postgres (two databases), ONE Dragonfly.
 - Not there: tin, helium, quote, oracle, poller, backups, telemetry, pinned CPUs, tunnel, Cloudflare Access, Pod Identity.
 
 ## Where things are
 | What | Where | Lives on |
 |---|---|---|
 | Argo CD project + ONE parent app `nitrite-dev` (last root wave) | `gitops/clusters/raichu-emerald/dev.yaml` | main |
-| The 4 child Applications | `gitops/clusters/raichu-emerald/dev/apps.yaml` | main (so a push to `ets` cannot change them) |
+| The 5 child Applications (data, lithium, zinc, argon, silicon) | `gitops/clusters/raichu-emerald/dev/apps.yaml` | main (so a push to `ets` cannot change them) |
 | Namespace (baseline, ALB readiness-gate label), quota, limits, PriorityClass, secret store, the RIGHTS of the provisioner and the restart Job | `gitops/platform/config/dev.yaml` | main |
 | Spot, priority, Job-deadline and Service-guard policies | `gitops/platform/nodes/{spot,dev}.yaml` | main |
 | **The two Ingress objects** (own app `nitrite-dev-ingress`, wave 20 = the parent's, the last) | `gitops/nitrite-dev-ingress/`, `gitops/clusters/raichu-emerald/dev-ingress.yaml` | main, merged LATER (see "Order") |
@@ -78,7 +78,7 @@ then restarts zinc and argon. Every command carries `-n nitrite-dev`; any other 
 - Charge money: no Airwallex key; zinc runs as landscape `pichu`, whose own rules refuse live keys.
 - Mail anyone but sign-in codes (Logto, SES, one sender); zinc's Notification is off.
 - Touch customer data, staging's or prod's database, secrets or buckets; no AWS key in git, no ClusterSecretStore accepts nitrite-dev.
-- Run on an on-demand server or crowd out others: spot only (a dev pod without it is refused), lowest priority `dev-low`, quota 10 pods / 1200m / 2.5Gi.
+- Run on an on-demand server or crowd out others: spot only (a dev pod without it is refused), lowest priority `dev-low`, quota 12 pods / 1200m / 3Gi.
 - Open another door: the project whitelists only the kinds dev renders (no Ingress, SecretStore, PushSecret, TargetGroupBinding, Role, RoleBinding), a Service with externalIPs, NodePort or
   LoadBalancer, or with an `alb.ingress.kubernetes.io/` annotation, is refused, and the namespace is baseline (no privileged pod, hostPath or host network).
 - Be indexed: dev is public, so argon on branch `ets` adds `X-Robots-Tag: noindex` itself when `ARGON_NOINDEX=true` (set in dev's argon values; unset everywhere else).
@@ -87,14 +87,15 @@ then restarts zinc and argon. Every command carries `-n nitrite-dev`; any other 
 | Pod | CPU | Memory |
 |---|---|---|
 | argon | 50m | 128Mi |
+| silicon | 50m | 128Mi |
 | zinc-api | 100m | 448Mi |
 | Logto | 100m | 384Mi |
 | Logto cache | 25m | 64Mi |
 | Postgres | 50m | 256Mi |
 | Dragonfly | 25m | 64Mi |
-| **steady, 6 pods** | **350m** | **1344Mi** |
-| + a rolling update of zinc or Logto + 2 hook Jobs (8 pods) | ~690m | ~2.2Gi |
-| Quota | 1200m, 10 pods | 2560Mi (2.5Gi), PVC 2 / 10Gi, load balancers 0 (Services; an Ingress is not counted) |
+| **steady, 7 pods** | **400m** | **1472Mi** |
+| + a rolling update of zinc or Logto + 2 hook Jobs + silicon's sign-in Job (11 pods) | ~760m | ~2.45Gi |
+| Quota | 1200m, 12 pods | 3072Mi (3Gi), PVC 2 / 10Gi, load balancers 0 (Services; an Ingress is not counted) |
 
 ## What is proven, what is not
 Proven (rehearsal in k3s with Argo CD, earlier plan): chart pods accepted, OFF green with 0 pods, OFF during a failing migration ends in ~13 min, ON again, reset-db to a working zinc + Logto,

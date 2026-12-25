@@ -88,8 +88,7 @@ spec:
         - key: kubernetes.io/arch
           operator: In
           values: ["amd64"]
-  # One server. Briefly two while one is being replaced: Karpenter starts the new
-  # one before the old one is empty.
+  # One server. Only the reserver uses it: the pollers run on the normal spot servers.
   limits:
     cpu: "4"
   # No pinned pod left = the server goes, and the pool costs nothing. It never

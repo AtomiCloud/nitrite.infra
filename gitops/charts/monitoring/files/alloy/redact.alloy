@@ -1,0 +1,177 @@
+// PRIVATE DATA IS TAKEN OUT HERE, before a line is stored or counted. Tested in a real Alloy:
+// gitops/monitoring-alloy.test.ts.
+//   first wall:  whole fields of a JSON line go, at every depth; everything after the "?" of an address goes
+//   second wall: patterns, for whatever stands in a text
+// The patterns never touch a number that belongs to JSON in a way that breaks the line.
+loki.process "redact" {
+	forward_to = [loki.process.store.receiver, loki.process.counters.receiver]
+
+	// ------------------------------------------------------------ first wall
+	// tin and helium write JSON. Dropped fields: KTMB's answers (headers, body, response), logins, sessions, seat lists.
+	// A line that begins like JSON but cannot be read is not kept.
+	stage.match {
+		selector = "{namespace=~\".+\"} |~ \"^\\\\s*[{]\""
+
+		stage.template {
+			source   = "clean"
+			template = `{{ define "clean" }}{{ if kindIs "map" . }}{ {{- $n := 0 }}{{ range $k, $v := . }}{{ if not (contains (printf "|%s|" (lower $k | replace "_" "")) "|email|e-mail|header|headers|body|response|seats|userdata|bookingdata|authorization|proxy-authorization|cookie|cookies|set-cookie|set-cookies|password|passwd|pwd|secret|clientsecret|signature|requestsignature|token|accesstoken|refreshtoken|idtoken|phone|phonenumber|mobile|passport|passportno|passportnumber|nric|") }}{{ if $n }},{{ end }}{{ $n = 1 }}{{ toRawJson $k }}:{{ template "clean" $v }}{{ end }}{{ end -}} }{{ else if kindIs "slice" . }}[{{ range $i, $v := . }}{{ if $i }},{{ end }}{{ template "clean" $v }}{{ end }}]{{ else }}{{ toRawJson . }}{{ end }}{{ end }}{{ with fromJson .Entry }}{{ template "clean" . }}{{ else }}{"msg":"a line that is not valid JSON was dropped"}{{ end }}`
+		}
+
+		stage.output {
+			source = "clean"
+		}
+	}
+
+	// zinc (.NET) writes some signs of a text as a code, for example + as \u002B and " as \u0022. They are read as the sign
+	// first, then the rules below. The form with two backslashes stands inside a JSON text
+	stage.match {
+		selector = "{service=~\".+\"} |= \"\\\\u00\""
+
+		stage.template {
+			source   = "plain"
+			template = `{{ .Entry | replace "\\\\u0022" "\\\\\\\"" | replace "\\u0022" "\\\"" | replace "\\\\u0027" "'" | replace "\\u0027" "'" | replace "\\\\u0026" "&" | replace "\\u0026" "&" | replace "\\\\u002B" "+" | replace "\\u002B" "+" | replace "\\\\u002b" "+" | replace "\\u002b" "+" | replace "\\\\u003C" "<" | replace "\\u003C" "<" | replace "\\\\u003c" "<" | replace "\\u003c" "<" | replace "\\\\u003E" ">" | replace "\\u003E" ">" | replace "\\\\u003e" ">" | replace "\\u003e" ">" | replace "\\\\u0040" "@" | replace "\\u0040" "@" }}`
+		}
+
+		stage.output {
+			source = "plain"
+		}
+	}
+
+	// lithium (the sign-in) writes the address of every request: only the path is kept
+	stage.match {
+		selector = "{service=\"lithium\"}"
+
+		stage.replace {
+			expression = "(\\?[^\\s\"'\\\\]*)"
+			replace    = "?<cut>"
+		}
+	}
+
+	stage.replace {
+		expression = "(\\?[^\\s\"'?=]+=[^\\s\"'\\\\]*)"
+		replace    = "?<cut>"
+	}
+
+	// ------------------------------------------------------------ second wall
+	// `\\\\[nrt]`: a line break inside a JSON text is written as backslash + n, and that n is no letter
+	stage.replace {
+		expression = "(?i)(?:^|\\\\[nrt]|[\\s\"'{,\\\\])(?:cookie|set-cookie)\\\\*[\"']?\\s*[:=]\\s*(.+)$"
+		replace    = "<redacted>"
+	}
+
+	stage.replace { // a password inside an address: postgres://user:password@host
+		expression = "://[^\\s:/@\"']*:([^\\s/\"']+)@"
+		replace    = "<redacted>"
+	}
+
+	stage.replace {
+		expression = "(?i)(?:password|passwd|pwd|secret|client_?secret|api[_-]?key|access[_-]?token|refresh[_-]?token|id[_-]?token|token|user_?data|booking_?data|signature|cvv|cvc|card[_-]?number|passport[_-]?(?:no|number)?|nric)\\\\*\"\\s*:\\s*\\[?\\s*\\\\*\"((?:\\\\.|[^\"\\\\])*)"
+		replace    = "<redacted>"
+	}
+
+	stage.replace {
+		expression = "(?i)(?:authorization|proxy-authorization)\\\\*[\"']?\\s*[:=]\\s*\\[?\\s*\\\\*[\"']?(?:(?:bearer|basic|token)\\s+)?([^\\s\"',;\\\\\\]]+)"
+		replace    = "<redacted>"
+	}
+
+	stage.replace {
+		expression = "(?i)(?:cookie|set-cookie|password|passwd|pwd|secret|client_?secret|api[_-]?key|access[_-]?token|refresh[_-]?token|id[_-]?token|token|user_?data|booking_?data|signature|cvv|cvc|card[_-]?number|\\bpan|passport[_-]?(?:no|number)?|ic[_-]?(?:no|number)|nric)\\\\*[\"']?\\s*[:=]\\s*\\[?\\s*\\\\*[\"']?([^\\s\"',;&{\\\\\\]]+)"
+		replace    = "<redacted>"
+	}
+
+	stage.replace {
+		expression = "(eyJ[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{8,})"
+		replace    = "<jwt>"
+	}
+
+	stage.replace {
+		expression = "([A-Za-z0-9._%+-]+(?:@|%40)[A-Za-z0-9.-]+\\.[A-Za-z]{2,})"
+		replace    = "<email>"
+	}
+
+	stage.replace {
+		expression = "(?i)(?:verification|passcode|otp|one[- ]time|sign[- ]in|login)\\s*code\\D{0,20}(\\d{4,8})"
+		replace    = "<code>"
+	}
+
+	// A long number that IS a JSON value becomes 0, so that the line can still be read
+	stage.replace {
+		expression = "\":((?:\\d{14,19}|6[05]\\d{8,10}))[,}\\]]"
+		replace    = "0"
+	}
+
+	// 14 digits and more: helium's clock has 13. Never right after "digit and dot": that is the rest of a decimal number.
+	// First the ways a card is written; no part of an id (8-4-4-4-12) looks like that. Then any other grouping, but never
+	// beside a "-": a booking must be found by its id
+	stage.replace {
+		expression = "(?:^|\\\\[nrt]|[^\\w.]|[^\\d]\\.)(\\d{14,19}|\\d{4}[ -]\\d{4}[ -]\\d{4}[ -]\\d{4}(?:[ -]\\d{1,3})?|\\d{4}[ -]\\d{6}[ -]\\d{4,5})\\b"
+		replace    = "<card>"
+	}
+
+	stage.replace {
+		expression = "(?:^|\\\\[nrt]|[^\\w.-]|[^\\d]\\.)((?:\\d[ -]?){13,18}\\d)(?:[^\\w-]|$)"
+		replace    = "<card>"
+	}
+
+	stage.replace {
+		expression = "(\\+\\d{1,3}[ -]?\\(?\\d{1,4}\\)?[ -]?\\d{3,4}[ -]?\\d{3,4})"
+		replace    = "<phone>"
+	}
+
+	stage.replace {
+		expression = "(?:^|\\\\[nrt]|[^\\w.:-]|[^\"]:|[^\\d]\\.)(0\\d{1,2}[ -]\\d{3,4}[ -]?\\d{4}|(?:60|65|0)1\\d{7,9}|(?:65[ -]?)?[689]\\d{3}[ -]?\\d{4})(?:[^\\w-]|$)"
+		replace    = "<phone>"
+	}
+
+	stage.replace {
+		expression = "(?:^|\\\\[nrt]|[^\\w.:-]|[^\"]:|[^\\d]\\.)(0\\d{1,2}[ -]\\d{3,4}[ -]?\\d{4}|(?:60|65|0)1\\d{7,9}|(?:65[ -]?)?[689]\\d{3}[ -]?\\d{4})(?:[^\\w-]|$)"
+		replace    = "<phone>"
+	}
+
+	stage.replace { // Singapore ends with a letter, passport and NRIC
+		expression = "(?:\\b|\\\\[nrt])([A-Z]{1,2}\\d{6,9}[A-Z]?)\\b"
+		replace    = "<passport>"
+	}
+
+	stage.replace {
+		expression = "(?i)\\\\*\"(?:name|first_?name|last_?name|full_?name|given_?name|family_?name|passenger_?name|holder_?name|name_on_card|display_?name|customer_?name|contact_?name|user_?name|guest_?name)\\\\*\"\\s*:\\s*\\\\*\"((?:\\\\.|[^\"\\\\])*)"
+		replace    = "<name>"
+	}
+
+	// a number or true/false of JSON that became <...> gets quotes, so that the line can still be read
+	stage.replace {
+		expression = "\":(<(?:redacted|phone|card)>)[,}\\]]"
+		replace    = "\"<redacted>\""
+	}
+}
+
+// What VictoriaLogs gets. A pod's name is a plain field, not a label: two new pods a minute would be two new streams.
+loki.process "store" {
+	forward_to = [loki.write.store.receiver]
+
+	// One part that goes wild cannot fill the disk, and does not take the place of another one. The counters still see
+	// every line; what is dropped is counted (loki_process_dropped_lines_by_label_total).
+	stage.template {
+		source   = "part"
+		template = "{{ .namespace }}/{{ .service }}"
+	}
+
+	stage.labels {
+		values = {part = ""}
+	}
+
+	stage.limit {
+		rate          = 100
+		burst         = 1000
+		drop          = true
+		by_label_name = "part"
+	}
+
+	stage.structured_metadata {
+		values = {pod = ""}
+	}
+
+	stage.label_keep {
+		values = ["namespace", "service", "module"]
+	}
+}

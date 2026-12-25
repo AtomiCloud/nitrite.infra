@@ -9,7 +9,7 @@
 //     "$values/..." resolved to THIS checkout, release name and namespace
 //   - a path in THIS repo: kustomize if it has a kustomization.yaml, else the
 //     plain YAML files
-// External git charts (nitrite.zinc) are cloned shallow at their targetRevision
+// External git charts (nitrite.zinc, tin, helium) are cloned shallow (over https, with a token when the repo is private: cloneEnv) at their targetRevision
 // into <outDir>/.charts. Output: <outDir>/<env>/<app>.yaml.
 // gitops/environments.test.ts checks the result (RENDER_DIR=<outDir>), CI runs
 // kubeconform on it.
@@ -18,7 +18,7 @@ import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, write
 import { join, resolve } from 'node:path';
 
 const root = resolve(import.meta.dir, '..');
-const THIS_REPO = 'https://github.com/AtomiCloud/nitrite.infra.git';
+const THIS_REPO = 'git@github.com:AtomiCloud/nitrite.infra.git';
 
 export const ENVS = {
   prod: 'gitops/clusters/raichu-emerald/nitrite.yaml',
@@ -26,6 +26,8 @@ export const ENVS = {
   // DEV (docs/DEV.md): its Applications are on main, its files are on the branch `ets`. On main the
   // directory gitops/nitrite-dev does not exist, so dev is only rendered where it exists (see DEV_DIR).
   dev: 'gitops/clusters/raichu-emerald/dev/apps.yaml',
+  // one set for both environments, in its own namespace
+  monitoring: 'gitops/clusters/raichu-emerald/monitoring.yaml',
 } as const;
 /** The files dev's Applications read. Absent on main: dev is then not rendered (and its tests skip). */
 export const DEV_DIR = 'gitops/nitrite-dev';
@@ -73,6 +75,22 @@ function pruneDisabledRemoteDeps(chart: string, valueFiles: string[]): string[] 
   return dropped.map((d: any) => d.alias ?? d.name);
 }
 
+/**
+ * Environment for `git clone` of the one chart repo still cloned (zinc). Argo CD reads it with an ssh address and a deploy key. A render with
+ * an ssh identity (CI with the zinc read key loaded into an ssh agent: SSH_AUTH_SOCK or GIT_SSH_COMMAND) clones by that ssh address as it is.
+ * Without one (this laptop) the address is rewritten to https, and a token (RENDER_GITHUB_TOKEN, GH_TOKEN or GITHUB_TOKEN) is sent as a
+ * header (never on the command line) when one is set. A public repo needs no token; a private repo needs a key or a token that can read it.
+ */
+export function cloneEnv(env: Record<string, string | undefined> = process.env, forceHttps = false): Record<string, string> {
+  const token = env.RENDER_GITHUB_TOKEN || env.GH_TOKEN || env.GITHUB_TOKEN;
+  const ssh = !forceHttps && !token && !!(env.SSH_AUTH_SOCK || env.GIT_SSH_COMMAND);
+  const cfg: [string, string][] = ssh ? [] : [['url.https://github.com/.insteadOf', 'git@github.com:']];
+  if (token) cfg.push(['http.https://github.com/.extraheader', `AUTHORIZATION: basic ${Buffer.from(`x-access-token:${token}`).toString('base64')}`]);
+  const out: Record<string, string> = { ...(env as Record<string, string>), GIT_TERMINAL_PROMPT: '0', GIT_CONFIG_COUNT: String(cfg.length) };
+  cfg.forEach(([k, v], i) => ((out[`GIT_CONFIG_KEY_${i}`] = k), (out[`GIT_CONFIG_VALUE_${i}`] = v)));
+  return out;
+}
+
 function gitChart(cache: string, repoURL: string, rev: string, path: string, valueFiles: string[], fallbackRev?: string): string {
   // Canonical clone, never modified. Each set of value files gets its OWN working
   // copy (keyed by their contents), because pruning edits Chart.yaml: one env's
@@ -80,7 +98,13 @@ function gitChart(cache: string, repoURL: string, rev: string, path: string, val
   const canon = join(cache, `${repoURL.replace(/[^A-Za-z0-9]+/g, '_')}@${rev}`);
   if (!existsSync(canon)) {
     try {
-      run(['git', 'clone', '-q', '--depth', '1', '--branch', rev, repoURL, canon]);
+      const clone = (forceHttps: boolean) => Bun.spawnSync(['git', 'clone', '-q', '--depth', '1', '--branch', rev, repoURL, canon], { env: cloneEnv(process.env, forceHttps), stdout: 'pipe', stderr: 'pipe' });
+      let p = clone(false);
+      if (p.exitCode !== 0 && !process.env.RENDER_SSH_ONLY) {
+        rmSync(canon, { recursive: true, force: true });
+        p = clone(true); // an ssh agent without a key for this repo: try https (public repos, or with a token). RENDER_SSH_ONLY=1 (CI with the zinc read key) turns this off
+      }
+      if (p.exitCode !== 0) throw new Error(`git clone ${repoURL} @ ${rev} failed (a private repo needs an ssh key in an agent, or RENDER_GITHUB_TOKEN / GH_TOKEN that can read it):\n${p.stderr.toString().replace(/AUTHORIZATION: basic \S+/g, 'AUTHORIZATION: basic ***')}`);
     } catch (e) {
       // dev only: nitrite.zinc's branch `ets` may not be pushed yet; the chart of main stands in for the render
       if (!fallbackRev) throw e;
@@ -91,6 +115,9 @@ function gitChart(cache: string, repoURL: string, rev: string, path: string, val
   const key = createHash('sha256').update(valueFiles.map((f) => `${f}\0${readFileSync(f, 'utf8')}`).join('\0')).digest('hex').slice(0, 12);
   const dir = `${canon}__${key}`;
   if (!existsSync(dir)) cpSync(canon, dir, { recursive: true });
+  // Like Argo CD (reposerver, helm template first, `helm dependency build` ONLY for a MISSING dependency): whatever `charts/` the repo committed is used as it
+  // is, and the dependencies are pulled only when charts/ is empty. So a stale committed archive shows up in the render, as it would in the cluster
+  // (gitops/git-chart-deps.test.ts refuses such a chart).
   const chart = join(dir, path);
   if (!existsSync(join(chart, 'charts')) || readdirSync(join(chart, 'charts')).length === 0) {
     const dropped = pruneDisabledRemoteDeps(chart, valueFiles);

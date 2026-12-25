@@ -10,6 +10,10 @@
 #
 # Passwords come from the generated Secrets nitrite-cache-passwords and
 # nitrite-statecache-password (secrets.yaml).
+#
+# Both environments (staging adds nothing): Dragonfly v2.2.1 (fixes a cache-mode bug: unreachable keys; zinc-maincache uses that
+# mode), and each asks only for what it uses (5-17 MB, measured 2026-12-23 during a race). The limit (448Mi) and --maxmemory
+# (300mb) let a cache grow. A new version restarts each cache once (46-70 s, measured in prod 2026-12-23).
 ---
 # Snapshot retention for the persistent stores (tin-livecache, zinc-streamcache,
 # tin-statecache). Dragonfly's default dbfilename dump-{timestamp} writes every
@@ -69,6 +73,7 @@ metadata:
     durian.cloud/service: zinc
     durian.cloud/module: maincache
 spec:
+  image: docker.dragonflydb.io/dragonflydb/dragonfly:v2.2.1
   replicas: 1
   labels:
     durian.cloud/landscape: raichu
@@ -82,7 +87,7 @@ spec:
   # Dragonfly needs >= 256MiB per proactor thread or it exits at start.
   args: ["--cache_mode=true", "--maxmemory=300mb", "--proactor_threads=1"]
   resources:
-    requests: { cpu: 50m, memory: 320Mi }
+    requests: { cpu: 50m, memory: 64Mi }
     limits: { memory: 448Mi }
 ---
 apiVersion: dragonflydb.io/v1alpha1
@@ -96,6 +101,7 @@ metadata:
     durian.cloud/service: zinc
     durian.cloud/module: streamcache
 spec:
+  image: docker.dragonflydb.io/dragonflydb/dragonfly:v2.2.1
   replicas: 1
   labels:
     durian.cloud/landscape: raichu
@@ -121,7 +127,7 @@ spec:
       configMap: { name: dragonfly-snapshot-pruner }
   additionalContainers:
     - name: snapshot-pruner
-      image: docker.dragonflydb.io/dragonflydb/dragonfly:v2.2.0 # same image as Dragonfly: sh, GNU sed/sort
+      image: docker.dragonflydb.io/dragonflydb/dragonfly:v2.2.1 # same image as Dragonfly: sh, GNU sed/sort
       command: ["sh", "/pruner/loop.sh"]
       env: [{ name: DIR, value: /dragonfly/snapshots }]
       volumeMounts:
@@ -138,7 +144,7 @@ spec:
         requests: { cpu: 5m, memory: 16Mi }
         limits: { memory: 32Mi }
   resources:
-    requests: { cpu: 50m, memory: 320Mi }
+    requests: { cpu: 50m, memory: 64Mi }
     limits: { memory: 448Mi }
 ---
 apiVersion: dragonflydb.io/v1alpha1
@@ -152,6 +158,7 @@ metadata:
     durian.cloud/service: tin
     durian.cloud/module: livecache
 spec:
+  image: docker.dragonflydb.io/dragonflydb/dragonfly:v2.2.1
   replicas: 1
   labels:
     durian.cloud/landscape: raichu
@@ -177,7 +184,7 @@ spec:
       configMap: { name: dragonfly-snapshot-pruner }
   additionalContainers:
     - name: snapshot-pruner
-      image: docker.dragonflydb.io/dragonflydb/dragonfly:v2.2.0 # same image as Dragonfly: sh, GNU sed/sort
+      image: docker.dragonflydb.io/dragonflydb/dragonfly:v2.2.1 # same image as Dragonfly: sh, GNU sed/sort
       command: ["sh", "/pruner/loop.sh"]
       env: [{ name: DIR, value: /dragonfly/snapshots }]
       volumeMounts:
@@ -193,8 +200,11 @@ spec:
       resources:
         requests: { cpu: 5m, memory: 16Mi }
         limits: { memory: 32Mi }
+  # Carries the poller -> reserver messages: on a busy node 250m keeps the slowest 5%
+  # near 0.5 ms (50m: ~1.5 ms). No CPU limit: it would pause the cache mid-burst.
+  # Measured: docs/CACHE-LATENCY.md.
   resources:
-    requests: { cpu: 50m, memory: 320Mi }
+    requests: { cpu: 250m, memory: 64Mi }
     limits: { memory: 448Mi }
 ---
 # tin STATE: durable state (seat claims, pay markers, outbox; tin PR 20 reads
@@ -214,6 +224,7 @@ metadata:
     durian.cloud/service: tin
     durian.cloud/module: statecache
 spec:
+  image: docker.dragonflydb.io/dragonflydb/dragonfly:v2.2.1
   replicas: 1
   labels:
     durian.cloud/landscape: raichu
@@ -227,7 +238,7 @@ spec:
   args: ["--maxmemory=300mb", "--proactor_threads=1"]
   initContainers:
     - name: migrate-fixed-name-snapshot
-      image: docker.dragonflydb.io/dragonflydb/dragonfly:v2.2.0
+      image: docker.dragonflydb.io/dragonflydb/dragonfly:v2.2.1
       command: ["sh", "/pruner/migrate-fixed-name.sh"]
       env: [{ name: DIR, value: /dragonfly/snapshots }]
       volumeMounts:
@@ -257,7 +268,7 @@ spec:
       configMap: { name: dragonfly-snapshot-pruner }
   additionalContainers:
     - name: snapshot-pruner
-      image: docker.dragonflydb.io/dragonflydb/dragonfly:v2.2.0 # same image as Dragonfly: sh, GNU sed/sort
+      image: docker.dragonflydb.io/dragonflydb/dragonfly:v2.2.1 # same image as Dragonfly: sh, GNU sed/sort
       command: ["sh", "/pruner/loop.sh"]
       env: [{ name: DIR, value: /dragonfly/snapshots }]
       volumeMounts:
@@ -274,5 +285,5 @@ spec:
         requests: { cpu: 5m, memory: 16Mi }
         limits: { memory: 32Mi }
   resources:
-    requests: { cpu: 50m, memory: 320Mi }
+    requests: { cpu: 50m, memory: 64Mi }
     limits: { memory: 448Mi }

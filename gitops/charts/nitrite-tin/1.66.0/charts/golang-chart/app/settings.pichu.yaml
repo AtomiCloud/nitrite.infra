@@ -1,0 +1,72 @@
+cache:
+  MAIN:
+    ssl: true
+  LIVE:
+    password: ''
+  STREAM:
+    password: ''
+  STATE:
+    password: ''
+app:
+  landscape: pichu
+
+auth:
+  logto:
+    tokenEndpoint: 'http://localhost:3001/oidc/token'
+    clientId: ''
+    clientSecret: ''
+    resource: 'https://api.nitrite.local'
+    scopes: 'tin'
+    timeoutSeconds: 10
+
+buyer:
+  scheme: http
+  host: zinc-api
+  port: 80
+
+cdc:
+  group: cdc
+  scheme: http
+  host: zinc-api
+  port: 80
+  parallelism: 8
+
+poller:
+  backoffLimit: 3
+  pollee:
+    namespace: 'nitrite'
+    image: 'ghcr.io/atomicloud/nitrite.helium/nitrite-helium'
+    version: '1.9.2'
+    secretRef: 'helium'
+    configRef: 'helium-pollee-config'
+
+otel:
+  log:
+    zerolog:
+      timeFormat: rfc3339
+      stacktrace: true
+      pretty: false
+      caller: true
+  metric:
+    enable: false
+    reader: {}
+    exporter:
+      exporterType: console
+      console:
+        prettyPrint: true
+        timestamp: true
+  trace:
+    enable: true
+    processor:
+      processorType: batch
+      batchProcessorConfig: {}
+    exporter:
+      exporterType: otlp
+      otlp:
+        protocol: http
+        endpoint: silicon-otlp-collector.sulfoxide.svc:4318
+        insecure: true
+        compression: gzip
+
+errorPortal:
+  url: https://errors.atomi.cloud
