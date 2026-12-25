@@ -4,7 +4,7 @@
 # Differences from prod:
 #   - the SAME setup as prod: two copies of each database, a daily backup, WAL archiving and a PDB. Its own
 #     backup bucket, kept 3 days (prod: 30). Only the numbers differ.
-#   - Not in prod yet (STAGING ONLY): the quote_ro role, max_connections 200, tin's two caches on Dragonfly v2.2.1.
+#   - Not in prod yet (STAGING ONLY): the quote_ro and monitoring_ro database roles, tin's two caches on Dragonfly v2.2.1.
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 namespace: nitrite-staging
@@ -103,14 +103,3 @@ patches:
               bypassrls: false
               connectionLimit: 10
               passwordSecret: { name: monitoring-maindb-role }
-  # Two zinc pods (Npgsql default pool: 100 per pod) and two Logto pods (20 per pool, several pools) can ask for more
-  # than Postgres' default 100 connections in total: 200 for both. A change NEEDS A RESTART of each database (CNPG:
-  # the second copy first, then a switchover = some seconds of "database down"); say so before the sync. Logto's own pool is also cut
-  # (DATABASE_POOL_SIZE 10, with the lithium chart v1.9.0).
-  - target: { group: postgresql.cnpg.io, kind: Cluster, name: (zinc-maindb|lithium-maindb) }
-    patch: |-
-      - op: add
-        path: /spec/postgresql
-        value:
-          parameters:
-            max_connections: "200"
