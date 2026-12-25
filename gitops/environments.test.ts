@@ -161,6 +161,13 @@ describe('secret plumbing: one tree per env', () => {
       const name = kind === 'SecretStore' ? 'local' : 'eso-local-reader';
       const p = find(S, kind, name, PROD_NS);
       const s = find(T, kind, name, STAGING_NS);
+      if (kind === 'Role') {
+        // the ONE thing staging may read and prod may not: the Secret with the two people who may order real ETS tickets
+        const names = s.rules.find((r: any) => r.resources.includes('secrets')).resourceNames;
+        expect(names.filter((n: string) => n === 'ets-buyers')).toHaveLength(1);
+        expect(JSON.stringify(p.rules)).not.toContain('ets-buyers');
+        names.splice(names.indexOf('ets-buyers'), 1);
+      }
       expect(JSON.stringify(s.rules ?? s.spec ?? s.subjects ?? {}).replaceAll(STAGING_NS, PROD_NS)).toBe(
         JSON.stringify(p.rules ?? p.spec ?? p.subjects ?? {}),
       );
