@@ -239,11 +239,9 @@ spec:
 ---
 # silicon = the backoffice (staff site), STAGING ONLY. Same chart as argon, its own values and Secret, its own sign-in step (a
 # Sync hook, wave -2, in gitops/nitrite-staging/lithium/silicon).
-# MERGE ONLY WHEN BOTH ARE TRUE (RUNBOOK "silicon"); the first is DONE:
-#   1. DONE: its certificate backoffice.staging.snatcherseal.com is ISSUED (since 2026-12-24 5:43 PM Pacific). A host with no certificate stops the shared load
-#      balancer from applying changes for ALL sites);
-#   2. values/silicon.yaml has a REAL image tag (tag "unset" cannot be pulled: the app, nitrite-staging and root go red).
-# The pod count is 0 until then.
+# MERGE ONLY WHEN the image package nitrite-silicon is PUBLIC (RUNBOOK "silicon"): we have no pull secret, a private one turns
+# the app, nitrite-staging and root red. Its certificate is ISSUED (2026-12-24): a host without one stops the shared load
+# balancer from applying changes for ALL sites.
 apiVersion: argoproj.io/v1alpha1
 kind: Application
 metadata:
