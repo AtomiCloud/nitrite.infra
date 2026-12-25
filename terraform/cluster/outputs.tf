@@ -53,6 +53,10 @@ output "staging_store_bucket" {
   value = local.all_buckets["staging_store"].name
 }
 
+output "staging_backup_bucket" {
+  value = local.all_buckets["staging_backup"].name
+}
+
 output "ssm_prefix_staging" {
   description = "STAGING app secrets (namespace nitrite-staging, store aws-ssm-staging)."
   value       = local.ssm_prefix_staging
@@ -105,4 +109,12 @@ output "generated_ssh_public_keys" {
 output "prod_ktmb_account" {
   description = "Which KTMB login PROD tin uses (no values). Staging always uses ktmb.*."
   value       = local.ktmb_prod_on ? "ktmb_prod (prod's own account)" : "ktmb (the current account: prod is the test bed until launch; staging KTMB modules must stay off)"
+}
+
+output "database_backup_resources" {
+  description = "Every S3 resource each database role (prod and staging) may reach: a staging role never names production's backup bucket."
+  value = {
+    for k in ["zinc_maindb", "lithium_maindb", "zinc_maindb_staging", "lithium_maindb_staging"] :
+    k => sort(distinct(flatten([for s in local.pod_roles[k].statements : s.resources])))
+  }
 }
