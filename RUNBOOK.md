@@ -680,11 +680,27 @@ scripts/ss kubectl -n nitrite delete pod <old pod>
 Never delete an old pod before the newest one is READY: the site is then down for some seconds (it happened in the drill).
 There can be more than one old pod, when another change was rolling out at the same time.
 
+**Two or more pods (staging since the two-pods change; prod when its PR follows).** Sales are fully stopped only when the
+LAST old pod is gone, not when the first new one is ready: the list in check 2 must show NO old pod (AGE of every pod is
+minutes). A rollout starts two new pods at once (maxSurge 2) and takes the old ones away after the new ones passed 60 s of
+readiness. With 3 to 4 pods the rollout goes in two waves (about a minute more). `kubectl delete pod` IGNORES the PDB: in step b delete
+ONE old pod, wait until the newest pod is READY 1/1, then the next. A pod that is leaving can still sell for up to 35 s after it shows
+`Terminating`: sales are stopped only when NO old pod is listed any more, `Terminating` ones included (`kubectl rollout status deploy/zinc-api`
+waits for all pods, use it as the sure sign).
+
 What a customer sees: a fresh checkout page says "Booking is switched off right now" and the pay button is off. Refunds,
 "pay again", Trips and saving a card go on.
 
 **Never use `Payment:Airwallex:Enabled` for this**, nor `Card:Enabled` or `PayNow:Enabled`: they stop money that is
 already moving (payment messages from Airwallex, paying again, PayNow orders and refunds). Selling again: `git revert`.
+
+### Back to one pod (zinc, argon, Logto)
+
+Staging runs 2 to 4 pods of zinc-api and argon (Logto: 2 to 3 when the chart v1.9.0 is in). To go back to one: in ONE commit set
+`autoscaling.enabled: false` and `replicaCount: 1` in `gitops/nitrite-staging/values/{zinc,argon}.yaml` (zinc: under `api:`) and,
+if you like, remove `topologySpreadConstraints` and the PDB (`podDisruptionBudget` for argon, `gitops/nitrite-staging/data/zinc-api-pdb.yaml`
+for zinc: the data app does not prune, delete the PDB by hand). A PDB with ONE pod and maxUnavailable 1 still lets a server drain pass.
+Nothing else depends on the count.
 
 ### Emergency: switch several-times booking off
 

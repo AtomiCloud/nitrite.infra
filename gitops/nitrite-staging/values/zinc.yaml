@@ -105,6 +105,21 @@ api:
   # base values until the owner batch. initialDelaySeconds is set to the chart default (5), not removed:
   # Helm null did not delete a base key in staging (infra#163).
   minReadySeconds: 60
+  # TWO PODS OR MORE (owner 2026-12-24). STAGING FIRST. CPU only: zinc uses ~80-110% of the memory it asks for, so a memory
+  # target would pin it at the max (BunnyBooker had exactly that). The HPA owns the count. One pod per server (hard), a rollout
+  # starts two new pods at once. The grace period (35) and the 15 s pre-stop sleep stay from the base. Its PDB: nitrite-staging/data.
+  autoscaling: { enabled: true, minReplicas: 2, maxReplicas: 4, targetCPUUtilizationPercentage: 80 }
+  rollingUpdate: { maxSurge: 2, maxUnavailable: 0 }
+  # nodeTaintsPolicy Honor: servers our pods may not use (tainted) are IGNORED; minDomains 2: two pods stay on two servers. With 3 usable servers a 4th pod may share one.
+  topologySpreadConstraints:
+    - maxSkew: 1
+      topologyKey: kubernetes.io/hostname
+      whenUnsatisfiable: DoNotSchedule
+      minDomains: 2
+      nodeTaintsPolicy: Honor
+      matchLabelKeys: [pod-template-hash]
+      labelSelector:
+        matchLabels: { app.kubernetes.io/name: zinc-api, app.kubernetes.io/instance: zinc }
   readinessProbe:
     successThreshold: 1
   livenessProbe:
@@ -112,6 +127,11 @@ api:
   image:
     tag: 1.121.1 # image-tag:zinc (scripts/set-image-tags --env staging)
   ingress:
+    annotations:
+      # A dead server leaves the load balancer after ~20 s (2 failures x 10 s), not ~30 s (15 s x 2) as before (owner 2026-12-24, two pods).
+      alb.ingress.kubernetes.io/healthcheck-interval-seconds: "10"
+      alb.ingress.kubernetes.io/healthcheck-timeout-seconds: "5"
+      alb.ingress.kubernetes.io/unhealthy-threshold-count: "2"
     hosts:
       - host: api.staging.snatcherseal.com
         paths:

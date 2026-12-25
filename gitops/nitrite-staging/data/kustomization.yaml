@@ -13,6 +13,7 @@ namespace: nitrite-staging
 resources:
   - ../../nitrite/data
   - quote-role.yaml # STAGING ONLY: the quote service DB role password
+  - zinc-api-pdb.yaml # STAGING ONLY (two pods): the zinc chart has no PDB value
 labels:
   - pairs: { durian.cloud/environment: staging }
     includeSelectors: false
@@ -105,6 +106,17 @@ patches:
               connectionLimit: 10
               inRoles: [pg_read_all_data]
               passwordSecret: { name: quote-maindb-role }
+  # Two zinc pods (Npgsql default pool: 100 per pod) and two Logto pods (20 per pool, several pools) can ask for more
+  # than Postgres' default 100 connections in total: 200 for both. NEEDS A RESTART of each staging database (CNPG does
+  # it in place, one instance = a few seconds of "database down"); say so before the sync. Logto's own pool is also cut
+  # (DATABASE_POOL_SIZE 10, with the lithium chart v1.9.0).
+  - target: { group: postgresql.cnpg.io, kind: Cluster, name: (zinc-maindb|lithium-maindb) }
+    patch: |-
+      - op: add
+        path: /spec/postgresql
+        value:
+          parameters:
+            max_connections: "200"
   # Karpenter must not move zinc's or sign-in's database to save a server: every move
   # cuts the only instance, also in the middle of a payment test. CNPG puts the
   # annotation on the running pod without a restart. It holds the pod's whole server.
