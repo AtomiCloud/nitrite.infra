@@ -1,0 +1,1298 @@
+{
+ "uid": "reserving",
+ "title": "2 Reserving and buying",
+ "description": "From a free seat to a bought ticket",
+ "tags": [
+  "snatcherseal"
+ ],
+ "schemaVersion": 41,
+ "editable": false,
+ "graphTooltip": 1,
+ "refresh": "1m",
+ "timezone": "browser",
+ "time": {
+  "from": "now-24h",
+  "to": "now"
+ },
+ "templating": {
+  "list": [
+   {
+    "name": "namespace",
+    "label": "namespace",
+    "type": "custom",
+    "description": "nitrite = production, nitrite-staging = staging",
+    "query": "nitrite,nitrite-staging",
+    "includeAll": false,
+    "multi": false,
+    "hide": 0,
+    "skipUrlSync": false,
+    "options": [
+     {
+      "text": "nitrite",
+      "value": "nitrite",
+      "selected": false
+     },
+     {
+      "text": "nitrite-staging",
+      "value": "nitrite-staging",
+      "selected": true
+     }
+    ],
+    "current": {
+     "text": "nitrite-staging",
+     "value": "nitrite-staging"
+    }
+   }
+  ]
+ },
+ "annotations": {
+  "list": []
+ },
+ "links": [
+  {
+   "type": "dashboards",
+   "title": "Other dashboards",
+   "tags": [
+    "snatcherseal"
+   ],
+   "asDropdown": true,
+   "includeVars": true,
+   "keepTime": true,
+   "icon": "external link",
+   "targetBlank": false
+  }
+ ],
+ "panels": [
+  {
+   "id": 1,
+   "type": "stat",
+   "title": "Free seats seen",
+   "description": "Free seats that appeared in the last 24 hours, on trains somebody waits for.",
+   "gridPos": {
+    "x": 0,
+    "y": 0,
+    "w": 8,
+    "h": 4
+   },
+   "datasource": {
+    "type": "prometheus",
+    "uid": "numbers"
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "numbers"
+     },
+     "expr": "sum(increase(snatcherseal_seats_seen_total{namespace=\"$namespace\"}[24h]))",
+     "legendFormat": "Free seats seen",
+     "instant": true,
+     "range": false
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "suffix: seats",
+     "noValue": "no number yet",
+     "color": {
+      "mode": "thresholds"
+     },
+     "thresholds": {
+      "mode": "absolute",
+      "steps": [
+       {
+        "color": "text",
+        "value": null
+       }
+      ]
+     },
+     "mappings": [
+      {
+       "type": "value",
+       "options": {
+        "1": {
+         "text": "1 seat"
+        }
+       }
+      }
+     ]
+    },
+    "overrides": []
+   },
+   "options": {
+    "text": {
+     "titleSize": 14,
+     "valueSize": 30
+    },
+    "orientation": "auto",
+    "reduceOptions": {
+     "calcs": [
+      "lastNotNull"
+     ],
+     "fields": "",
+     "values": false
+    },
+    "colorMode": "value",
+    "graphMode": "none",
+    "justifyMode": "auto",
+    "textMode": "auto",
+    "wideLayout": true
+   }
+  },
+  {
+   "id": 2,
+   "type": "stat",
+   "title": "Seats we got",
+   "description": "Seats tin-reserver holds at KTMB, last 24 hours.",
+   "gridPos": {
+    "x": 8,
+    "y": 0,
+    "w": 8,
+    "h": 4
+   },
+   "datasource": {
+    "type": "prometheus",
+    "uid": "numbers"
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "numbers"
+     },
+     "expr": "sum(increase(snatcherseal_seats_held_total{namespace=\"$namespace\"}[24h]))",
+     "legendFormat": "Seats we got",
+     "instant": true,
+     "range": false
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "suffix: seats",
+     "noValue": "no number yet",
+     "color": {
+      "mode": "thresholds"
+     },
+     "thresholds": {
+      "mode": "absolute",
+      "steps": [
+       {
+        "color": "text",
+        "value": null
+       }
+      ]
+     },
+     "mappings": [
+      {
+       "type": "value",
+       "options": {
+        "1": {
+         "text": "1 seat"
+        }
+       }
+      }
+     ]
+    },
+    "overrides": []
+   },
+   "options": {
+    "text": {
+     "titleSize": 14,
+     "valueSize": 30
+    },
+    "orientation": "auto",
+    "reduceOptions": {
+     "calcs": [
+      "lastNotNull"
+     ],
+     "fields": "",
+     "values": false
+    },
+    "colorMode": "value",
+    "graphMode": "none",
+    "justifyMode": "auto",
+    "textMode": "auto",
+    "wideLayout": true
+   }
+  },
+  {
+   "id": 3,
+   "type": "stat",
+   "title": "Tries that failed",
+   "description": "Tries to take a seat that did not work, last 24 hours. Why: see below.",
+   "gridPos": {
+    "x": 16,
+    "y": 0,
+    "w": 8,
+    "h": 4
+   },
+   "datasource": {
+    "type": "prometheus",
+    "uid": "numbers"
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "numbers"
+     },
+     "expr": "sum(increase(snatcherseal_seats_not_held_total{namespace=\"$namespace\"}[24h]))",
+     "legendFormat": "Tries that failed",
+     "instant": true,
+     "range": false
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "suffix: tries",
+     "noValue": "no number yet",
+     "color": {
+      "mode": "thresholds"
+     },
+     "thresholds": {
+      "mode": "absolute",
+      "steps": [
+       {
+        "color": "text",
+        "value": null
+       }
+      ]
+     },
+     "mappings": [
+      {
+       "type": "value",
+       "options": {
+        "1": {
+         "text": "1 trie"
+        }
+       }
+      }
+     ]
+    },
+    "overrides": []
+   },
+   "options": {
+    "text": {
+     "titleSize": 14,
+     "valueSize": 30
+    },
+    "orientation": "auto",
+    "reduceOptions": {
+     "calcs": [
+      "lastNotNull"
+     ],
+     "fields": "",
+     "values": false
+    },
+    "colorMode": "value",
+    "graphMode": "none",
+    "justifyMode": "auto",
+    "textMode": "auto",
+    "wideLayout": true
+   }
+  },
+  {
+   "id": 4,
+   "type": "stat",
+   "title": "Seats given back",
+   "description": "Held seats that nobody needed any more and that went back to KTMB, last 24 hours.",
+   "gridPos": {
+    "x": 0,
+    "y": 4,
+    "w": 8,
+    "h": 4
+   },
+   "datasource": {
+    "type": "prometheus",
+    "uid": "numbers"
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "numbers"
+     },
+     "expr": "sum(increase(snatcherseal_seats_given_back_total{namespace=\"$namespace\"}[24h]))",
+     "legendFormat": "Seats given back",
+     "instant": true,
+     "range": false
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "suffix: seats",
+     "noValue": "no number yet",
+     "color": {
+      "mode": "thresholds"
+     },
+     "thresholds": {
+      "mode": "absolute",
+      "steps": [
+       {
+        "color": "text",
+        "value": null
+       }
+      ]
+     },
+     "mappings": [
+      {
+       "type": "value",
+       "options": {
+        "1": {
+         "text": "1 seat"
+        }
+       }
+      }
+     ]
+    },
+    "overrides": []
+   },
+   "options": {
+    "text": {
+     "titleSize": 14,
+     "valueSize": 30
+    },
+    "orientation": "auto",
+    "reduceOptions": {
+     "calcs": [
+      "lastNotNull"
+     ],
+     "fields": "",
+     "values": false
+    },
+    "colorMode": "value",
+    "graphMode": "none",
+    "justifyMode": "auto",
+    "textMode": "auto",
+    "wideLayout": true
+   }
+  },
+  {
+   "id": 5,
+   "type": "stat",
+   "title": "Held now",
+   "description": "Seats that are held at KTMB at this moment.",
+   "gridPos": {
+    "x": 8,
+    "y": 4,
+    "w": 8,
+    "h": 4
+   },
+   "datasource": {
+    "type": "prometheus",
+    "uid": "numbers"
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "numbers"
+     },
+     "expr": "sum(snatcherseal_holds_open{namespace=\"$namespace\"})",
+     "legendFormat": "Held now",
+     "instant": true,
+     "range": false
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "suffix: seats",
+     "noValue": "no number yet",
+     "color": {
+      "mode": "thresholds"
+     },
+     "thresholds": {
+      "mode": "absolute",
+      "steps": [
+       {
+        "color": "text",
+        "value": null
+       }
+      ]
+     },
+     "mappings": [
+      {
+       "type": "value",
+       "options": {
+        "1": {
+         "text": "1 seat"
+        }
+       }
+      }
+     ]
+    },
+    "overrides": []
+   },
+   "options": {
+    "text": {
+     "titleSize": 14,
+     "valueSize": 30
+    },
+    "orientation": "auto",
+    "reduceOptions": {
+     "calcs": [
+      "lastNotNull"
+     ],
+     "fields": "",
+     "values": false
+    },
+    "colorMode": "value",
+    "graphMode": "none",
+    "justifyMode": "auto",
+    "textMode": "auto",
+    "wideLayout": true
+   }
+  },
+  {
+   "id": 6,
+   "type": "stat",
+   "title": "Purchases that worked",
+   "description": "What tin-buyer bought, from its log, last 24 hours. \"Tickets\" on the dashboard Bookings comes from the database, also with tickets that a person entered.",
+   "gridPos": {
+    "x": 16,
+    "y": 4,
+    "w": 8,
+    "h": 4
+   },
+   "datasource": {
+    "type": "prometheus",
+    "uid": "numbers"
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "numbers"
+     },
+     "expr": "sum(increase(snatcherseal_buy_result_total{namespace=\"$namespace\", result=\"bought\"}[24h]))",
+     "legendFormat": "Purchases that worked",
+     "instant": true,
+     "range": false
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "suffix: purchases",
+     "noValue": "no number yet",
+     "color": {
+      "mode": "thresholds"
+     },
+     "thresholds": {
+      "mode": "absolute",
+      "steps": [
+       {
+        "color": "text",
+        "value": null
+       }
+      ]
+     },
+     "mappings": [
+      {
+       "type": "value",
+       "options": {
+        "1": {
+         "text": "1 purchase"
+        }
+       }
+      }
+     ]
+    },
+    "overrides": []
+   },
+   "options": {
+    "text": {
+     "titleSize": 14,
+     "valueSize": 30
+    },
+    "orientation": "auto",
+    "reduceOptions": {
+     "calcs": [
+      "lastNotNull"
+     ],
+     "fields": "",
+     "values": false
+    },
+    "colorMode": "value",
+    "graphMode": "none",
+    "justifyMode": "auto",
+    "textMode": "auto",
+    "wideLayout": true
+   }
+  },
+  {
+   "id": 7,
+   "type": "timeseries",
+   "title": "Seats",
+   "description": "Free seats seen, got and given back, in the hour before each point.",
+   "gridPos": {
+    "x": 0,
+    "y": 8,
+    "w": 12,
+    "h": 8
+   },
+   "datasource": {
+    "type": "prometheus",
+    "uid": "numbers"
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "numbers"
+     },
+     "expr": "sum(increase(snatcherseal_seats_seen_total{namespace=\"$namespace\"}[1h]))",
+     "legendFormat": "seen",
+     "instant": false,
+     "range": true
+    },
+    {
+     "refId": "B",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "numbers"
+     },
+     "expr": "sum(increase(snatcherseal_seats_held_total{namespace=\"$namespace\"}[1h]))",
+     "legendFormat": "got",
+     "instant": false,
+     "range": true
+    },
+    {
+     "refId": "C",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "numbers"
+     },
+     "expr": "sum(increase(snatcherseal_seats_given_back_total{namespace=\"$namespace\"}[1h]))",
+     "legendFormat": "given back",
+     "instant": false,
+     "range": true
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "suffix: seats/hour",
+     "noValue": "no number yet",
+     "color": {
+      "mode": "palette-classic-by-name"
+     },
+     "min": 0,
+     "custom": {
+      "lineWidth": 2,
+      "fillOpacity": 0,
+      "showPoints": "auto",
+      "pointSize": 4,
+      "spanNulls": 300000,
+      "axisSoftMax": 1
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "legend": {
+     "displayMode": "list",
+     "placement": "bottom",
+     "showLegend": true
+    },
+    "tooltip": {
+     "mode": "multi",
+     "sort": "desc"
+    }
+   }
+  },
+  {
+   "id": 8,
+   "type": "bargauge",
+   "title": "Why a try failed",
+   "description": "Last 24 hours. \"KTMB refused\" is every answer of KTMB that is not one of the others.",
+   "gridPos": {
+    "x": 12,
+    "y": 8,
+    "w": 12,
+    "h": 8
+   },
+   "datasource": {
+    "type": "prometheus",
+    "uid": "numbers"
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "numbers"
+     },
+     "expr": "sum(increase(snatcherseal_seats_not_held_total{namespace=\"$namespace\"}[24h])) by (why)",
+     "legendFormat": "{{why}}",
+     "instant": true,
+     "range": false
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "suffix: tries",
+     "noValue": "no number yet",
+     "color": {
+      "mode": "fixed",
+      "fixedColor": "blue"
+     },
+     "thresholds": {
+      "mode": "absolute",
+      "steps": [
+       {
+        "color": "text",
+        "value": null
+       }
+      ]
+     },
+     "min": 0,
+     "mappings": [
+      {
+       "type": "value",
+       "options": {
+        "1": {
+         "text": "1 trie"
+        }
+       }
+      }
+     ]
+    },
+    "overrides": [
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "taken"
+      },
+      "properties": [
+       {
+        "id": "displayName",
+        "value": "others were faster"
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "refused"
+      },
+      "properties": [
+       {
+        "id": "displayName",
+        "value": "KTMB refused"
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "too_many_calls"
+      },
+      "properties": [
+       {
+        "id": "displayName",
+        "value": "too many calls"
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "ktmb_down"
+      },
+      "properties": [
+       {
+        "id": "displayName",
+        "value": "KTMB is down"
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "network"
+      },
+      "properties": [
+       {
+        "id": "displayName",
+        "value": "network"
+       }
+      ]
+     }
+    ]
+   },
+   "options": {
+    "text": {
+     "titleSize": 13,
+     "valueSize": 14
+    },
+    "orientation": "horizontal",
+    "sizing": "manual",
+    "displayMode": "basic",
+    "showUnfilled": false,
+    "valueMode": "text",
+    "namePlacement": "left",
+    "minVizHeight": 14,
+    "maxVizHeight": 24,
+    "reduceOptions": {
+     "calcs": [
+      "lastNotNull"
+     ],
+     "fields": "",
+     "values": false
+    }
+   }
+  },
+  {
+   "id": 9,
+   "type": "timeseries",
+   "title": "From seen to held",
+   "description": "From the moment tin-reserver hears of a free seat until we hold it. The true time lies between \"at least\" and \"at most\": somebody can take the first seat, and we get a newer one. Only tries that a free seat started. The way from tin-poller to tin-reserver is not in it.",
+   "gridPos": {
+    "x": 0,
+    "y": 16,
+    "w": 12,
+    "h": 8
+   },
+   "datasource": {
+    "type": "prometheus",
+    "uid": "numbers"
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "numbers"
+     },
+     "expr": "histogram_quantile(0.5, sum(increase(snatcherseal_seen_to_held_seconds_bucket{namespace=\"$namespace\"}[1h])) by (le))",
+     "legendFormat": "middle, at most",
+     "instant": false,
+     "range": true
+    },
+    {
+     "refId": "B",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "numbers"
+     },
+     "expr": "histogram_quantile(0.9, sum(increase(snatcherseal_seen_to_held_seconds_bucket{namespace=\"$namespace\"}[1h])) by (le))",
+     "legendFormat": "slowest tenth, at most",
+     "instant": false,
+     "range": true
+    },
+    {
+     "refId": "C",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "numbers"
+     },
+     "expr": "histogram_quantile(0.5, sum(increase(snatcherseal_rise_to_held_seconds_bucket{namespace=\"$namespace\"}[1h])) by (le))",
+     "legendFormat": "middle, at least",
+     "instant": false,
+     "range": true
+    },
+    {
+     "refId": "D",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "numbers"
+     },
+     "expr": "histogram_quantile(0.9, sum(increase(snatcherseal_rise_to_held_seconds_bucket{namespace=\"$namespace\"}[1h])) by (le))",
+     "legendFormat": "slowest tenth, at least",
+     "instant": false,
+     "range": true
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "s",
+     "noValue": "no number yet",
+     "color": {
+      "mode": "palette-classic-by-name"
+     },
+     "decimals": 1,
+     "min": 0,
+     "custom": {
+      "lineWidth": 2,
+      "fillOpacity": 0,
+      "showPoints": "auto",
+      "pointSize": 4,
+      "spanNulls": 300000,
+      "axisSoftMax": 1
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "legend": {
+     "displayMode": "list",
+     "placement": "bottom",
+     "showLegend": true
+    },
+    "tooltip": {
+     "mode": "multi",
+     "sort": "desc"
+    }
+   }
+  },
+  {
+   "id": 10,
+   "type": "timeseries",
+   "title": "How long buying takes",
+   "description": "One purchase of tin-buyer, from start to end.",
+   "gridPos": {
+    "x": 12,
+    "y": 16,
+    "w": 12,
+    "h": 8
+   },
+   "datasource": {
+    "type": "prometheus",
+    "uid": "numbers"
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "numbers"
+     },
+     "expr": "histogram_quantile(0.5, sum(increase(snatcherseal_buy_seconds_bucket{namespace=\"$namespace\"}[1h])) by (le))",
+     "legendFormat": "middle",
+     "instant": false,
+     "range": true
+    },
+    {
+     "refId": "B",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "numbers"
+     },
+     "expr": "histogram_quantile(0.9, sum(increase(snatcherseal_buy_seconds_bucket{namespace=\"$namespace\"}[1h])) by (le))",
+     "legendFormat": "slowest tenth",
+     "instant": false,
+     "range": true
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "s",
+     "noValue": "no number yet",
+     "color": {
+      "mode": "palette-classic-by-name"
+     },
+     "decimals": 1,
+     "min": 0,
+     "custom": {
+      "lineWidth": 2,
+      "fillOpacity": 0,
+      "showPoints": "auto",
+      "pointSize": 4,
+      "spanNulls": 300000,
+      "axisSoftMax": 1
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "legend": {
+     "displayMode": "list",
+     "placement": "bottom",
+     "showLegend": true
+    },
+    "tooltip": {
+     "mode": "multi",
+     "sort": "desc"
+    }
+   }
+  },
+  {
+   "id": 11,
+   "type": "timeseries",
+   "title": "Age of the seat when buying begins",
+   "description": "How long the seat was already held when tin-buyer took it.",
+   "gridPos": {
+    "x": 0,
+    "y": 24,
+    "w": 12,
+    "h": 8
+   },
+   "datasource": {
+    "type": "prometheus",
+    "uid": "numbers"
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "numbers"
+     },
+     "expr": "histogram_quantile(0.5, sum(increase(snatcherseal_seat_age_at_buy_seconds_bucket{namespace=\"$namespace\"}[1h])) by (le))",
+     "legendFormat": "middle",
+     "instant": false,
+     "range": true
+    },
+    {
+     "refId": "B",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "numbers"
+     },
+     "expr": "histogram_quantile(0.9, sum(increase(snatcherseal_seat_age_at_buy_seconds_bucket{namespace=\"$namespace\"}[1h])) by (le))",
+     "legendFormat": "slowest tenth",
+     "instant": false,
+     "range": true
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "s",
+     "noValue": "no number yet",
+     "color": {
+      "mode": "palette-classic-by-name"
+     },
+     "decimals": 1,
+     "min": 0,
+     "custom": {
+      "lineWidth": 2,
+      "fillOpacity": 0,
+      "showPoints": "auto",
+      "pointSize": 4,
+      "spanNulls": 300000,
+      "axisSoftMax": 1
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "legend": {
+     "displayMode": "list",
+     "placement": "bottom",
+     "showLegend": true
+    },
+    "tooltip": {
+     "mode": "multi",
+     "sort": "desc"
+    }
+   }
+  },
+  {
+   "id": 12,
+   "type": "bargauge",
+   "title": "How purchases ended",
+   "description": "Last 24 hours.",
+   "gridPos": {
+    "x": 12,
+    "y": 24,
+    "w": 12,
+    "h": 8
+   },
+   "datasource": {
+    "type": "prometheus",
+    "uid": "numbers"
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "numbers"
+     },
+     "expr": "sum(increase(snatcherseal_buy_result_total{namespace=\"$namespace\"}[24h])) by (result)",
+     "legendFormat": "{{result}}",
+     "instant": true,
+     "range": false
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "suffix: purchases",
+     "noValue": "no number yet",
+     "color": {
+      "mode": "fixed",
+      "fixedColor": "blue"
+     },
+     "thresholds": {
+      "mode": "absolute",
+      "steps": [
+       {
+        "color": "text",
+        "value": null
+       }
+      ]
+     },
+     "min": 0,
+     "mappings": [
+      {
+       "type": "value",
+       "options": {
+        "1": {
+         "text": "1 purchase"
+        }
+       }
+      }
+     ]
+    },
+    "overrides": [
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "bought"
+      },
+      "properties": [
+       {
+        "id": "displayName",
+        "value": "bought"
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "sent_back"
+      },
+      "properties": [
+       {
+        "id": "displayName",
+        "value": "sent back to waiting"
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "duplicate_passenger"
+      },
+      "properties": [
+       {
+        "id": "displayName",
+        "value": "already has this ticket"
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "ticket_missing"
+      },
+      "properties": [
+       {
+        "id": "displayName",
+        "value": "paid, no ticket file"
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "failed_before_payment"
+      },
+      "properties": [
+       {
+        "id": "displayName",
+        "value": "failed before paying"
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "payment_unclear"
+      },
+      "properties": [
+       {
+        "id": "displayName",
+        "value": "payment unclear"
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "not_reported"
+      },
+      "properties": [
+       {
+        "id": "displayName",
+        "value": "bought, not reported"
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "failed"
+      },
+      "properties": [
+       {
+        "id": "displayName",
+        "value": "failed"
+       }
+      ]
+     }
+    ]
+   },
+   "options": {
+    "text": {
+     "titleSize": 13,
+     "valueSize": 14
+    },
+    "orientation": "horizontal",
+    "sizing": "manual",
+    "displayMode": "basic",
+    "showUnfilled": false,
+    "valueMode": "text",
+    "namePlacement": "left",
+    "minVizHeight": 14,
+    "maxVizHeight": 24,
+    "reduceOptions": {
+     "calcs": [
+      "lastNotNull"
+     ],
+     "fields": "",
+     "values": false
+    }
+   }
+  },
+  {
+   "id": 13,
+   "type": "timeseries",
+   "title": "Work waiting in our caches",
+   "description": "Length of each queue. A line that stays high means its worker is behind or switched off.",
+   "gridPos": {
+    "x": 0,
+    "y": 32,
+    "w": 24,
+    "h": 11
+   },
+   "datasource": {
+    "type": "prometheus",
+    "uid": "numbers"
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "numbers"
+     },
+     "expr": "max(snatcherseal_queue_length{namespace=\"$namespace\"}) by (queue)",
+     "legendFormat": "{{queue}}",
+     "instant": false,
+     "range": true
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "suffix: items",
+     "noValue": "no number yet",
+     "color": {
+      "mode": "palette-classic-by-name"
+     },
+     "decimals": 0,
+     "min": 0,
+     "custom": {
+      "lineWidth": 2,
+      "fillOpacity": 0,
+      "showPoints": "auto",
+      "pointSize": 4,
+      "spanNulls": 300000,
+      "axisSoftMax": 1
+     }
+    },
+    "overrides": [
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "reserver"
+      },
+      "properties": [
+       {
+        "id": "displayName",
+        "value": "bookings to look for (reserver)"
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "terminator"
+      },
+      "properties": [
+       {
+        "id": "displayName",
+        "value": "tickets to give back (terminator)"
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "recover"
+      },
+      "properties": [
+       {
+        "id": "displayName",
+        "value": "purchases to repair (recover)"
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "recover-feature"
+      },
+      "properties": [
+       {
+        "id": "displayName",
+        "value": "purchases to repair, with a report (recover-feature)"
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "buyer-pending-release"
+      },
+      "properties": [
+       {
+        "id": "displayName",
+        "value": "seats to give back (buyer-pending-release)"
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "ktmb-check"
+      },
+      "properties": [
+       {
+        "id": "displayName",
+        "value": "questions to KTMB (ktmb-check)"
+       }
+      ]
+     }
+    ]
+   },
+   "options": {
+    "legend": {
+     "displayMode": "list",
+     "placement": "bottom",
+     "showLegend": true
+    },
+    "tooltip": {
+     "mode": "multi",
+     "sort": "desc"
+    }
+   }
+  }
+ ]
+}

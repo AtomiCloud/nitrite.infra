@@ -1,0 +1,1025 @@
+{
+ "uid": "website-and-pods",
+ "title": "8 Website and pods",
+ "description": "Does everything run?",
+ "tags": [
+  "snatcherseal"
+ ],
+ "schemaVersion": 41,
+ "editable": false,
+ "graphTooltip": 1,
+ "refresh": "1m",
+ "timezone": "browser",
+ "time": {
+  "from": "now-24h",
+  "to": "now"
+ },
+ "templating": {
+  "list": [
+   {
+    "name": "namespace",
+    "label": "namespace",
+    "type": "custom",
+    "description": "nitrite = production, nitrite-staging = staging",
+    "query": "nitrite,nitrite-staging",
+    "includeAll": false,
+    "multi": false,
+    "hide": 0,
+    "skipUrlSync": false,
+    "options": [
+     {
+      "text": "nitrite",
+      "value": "nitrite",
+      "selected": false
+     },
+     {
+      "text": "nitrite-staging",
+      "value": "nitrite-staging",
+      "selected": true
+     }
+    ],
+    "current": {
+     "text": "nitrite-staging",
+     "value": "nitrite-staging"
+    }
+   }
+  ]
+ },
+ "annotations": {
+  "list": []
+ },
+ "links": [
+  {
+   "type": "dashboards",
+   "title": "Other dashboards",
+   "tags": [
+    "snatcherseal"
+   ],
+   "asDropdown": true,
+   "includeVars": true,
+   "keepTime": true,
+   "icon": "external link",
+   "targetBlank": false
+  }
+ ],
+ "panels": [
+  {
+   "id": 1,
+   "type": "stat",
+   "title": "Does it answer?",
+   "description": "We ask the public address once a minute.",
+   "gridPos": {
+    "x": 0,
+    "y": 0,
+    "w": 12,
+    "h": 5
+   },
+   "datasource": {
+    "type": "prometheus",
+    "uid": "numbers"
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "numbers"
+     },
+     "expr": "max(snatcherseal_site_up{namespace=\"$namespace\"}) by (site)",
+     "legendFormat": "{{site}}",
+     "instant": true,
+     "range": false
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "suffix: ",
+     "noValue": "no number yet",
+     "color": {
+      "mode": "thresholds"
+     },
+     "thresholds": {
+      "mode": "absolute",
+      "steps": [
+       {
+        "color": "text",
+        "value": null
+       }
+      ]
+     },
+     "mappings": [
+      {
+       "type": "value",
+       "options": {
+        "0": {
+         "text": "NO ANSWER",
+         "color": "red"
+        },
+        "1": {
+         "text": "answers",
+         "color": "text"
+        }
+       }
+      }
+     ]
+    },
+    "overrides": []
+   },
+   "options": {
+    "text": {
+     "titleSize": 14,
+     "valueSize": 18
+    },
+    "orientation": "horizontal",
+    "reduceOptions": {
+     "calcs": [
+      "lastNotNull"
+     ],
+     "fields": "",
+     "values": false
+    },
+    "colorMode": "value",
+    "graphMode": "none",
+    "justifyMode": "auto",
+    "textMode": "auto",
+    "wideLayout": true
+   }
+  },
+  {
+   "id": 2,
+   "type": "stat",
+   "title": "Certificate runs out in",
+   "description": "It is renewed by itself. Under 14 days something is wrong.",
+   "gridPos": {
+    "x": 12,
+    "y": 0,
+    "w": 12,
+    "h": 5
+   },
+   "datasource": {
+    "type": "prometheus",
+    "uid": "numbers"
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "numbers"
+     },
+     "expr": "min(probe_ssl_earliest_cert_expiry{namespace=\"$namespace\"}) by (site) - time()",
+     "legendFormat": "{{site}}",
+     "instant": true,
+     "range": false
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "s",
+     "noValue": "no number yet",
+     "color": {
+      "mode": "thresholds"
+     },
+     "thresholds": {
+      "mode": "absolute",
+      "steps": [
+       {
+        "color": "text",
+        "value": null
+       }
+      ]
+     },
+     "decimals": 0,
+     "mappings": []
+    },
+    "overrides": []
+   },
+   "options": {
+    "text": {
+     "titleSize": 14,
+     "valueSize": 18
+    },
+    "orientation": "horizontal",
+    "reduceOptions": {
+     "calcs": [
+      "lastNotNull"
+     ],
+     "fields": "",
+     "values": false
+    },
+    "colorMode": "value",
+    "graphMode": "none",
+    "justifyMode": "auto",
+    "textMode": "auto",
+    "wideLayout": true
+   }
+  },
+  {
+   "id": 3,
+   "type": "stat",
+   "title": "Pods not ready",
+   "description": "Jobs that are finished are left out.",
+   "gridPos": {
+    "x": 0,
+    "y": 5,
+    "w": 6,
+    "h": 4
+   },
+   "datasource": {
+    "type": "prometheus",
+    "uid": "numbers"
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "numbers"
+     },
+     "expr": "sum((1 - max(snatcherseal_pod_ready{namespace=\"$namespace\"}) by (pod)) unless on (pod) (max(kube_pod_status_phase{namespace=\"$namespace\", phase=~\"Succeeded|Failed\"}) by (pod) == 1))",
+     "legendFormat": "Pods not ready",
+     "instant": true,
+     "range": false
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "suffix: pods",
+     "noValue": "no number yet",
+     "color": {
+      "mode": "thresholds"
+     },
+     "thresholds": {
+      "mode": "absolute",
+      "steps": [
+       {
+        "color": "text",
+        "value": null
+       },
+       {
+        "color": "red",
+        "value": 1
+       }
+      ]
+     },
+     "mappings": [
+      {
+       "type": "value",
+       "options": {
+        "1": {
+         "text": "1 pod"
+        }
+       }
+      }
+     ]
+    },
+    "overrides": []
+   },
+   "options": {
+    "text": {
+     "titleSize": 14,
+     "valueSize": 30
+    },
+    "orientation": "auto",
+    "reduceOptions": {
+     "calcs": [
+      "lastNotNull"
+     ],
+     "fields": "",
+     "values": false
+    },
+    "colorMode": "value",
+    "graphMode": "none",
+    "justifyMode": "auto",
+    "textMode": "auto",
+    "wideLayout": true
+   }
+  },
+  {
+   "id": 4,
+   "type": "stat",
+   "title": "Pod restarts",
+   "description": "Last 24 hours, all pods.",
+   "gridPos": {
+    "x": 6,
+    "y": 5,
+    "w": 6,
+    "h": 4
+   },
+   "datasource": {
+    "type": "prometheus",
+    "uid": "numbers"
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "numbers"
+     },
+     "expr": "sum(increase(snatcherseal_pod_restarts_total{namespace=\"$namespace\"}[24h]))",
+     "legendFormat": "Pod restarts",
+     "instant": true,
+     "range": false
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "suffix: restarts",
+     "noValue": "no number yet",
+     "color": {
+      "mode": "thresholds"
+     },
+     "thresholds": {
+      "mode": "absolute",
+      "steps": [
+       {
+        "color": "text",
+        "value": null
+       }
+      ]
+     },
+     "mappings": [
+      {
+       "type": "value",
+       "options": {
+        "1": {
+         "text": "1 restart"
+        }
+       }
+      }
+     ]
+    },
+    "overrides": []
+   },
+   "options": {
+    "text": {
+     "titleSize": 14,
+     "valueSize": 30
+    },
+    "orientation": "auto",
+    "reduceOptions": {
+     "calcs": [
+      "lastNotNull"
+     ],
+     "fields": "",
+     "values": false
+    },
+    "colorMode": "value",
+    "graphMode": "none",
+    "justifyMode": "auto",
+    "textMode": "auto",
+    "wideLayout": true
+   }
+  },
+  {
+   "id": 5,
+   "type": "stat",
+   "title": "Failed payment messages",
+   "description": "Messages from Airwallex that failed on our side, last 24 hours. zinc-api also asks Airwallex itself, so a lost one is slow, not lost.",
+   "gridPos": {
+    "x": 12,
+    "y": 5,
+    "w": 6,
+    "h": 4
+   },
+   "datasource": {
+    "type": "prometheus",
+    "uid": "numbers"
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "numbers"
+     },
+     "expr": "sum(increase(snatcherseal_payment_message_failed_total{namespace=\"$namespace\"}[24h]))",
+     "legendFormat": "Failed payment messages",
+     "instant": true,
+     "range": false
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "suffix: messages",
+     "noValue": "no number yet",
+     "color": {
+      "mode": "thresholds"
+     },
+     "thresholds": {
+      "mode": "absolute",
+      "steps": [
+       {
+        "color": "text",
+        "value": null
+       }
+      ]
+     },
+     "mappings": [
+      {
+       "type": "value",
+       "options": {
+        "1": {
+         "text": "1 message"
+        }
+       }
+      }
+     ]
+    },
+    "overrides": []
+   },
+   "options": {
+    "text": {
+     "titleSize": 14,
+     "valueSize": 30
+    },
+    "orientation": "auto",
+    "reduceOptions": {
+     "calcs": [
+      "lastNotNull"
+     ],
+     "fields": "",
+     "values": false
+    },
+    "colorMode": "value",
+    "graphMode": "none",
+    "justifyMode": "auto",
+    "textMode": "auto",
+    "wideLayout": true
+   }
+  },
+  {
+   "id": 6,
+   "type": "stat",
+   "title": "Log lines not stored",
+   "description": "A part that writes more than 100 lines a second loses the rest. Last 24 hours.",
+   "gridPos": {
+    "x": 18,
+    "y": 5,
+    "w": 6,
+    "h": 4
+   },
+   "datasource": {
+    "type": "prometheus",
+    "uid": "numbers"
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "numbers"
+     },
+     "expr": "sum(increase(loki_process_dropped_lines_by_label_total{label_value=~\"$namespace/.*\"}[24h]))",
+     "legendFormat": "Log lines not stored",
+     "instant": true,
+     "range": false
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "suffix: lines",
+     "noValue": "no number yet",
+     "color": {
+      "mode": "thresholds"
+     },
+     "thresholds": {
+      "mode": "absolute",
+      "steps": [
+       {
+        "color": "text",
+        "value": null
+       }
+      ]
+     },
+     "mappings": [
+      {
+       "type": "value",
+       "options": {
+        "1": {
+         "text": "1 line"
+        }
+       }
+      }
+     ]
+    },
+    "overrides": []
+   },
+   "options": {
+    "text": {
+     "titleSize": 14,
+     "valueSize": 30
+    },
+    "orientation": "auto",
+    "reduceOptions": {
+     "calcs": [
+      "lastNotNull"
+     ],
+     "fields": "",
+     "values": false
+    },
+    "colorMode": "value",
+    "graphMode": "none",
+    "justifyMode": "auto",
+    "textMode": "auto",
+    "wideLayout": true
+   }
+  },
+  {
+   "id": 7,
+   "type": "timeseries",
+   "title": "Answer time",
+   "description": "How long the public address needs.",
+   "gridPos": {
+    "x": 0,
+    "y": 9,
+    "w": 12,
+    "h": 8
+   },
+   "datasource": {
+    "type": "prometheus",
+    "uid": "numbers"
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "numbers"
+     },
+     "expr": "max(probe_duration_seconds{namespace=\"$namespace\"}) by (site)",
+     "legendFormat": "{{site}}",
+     "instant": false,
+     "range": true
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "s",
+     "noValue": "no number yet",
+     "color": {
+      "mode": "palette-classic-by-name"
+     },
+     "decimals": 2,
+     "min": 0,
+     "custom": {
+      "lineWidth": 2,
+      "fillOpacity": 0,
+      "showPoints": "auto",
+      "pointSize": 4,
+      "spanNulls": 300000,
+      "axisSoftMax": 1
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "legend": {
+     "displayMode": "list",
+     "placement": "bottom",
+     "showLegend": true
+    },
+    "tooltip": {
+     "mode": "multi",
+     "sort": "desc"
+    }
+   }
+  },
+  {
+   "id": 8,
+   "type": "timeseries",
+   "title": "Pod restarts, by pod",
+   "description": "In the hour before each point, only pods that restarted.",
+   "gridPos": {
+    "x": 12,
+    "y": 9,
+    "w": 12,
+    "h": 8
+   },
+   "datasource": {
+    "type": "prometheus",
+    "uid": "numbers"
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "numbers"
+     },
+     "expr": "sum(increase(snatcherseal_pod_restarts_total{namespace=\"$namespace\"}[1h])) by (pod) > 0",
+     "legendFormat": "{{pod}}",
+     "instant": false,
+     "range": true
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "suffix: restarts/hour",
+     "noValue": "no number yet",
+     "color": {
+      "mode": "palette-classic-by-name"
+     },
+     "min": 0,
+     "custom": {
+      "lineWidth": 2,
+      "fillOpacity": 0,
+      "showPoints": "auto",
+      "pointSize": 4,
+      "spanNulls": 300000,
+      "axisSoftMax": 1
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "legend": {
+     "displayMode": "list",
+     "placement": "bottom",
+     "showLegend": true
+    },
+    "tooltip": {
+     "mode": "multi",
+     "sort": "desc"
+    }
+   }
+  },
+  {
+   "id": 9,
+   "type": "bargauge",
+   "title": "Disks",
+   "description": "How full. An alarm comes at 85%.",
+   "gridPos": {
+    "x": 0,
+    "y": 17,
+    "w": 12,
+    "h": 7
+   },
+   "datasource": {
+    "type": "prometheus",
+    "uid": "numbers"
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "numbers"
+     },
+     "expr": "1 - min(snatcherseal_disk_free_bytes{namespace=\"$namespace\"}) by (disk) / max(snatcherseal_disk_size_bytes{namespace=\"$namespace\"}) by (disk)",
+     "legendFormat": "{{disk}}",
+     "instant": true,
+     "range": false
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "percentunit",
+     "noValue": "no number yet",
+     "color": {
+      "mode": "thresholds"
+     },
+     "thresholds": {
+      "mode": "absolute",
+      "steps": [
+       {
+        "color": "text",
+        "value": null
+       },
+       {
+        "color": "red",
+        "value": 0.85
+       }
+      ]
+     },
+     "min": 0,
+     "max": 1,
+     "decimals": 0,
+     "mappings": []
+    },
+    "overrides": []
+   },
+   "options": {
+    "text": {
+     "titleSize": 13,
+     "valueSize": 14
+    },
+    "orientation": "horizontal",
+    "sizing": "manual",
+    "displayMode": "basic",
+    "showUnfilled": false,
+    "valueMode": "text",
+    "namePlacement": "left",
+    "minVizHeight": 14,
+    "maxVizHeight": 24,
+    "reduceOptions": {
+     "calcs": [
+      "lastNotNull"
+     ],
+     "fields": "",
+     "values": false
+    }
+   }
+  },
+  {
+   "id": 10,
+   "type": "bargauge",
+   "title": "Disks of the monitoring itself",
+   "description": "The same for both namespaces.",
+   "gridPos": {
+    "x": 12,
+    "y": 17,
+    "w": 12,
+    "h": 7
+   },
+   "datasource": {
+    "type": "prometheus",
+    "uid": "numbers"
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "numbers"
+     },
+     "expr": "1 - min(snatcherseal_disk_free_bytes{namespace=\"monitoring\"}) by (disk) / max(snatcherseal_disk_size_bytes{namespace=\"monitoring\"}) by (disk)",
+     "legendFormat": "{{disk}}",
+     "instant": true,
+     "range": false
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "percentunit",
+     "noValue": "no number yet",
+     "color": {
+      "mode": "thresholds"
+     },
+     "thresholds": {
+      "mode": "absolute",
+      "steps": [
+       {
+        "color": "text",
+        "value": null
+       },
+       {
+        "color": "red",
+        "value": 0.85
+       }
+      ]
+     },
+     "min": 0,
+     "max": 1,
+     "decimals": 0,
+     "mappings": []
+    },
+    "overrides": []
+   },
+   "options": {
+    "text": {
+     "titleSize": 13,
+     "valueSize": 14
+    },
+    "orientation": "horizontal",
+    "sizing": "manual",
+    "displayMode": "basic",
+    "showUnfilled": false,
+    "valueMode": "text",
+    "namePlacement": "left",
+    "minVizHeight": 14,
+    "maxVizHeight": 24,
+    "reduceOptions": {
+     "calcs": [
+      "lastNotNull"
+     ],
+     "fields": "",
+     "values": false
+    }
+   }
+  },
+  {
+   "id": 11,
+   "type": "timeseries",
+   "title": "Alloy's CPU",
+   "description": "Alloy reads all logs. It may use one CPU: at 100% it is late, and so are alarms from log lines. The same for both namespaces.",
+   "gridPos": {
+    "x": 0,
+    "y": 24,
+    "w": 12,
+    "h": 7
+   },
+   "datasource": {
+    "type": "prometheus",
+    "uid": "numbers"
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "numbers"
+     },
+     "expr": "sum(rate(process_cpu_seconds_total{namespace=\"monitoring\", job=\"alloy\"}[5m]))",
+     "legendFormat": "Alloy's CPU",
+     "instant": false,
+     "range": true
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "percentunit",
+     "noValue": "no number yet",
+     "color": {
+      "mode": "palette-classic-by-name"
+     },
+     "decimals": 0,
+     "min": 0,
+     "custom": {
+      "lineWidth": 2,
+      "fillOpacity": 0,
+      "showPoints": "auto",
+      "pointSize": 4,
+      "spanNulls": 300000,
+      "axisSoftMax": 1
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "legend": {
+     "displayMode": "list",
+     "placement": "bottom",
+     "showLegend": false
+    },
+    "tooltip": {
+     "mode": "multi",
+     "sort": "desc"
+    }
+   }
+  },
+  {
+   "id": 12,
+   "type": "timeseries",
+   "title": "Log lines not stored, by part",
+   "description": "A part that writes more than 100 lines a second loses the rest. Its counters still see every line.",
+   "gridPos": {
+    "x": 12,
+    "y": 24,
+    "w": 12,
+    "h": 7
+   },
+   "datasource": {
+    "type": "prometheus",
+    "uid": "numbers"
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "numbers"
+     },
+     "expr": "sum(increase(loki_process_dropped_lines_by_label_total{label_value=~\"$namespace/.*\"}[1h])) by (label_value)",
+     "legendFormat": "{{label_value}}",
+     "instant": false,
+     "range": true
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "suffix: lines/hour",
+     "noValue": "no number yet",
+     "color": {
+      "mode": "palette-classic-by-name"
+     },
+     "decimals": 0,
+     "min": 0,
+     "custom": {
+      "lineWidth": 2,
+      "fillOpacity": 0,
+      "showPoints": "auto",
+      "pointSize": 4,
+      "spanNulls": 300000,
+      "axisSoftMax": 1
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "legend": {
+     "displayMode": "list",
+     "placement": "bottom",
+     "showLegend": true
+    },
+    "tooltip": {
+     "mode": "multi",
+     "sort": "desc"
+    }
+   }
+  },
+  {
+   "id": 13,
+   "type": "stat",
+   "title": "Jobs: last good run",
+   "description": "When each job that runs by the clock last worked.",
+   "gridPos": {
+    "x": 0,
+    "y": 31,
+    "w": 24,
+    "h": 5
+   },
+   "datasource": {
+    "type": "prometheus",
+    "uid": "numbers"
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "numbers"
+     },
+     "expr": "max(snatcherseal_job_last_good_run_seconds{namespace=\"$namespace\"}) by (job) * 1000",
+     "legendFormat": "{{job}}",
+     "instant": true,
+     "range": false
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "dateTimeFromNow",
+     "noValue": "no number yet",
+     "color": {
+      "mode": "thresholds"
+     },
+     "thresholds": {
+      "mode": "absolute",
+      "steps": [
+       {
+        "color": "text",
+        "value": null
+       }
+      ]
+     },
+     "mappings": []
+    },
+    "overrides": []
+   },
+   "options": {
+    "text": {
+     "titleSize": 14,
+     "valueSize": 18
+    },
+    "orientation": "horizontal",
+    "reduceOptions": {
+     "calcs": [
+      "lastNotNull"
+     ],
+     "fields": "",
+     "values": false
+    },
+    "colorMode": "value",
+    "graphMode": "none",
+    "justifyMode": "auto",
+    "textMode": "auto",
+    "wideLayout": true
+   }
+  },
+  {
+   "id": 14,
+   "type": "logs",
+   "title": "Errors in the logs",
+   "description": "The newest lines first. Private data is taken out before a line is stored.",
+   "gridPos": {
+    "x": 0,
+    "y": 36,
+    "w": 24,
+    "h": 12
+   },
+   "datasource": {
+    "type": "victoriametrics-logs-datasource",
+    "uid": "logs"
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "victoriametrics-logs-datasource",
+      "uid": "logs"
+     },
+     "expr": "{namespace=\"$namespace\"} (level:in(error, fatal, \"50\", \"60\") or _msg:~\"^(fail|crit):\")",
+     "queryType": "instant",
+     "maxLines": 200
+    }
+   ],
+   "options": {
+    "showTime": true,
+    "wrapLogMessage": true,
+    "sortOrder": "Descending",
+    "enableLogDetails": true
+   }
+  }
+ ]
+}

@@ -1,5 +1,14 @@
+{{- /* dashboards/<name>.json = one dashboard. They are MADE by scripts/monitoring-dashboards.ts: change that file. */}}
 {{- if .Values.tunnel.enabled }}
-{{- /* dashboards/<name>.json = one dashboard; alarms/*.yaml = Grafana operator objects as they are. PR C adds files only. */}}
+apiVersion: grafana.integreatly.org/v1beta1
+kind: GrafanaFolder
+metadata:
+  name: snatcherseal
+  namespace: {{ .Release.Namespace }}
+spec:
+  instanceSelector: { matchLabels: { grafana: snatcherseal } }
+  title: SnatcherSeal
+  uid: snatcherseal
 {{- range $path, $_ := .Files.Glob "dashboards/*.json" }}
 ---
 apiVersion: grafana.integreatly.org/v1beta1
@@ -9,10 +18,7 @@ metadata:
   namespace: {{ $.Release.Namespace }}
 spec:
   instanceSelector: { matchLabels: { grafana: snatcherseal } }
+  folderRef: snatcherseal
   json: {{ $.Files.Get $path | quote }}
-{{- end }}
-{{- range $path, $_ := .Files.Glob "alarms/*.yaml" }}
----
-{{ $.Files.Get $path }}
 {{- end }}
 {{- end }}

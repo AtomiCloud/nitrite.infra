@@ -1,0 +1,1254 @@
+{
+ "uid": "bookings",
+ "title": "3 Bookings",
+ "description": "What customers wait for",
+ "tags": [
+  "snatcherseal"
+ ],
+ "schemaVersion": 41,
+ "editable": false,
+ "graphTooltip": 1,
+ "refresh": "1m",
+ "timezone": "browser",
+ "time": {
+  "from": "now-24h",
+  "to": "now"
+ },
+ "templating": {
+  "list": [
+   {
+    "name": "namespace",
+    "label": "namespace",
+    "type": "custom",
+    "description": "nitrite = production, nitrite-staging = staging",
+    "query": "nitrite,nitrite-staging",
+    "includeAll": false,
+    "multi": false,
+    "hide": 0,
+    "skipUrlSync": false,
+    "options": [
+     {
+      "text": "nitrite",
+      "value": "nitrite",
+      "selected": false
+     },
+     {
+      "text": "nitrite-staging",
+      "value": "nitrite-staging",
+      "selected": true
+     }
+    ],
+    "current": {
+     "text": "nitrite-staging",
+     "value": "nitrite-staging"
+    }
+   }
+  ]
+ },
+ "annotations": {
+  "list": []
+ },
+ "links": [
+  {
+   "type": "dashboards",
+   "title": "Other dashboards",
+   "tags": [
+    "snatcherseal"
+   ],
+   "asDropdown": true,
+   "includeVars": true,
+   "keepTime": true,
+   "icon": "external link",
+   "targetBlank": false
+  }
+ ],
+ "panels": [
+  {
+   "id": 1,
+   "type": "stat",
+   "title": "Waiting",
+   "description": "Bookings that wait for a free seat (Pending).",
+   "gridPos": {
+    "x": 0,
+    "y": 0,
+    "w": 8,
+    "h": 4
+   },
+   "datasource": {
+    "type": "prometheus",
+    "uid": "numbers"
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "numbers"
+     },
+     "expr": "sum(snatcherseal_bookings{namespace=\"$namespace\", status=\"pending\"})",
+     "legendFormat": "Waiting",
+     "instant": true,
+     "range": false
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "suffix: bookings",
+     "noValue": "not collected here",
+     "color": {
+      "mode": "thresholds"
+     },
+     "thresholds": {
+      "mode": "absolute",
+      "steps": [
+       {
+        "color": "text",
+        "value": null
+       }
+      ]
+     },
+     "mappings": [
+      {
+       "type": "value",
+       "options": {
+        "1": {
+         "text": "1 booking"
+        }
+       }
+      }
+     ]
+    },
+    "overrides": []
+   },
+   "options": {
+    "text": {
+     "titleSize": 14,
+     "valueSize": 30
+    },
+    "orientation": "auto",
+    "reduceOptions": {
+     "calcs": [
+      "lastNotNull"
+     ],
+     "fields": "",
+     "values": false
+    },
+    "colorMode": "value",
+    "graphMode": "none",
+    "justifyMode": "auto",
+    "textMode": "auto",
+    "wideLayout": true
+   }
+  },
+  {
+   "id": 2,
+   "type": "stat",
+   "title": "Oldest one waits",
+   "description": "Time since the oldest waiting booking was made.",
+   "gridPos": {
+    "x": 8,
+    "y": 0,
+    "w": 8,
+    "h": 4
+   },
+   "datasource": {
+    "type": "prometheus",
+    "uid": "numbers"
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "numbers"
+     },
+     "expr": "max(snatcherseal_queue_oldest_seconds{namespace=\"$namespace\"})",
+     "legendFormat": "Oldest one waits",
+     "instant": true,
+     "range": false
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "s",
+     "noValue": "not collected here",
+     "color": {
+      "mode": "thresholds"
+     },
+     "thresholds": {
+      "mode": "absolute",
+      "steps": [
+       {
+        "color": "text",
+        "value": null
+       }
+      ]
+     },
+     "decimals": 1,
+     "mappings": []
+    },
+    "overrides": []
+   },
+   "options": {
+    "text": {
+     "titleSize": 14,
+     "valueSize": 30
+    },
+    "orientation": "auto",
+    "reduceOptions": {
+     "calcs": [
+      "lastNotNull"
+     ],
+     "fields": "",
+     "values": false
+    },
+    "colorMode": "value",
+    "graphMode": "none",
+    "justifyMode": "auto",
+    "textMode": "auto",
+    "wideLayout": true
+   }
+  },
+  {
+   "id": 3,
+   "type": "stat",
+   "title": "Tickets, 24 hours",
+   "description": "Tickets bought in the last 24 hours, from the database, also those that a person entered. Right only when monitoring runs for 24 hours.",
+   "gridPos": {
+    "x": 16,
+    "y": 0,
+    "w": 8,
+    "h": 4
+   },
+   "datasource": {
+    "type": "prometheus",
+    "uid": "numbers"
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "numbers"
+     },
+     "expr": "sum(delta_prometheus(snatcherseal_tickets_bought_total{namespace=\"$namespace\"}[24h]))",
+     "legendFormat": "Tickets, 24 hours",
+     "instant": true,
+     "range": false
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "suffix: tickets",
+     "noValue": "not collected here",
+     "color": {
+      "mode": "thresholds"
+     },
+     "thresholds": {
+      "mode": "absolute",
+      "steps": [
+       {
+        "color": "text",
+        "value": null
+       }
+      ]
+     },
+     "mappings": [
+      {
+       "type": "value",
+       "options": {
+        "1": {
+         "text": "1 ticket"
+        }
+       }
+      }
+     ]
+    },
+    "overrides": []
+   },
+   "options": {
+    "text": {
+     "titleSize": 14,
+     "valueSize": 30
+    },
+    "orientation": "auto",
+    "reduceOptions": {
+     "calcs": [
+      "lastNotNull"
+     ],
+     "fields": "",
+     "values": false
+    },
+    "colorMode": "value",
+    "graphMode": "none",
+    "justifyMode": "auto",
+    "textMode": "auto",
+    "wideLayout": true
+   }
+  },
+  {
+   "id": 4,
+   "type": "stat",
+   "title": "Tickets, 7 days",
+   "description": "Tickets bought in the last 7 days. Right only when monitoring runs for 7 days.",
+   "gridPos": {
+    "x": 0,
+    "y": 4,
+    "w": 8,
+    "h": 4
+   },
+   "datasource": {
+    "type": "prometheus",
+    "uid": "numbers"
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "numbers"
+     },
+     "expr": "sum(delta_prometheus(snatcherseal_tickets_bought_total{namespace=\"$namespace\"}[7d]))",
+     "legendFormat": "Tickets, 7 days",
+     "instant": true,
+     "range": false
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "suffix: tickets",
+     "noValue": "not collected here",
+     "color": {
+      "mode": "thresholds"
+     },
+     "thresholds": {
+      "mode": "absolute",
+      "steps": [
+       {
+        "color": "text",
+        "value": null
+       }
+      ]
+     },
+     "mappings": [
+      {
+       "type": "value",
+       "options": {
+        "1": {
+         "text": "1 ticket"
+        }
+       }
+      }
+     ]
+    },
+    "overrides": []
+   },
+   "options": {
+    "text": {
+     "titleSize": 14,
+     "valueSize": 30
+    },
+    "orientation": "auto",
+    "reduceOptions": {
+     "calcs": [
+      "lastNotNull"
+     ],
+     "fields": "",
+     "values": false
+    },
+    "colorMode": "value",
+    "graphMode": "none",
+    "justifyMode": "auto",
+    "textMode": "auto",
+    "wideLayout": true
+   }
+  },
+  {
+   "id": 5,
+   "type": "stat",
+   "title": "Boosted, waiting",
+   "description": "Boosted bookings that still wait.",
+   "gridPos": {
+    "x": 8,
+    "y": 4,
+    "w": 8,
+    "h": 4
+   },
+   "datasource": {
+    "type": "prometheus",
+    "uid": "numbers"
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "numbers"
+     },
+     "expr": "sum(snatcherseal_bookings_boosted{namespace=\"$namespace\", state=\"waiting\"})",
+     "legendFormat": "Boosted, waiting",
+     "instant": true,
+     "range": false
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "suffix: bookings",
+     "noValue": "not collected here",
+     "color": {
+      "mode": "thresholds"
+     },
+     "thresholds": {
+      "mode": "absolute",
+      "steps": [
+       {
+        "color": "text",
+        "value": null
+       }
+      ]
+     },
+     "mappings": [
+      {
+       "type": "value",
+       "options": {
+        "1": {
+         "text": "1 booking"
+        }
+       }
+      }
+     ]
+    },
+    "overrides": []
+   },
+   "options": {
+    "text": {
+     "titleSize": 14,
+     "valueSize": 30
+    },
+    "orientation": "auto",
+    "reduceOptions": {
+     "calcs": [
+      "lastNotNull"
+     ],
+     "fields": "",
+     "values": false
+    },
+    "colorMode": "value",
+    "graphMode": "none",
+    "justifyMode": "auto",
+    "textMode": "auto",
+    "wideLayout": true
+   }
+  },
+  {
+   "id": 6,
+   "type": "stat",
+   "title": "Boosted, ever",
+   "description": "All bookings that were ever boosted.",
+   "gridPos": {
+    "x": 16,
+    "y": 4,
+    "w": 8,
+    "h": 4
+   },
+   "datasource": {
+    "type": "prometheus",
+    "uid": "numbers"
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "numbers"
+     },
+     "expr": "sum(snatcherseal_bookings_boosted{namespace=\"$namespace\", state=\"ever\"})",
+     "legendFormat": "Boosted, ever",
+     "instant": true,
+     "range": false
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "suffix: bookings",
+     "noValue": "not collected here",
+     "color": {
+      "mode": "thresholds"
+     },
+     "thresholds": {
+      "mode": "absolute",
+      "steps": [
+       {
+        "color": "text",
+        "value": null
+       }
+      ]
+     },
+     "mappings": [
+      {
+       "type": "value",
+       "options": {
+        "1": {
+         "text": "1 booking"
+        }
+       }
+      }
+     ]
+    },
+    "overrides": []
+   },
+   "options": {
+    "text": {
+     "titleSize": 14,
+     "valueSize": 30
+    },
+    "orientation": "auto",
+    "reduceOptions": {
+     "calcs": [
+      "lastNotNull"
+     ],
+     "fields": "",
+     "values": false
+    },
+    "colorMode": "value",
+    "graphMode": "none",
+    "justifyMode": "auto",
+    "textMode": "auto",
+    "wideLayout": true
+   }
+  },
+  {
+   "id": 7,
+   "type": "bargauge",
+   "title": "Bookings by status",
+   "description": "All bookings of the database, by their status now.",
+   "gridPos": {
+    "x": 0,
+    "y": 8,
+    "w": 12,
+    "h": 11
+   },
+   "datasource": {
+    "type": "prometheus",
+    "uid": "numbers"
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "numbers"
+     },
+     "expr": "sum(snatcherseal_bookings{namespace=\"$namespace\"}) by (status)",
+     "legendFormat": "{{status}}",
+     "instant": true,
+     "range": false
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "suffix: bookings",
+     "noValue": "not collected here",
+     "color": {
+      "mode": "fixed",
+      "fixedColor": "blue"
+     },
+     "thresholds": {
+      "mode": "absolute",
+      "steps": [
+       {
+        "color": "text",
+        "value": null
+       }
+      ]
+     },
+     "min": 0,
+     "mappings": [
+      {
+       "type": "value",
+       "options": {
+        "1": {
+         "text": "1 booking"
+        }
+       }
+      }
+     ]
+    },
+    "overrides": [
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "pending"
+      },
+      "properties": [
+       {
+        "id": "displayName",
+        "value": "waiting (Pending)"
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "buying"
+      },
+      "properties": [
+       {
+        "id": "displayName",
+        "value": "in buying (Buying)"
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "completed"
+      },
+      "properties": [
+       {
+        "id": "displayName",
+        "value": "bought (Completed)"
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "cancelled"
+      },
+      "properties": [
+       {
+        "id": "displayName",
+        "value": "cancelled"
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "refunded"
+      },
+      "properties": [
+       {
+        "id": "displayName",
+        "value": "no ticket (Refunded)"
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "terminated"
+      },
+      "properties": [
+       {
+        "id": "displayName",
+        "value": "given back (Terminated)"
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "recovering"
+      },
+      "properties": [
+       {
+        "id": "displayName",
+        "value": "checked (Recovering)"
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "duplicate"
+      },
+      "properties": [
+       {
+        "id": "displayName",
+        "value": "duplicate"
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "manual_intervention"
+      },
+      "properties": [
+       {
+        "id": "displayName",
+        "value": "booking by hand"
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "awaiting_payment"
+      },
+      "properties": [
+       {
+        "id": "displayName",
+        "value": "PayNow not paid yet"
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "payment_needed"
+      },
+      "properties": [
+       {
+        "id": "displayName",
+        "value": "bought, card not paid"
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "payment_expired"
+      },
+      "properties": [
+       {
+        "id": "displayName",
+        "value": "card never paid"
+       }
+      ]
+     }
+    ]
+   },
+   "options": {
+    "text": {
+     "titleSize": 13,
+     "valueSize": 14
+    },
+    "orientation": "horizontal",
+    "sizing": "manual",
+    "displayMode": "basic",
+    "showUnfilled": false,
+    "valueMode": "text",
+    "namePlacement": "left",
+    "minVizHeight": 14,
+    "maxVizHeight": 24,
+    "reduceOptions": {
+     "calcs": [
+      "lastNotNull"
+     ],
+     "fields": "",
+     "values": false
+    }
+   }
+  },
+  {
+   "id": 8,
+   "type": "bargauge",
+   "title": "Waiting, next 14 days",
+   "description": "Month-day, and where the train goes. Bookings for later dates are only in \"Waiting\" above. A booking with several times counts once.",
+   "gridPos": {
+    "x": 12,
+    "y": 8,
+    "w": 12,
+    "h": 11
+   },
+   "datasource": {
+    "type": "prometheus",
+    "uid": "numbers"
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "numbers"
+     },
+     "expr": "label_replace(label_map(sort_by_label(sum(snatcherseal_queue_bookings{namespace=\"$namespace\"}) by (date, direction), \"date\", \"direction\"), \"direction\", \"JToW\", \"Woodlands\", \"WToJ\", \"Johor\"), \"date\", \"$1\", \"date\", \"[0-9]+-(.*)\")",
+     "legendFormat": "{{date}} {{direction}}",
+     "instant": true,
+     "range": false
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "suffix: bookings",
+     "noValue": "not collected here",
+     "color": {
+      "mode": "fixed",
+      "fixedColor": "blue"
+     },
+     "thresholds": {
+      "mode": "absolute",
+      "steps": [
+       {
+        "color": "text",
+        "value": null
+       }
+      ]
+     },
+     "min": 0,
+     "mappings": [
+      {
+       "type": "value",
+       "options": {
+        "1": {
+         "text": "1 booking"
+        }
+       }
+      }
+     ]
+    },
+    "overrides": []
+   },
+   "options": {
+    "text": {
+     "titleSize": 13,
+     "valueSize": 14
+    },
+    "orientation": "horizontal",
+    "sizing": "manual",
+    "displayMode": "basic",
+    "showUnfilled": false,
+    "valueMode": "text",
+    "namePlacement": "left",
+    "minVizHeight": 14,
+    "maxVizHeight": 24,
+    "reduceOptions": {
+     "calcs": [
+      "lastNotNull"
+     ],
+     "fields": "",
+     "values": false
+    }
+   }
+  },
+  {
+   "id": 9,
+   "type": "timeseries",
+   "title": "Waiting and in buying",
+   "description": "Over time.",
+   "gridPos": {
+    "x": 0,
+    "y": 19,
+    "w": 12,
+    "h": 8
+   },
+   "datasource": {
+    "type": "prometheus",
+    "uid": "numbers"
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "numbers"
+     },
+     "expr": "sum(snatcherseal_bookings{namespace=\"$namespace\", status=\"pending\"})",
+     "legendFormat": "waiting",
+     "instant": false,
+     "range": true
+    },
+    {
+     "refId": "B",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "numbers"
+     },
+     "expr": "sum(snatcherseal_bookings{namespace=\"$namespace\", status=\"buying\"})",
+     "legendFormat": "in buying",
+     "instant": false,
+     "range": true
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "suffix: bookings",
+     "noValue": "not collected here",
+     "color": {
+      "mode": "palette-classic-by-name"
+     },
+     "decimals": 0,
+     "min": 0,
+     "custom": {
+      "lineWidth": 2,
+      "fillOpacity": 0,
+      "showPoints": "auto",
+      "pointSize": 4,
+      "spanNulls": 300000,
+      "axisSoftMax": 1
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "legend": {
+     "displayMode": "list",
+     "placement": "bottom",
+     "showLegend": true
+    },
+    "tooltip": {
+     "mode": "multi",
+     "sort": "desc"
+    }
+   }
+  },
+  {
+   "id": 10,
+   "type": "timeseries",
+   "title": "Tickets bought",
+   "description": "In the hour before each point.",
+   "gridPos": {
+    "x": 12,
+    "y": 19,
+    "w": 12,
+    "h": 8
+   },
+   "datasource": {
+    "type": "prometheus",
+    "uid": "numbers"
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "numbers"
+     },
+     "expr": "sum(delta_prometheus(snatcherseal_tickets_bought_total{namespace=\"$namespace\"}[1h]))",
+     "legendFormat": "Tickets bought",
+     "instant": false,
+     "range": true
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "suffix: tickets/hour",
+     "noValue": "not collected here",
+     "color": {
+      "mode": "palette-classic-by-name"
+     },
+     "min": 0,
+     "custom": {
+      "lineWidth": 2,
+      "fillOpacity": 0,
+      "showPoints": "auto",
+      "pointSize": 4,
+      "spanNulls": 300000,
+      "axisSoftMax": 1
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "legend": {
+     "displayMode": "list",
+     "placement": "bottom",
+     "showLegend": false
+    },
+    "tooltip": {
+     "mode": "multi",
+     "sort": "desc"
+    }
+   }
+  },
+  {
+   "id": 11,
+   "type": "bargauge",
+   "title": "Guaranteed groups",
+   "description": "All groups with a guarantee, by status.",
+   "gridPos": {
+    "x": 0,
+    "y": 27,
+    "w": 12,
+    "h": 8
+   },
+   "datasource": {
+    "type": "prometheus",
+    "uid": "numbers"
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "numbers"
+     },
+     "expr": "sum(snatcherseal_guaranteed_groups{namespace=\"$namespace\"}) by (status)",
+     "legendFormat": "{{status}}",
+     "instant": true,
+     "range": false
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "suffix: groups",
+     "noValue": "not collected here",
+     "color": {
+      "mode": "fixed",
+      "fixedColor": "blue"
+     },
+     "thresholds": {
+      "mode": "absolute",
+      "steps": [
+       {
+        "color": "text",
+        "value": null
+       }
+      ]
+     },
+     "min": 0,
+     "mappings": [
+      {
+       "type": "value",
+       "options": {
+        "1": {
+         "text": "1 group"
+        }
+       }
+      }
+     ]
+    },
+    "overrides": [
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "open"
+      },
+      "properties": [
+       {
+        "id": "displayName",
+        "value": "PayNow not paid (open)"
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "active"
+      },
+      "properties": [
+       {
+        "id": "displayName",
+        "value": "running (active)"
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "held"
+      },
+      "properties": [
+       {
+        "id": "displayName",
+        "value": "being decided (held)"
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "parked"
+      },
+      "properties": [
+       {
+        "id": "displayName",
+        "value": "for a person (parked)"
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "completed"
+      },
+      "properties": [
+       {
+        "id": "displayName",
+        "value": "complete"
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "cut"
+      },
+      "properties": [
+       {
+        "id": "displayName",
+        "value": "FAILED, paid back (cut)"
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "cancelled"
+      },
+      "properties": [
+       {
+        "id": "displayName",
+        "value": "cancelled"
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "ended"
+      },
+      "properties": [
+       {
+        "id": "displayName",
+        "value": "ended"
+       }
+      ]
+     }
+    ]
+   },
+   "options": {
+    "text": {
+     "titleSize": 13,
+     "valueSize": 14
+    },
+    "orientation": "horizontal",
+    "sizing": "manual",
+    "displayMode": "basic",
+    "showUnfilled": false,
+    "valueMode": "text",
+    "namePlacement": "left",
+    "minVizHeight": 14,
+    "maxVizHeight": 24,
+    "reduceOptions": {
+     "calcs": [
+      "lastNotNull"
+     ],
+     "fields": "",
+     "values": false
+    }
+   }
+  },
+  {
+   "id": 12,
+   "type": "bargauge",
+   "title": "Groups without a guarantee",
+   "description": "Groups that travel together, travel dates of the last 7 full days: who got a ticket.",
+   "gridPos": {
+    "x": 12,
+    "y": 27,
+    "w": 12,
+    "h": 8
+   },
+   "datasource": {
+    "type": "prometheus",
+    "uid": "numbers"
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "numbers"
+     },
+     "expr": "sum(snatcherseal_together_groups{namespace=\"$namespace\"}) by (result)",
+     "legendFormat": "{{result}}",
+     "instant": true,
+     "range": false
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "suffix: groups",
+     "noValue": "not collected here",
+     "color": {
+      "mode": "fixed",
+      "fixedColor": "blue"
+     },
+     "thresholds": {
+      "mode": "absolute",
+      "steps": [
+       {
+        "color": "text",
+        "value": null
+       }
+      ]
+     },
+     "min": 0,
+     "mappings": [
+      {
+       "type": "value",
+       "options": {
+        "1": {
+         "text": "1 group"
+        }
+       }
+      }
+     ]
+    },
+    "overrides": [
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "all"
+      },
+      "properties": [
+       {
+        "id": "displayName",
+        "value": "everybody got a ticket"
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "some"
+      },
+      "properties": [
+       {
+        "id": "displayName",
+        "value": "some got a ticket"
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "none"
+      },
+      "properties": [
+       {
+        "id": "displayName",
+        "value": "nobody got a ticket"
+       }
+      ]
+     }
+    ]
+   },
+   "options": {
+    "text": {
+     "titleSize": 13,
+     "valueSize": 14
+    },
+    "orientation": "horizontal",
+    "sizing": "manual",
+    "displayMode": "basic",
+    "showUnfilled": false,
+    "valueMode": "text",
+    "namePlacement": "left",
+    "minVizHeight": 14,
+    "maxVizHeight": 24,
+    "reduceOptions": {
+     "calcs": [
+      "lastNotNull"
+     ],
+     "fields": "",
+     "values": false
+    }
+   }
+  }
+ ]
+}

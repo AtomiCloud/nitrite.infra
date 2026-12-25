@@ -1,6 +1,6 @@
 # One monitoring set for both environments, in its own namespace `monitoring`, on staging's spot servers only.
 # Every number and every log line carries the label `namespace` = the namespace of the application it is about.
-# How it fits together, and where PR B (database) and PR C (dashboards, alarms) add their files: README.md here.
+# How it fits together and where new numbers, dashboards and alarms go: README.md here.
 
 collect:
   nitrite-staging:
@@ -134,3 +134,12 @@ tunnel:
   resources:
     requests: { cpu: 10m, memory: 32Mi }
     limits: { memory: 128Mi }
+
+# The alarms themselves: alarms/alarms.yaml. A PAGE calls a person day and night, a MESSAGE does not (label `level`).
+alarms:
+  pages: [nitrite] # production only. While we prove the alarms on staging: add nitrite-staging
+  # false = the alarms are only seen in Grafana. true needs three more values in SSM, same path as the tunnel's:
+  #   ALARM_WEBHOOK_URL       where alarms go (a plain webhook: any on-call tool)
+  #   ALARM_SIGN_OF_LIFE_URL  gets a sign of life every 5 minutes; that tool must call when none came for 10 minutes
+  #   KTMB_WALLET_LIMIT       ringgit, a plain number
+  send: false

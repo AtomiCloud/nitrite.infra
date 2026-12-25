@@ -1,0 +1,996 @@
+{
+ "uid": "needs-a-person",
+ "title": "4 Needs a person",
+ "description": "Everything that waits for us",
+ "tags": [
+  "snatcherseal"
+ ],
+ "schemaVersion": 41,
+ "editable": false,
+ "graphTooltip": 1,
+ "refresh": "1m",
+ "timezone": "browser",
+ "time": {
+  "from": "now-24h",
+  "to": "now"
+ },
+ "templating": {
+  "list": [
+   {
+    "name": "namespace",
+    "label": "namespace",
+    "type": "custom",
+    "description": "nitrite = production, nitrite-staging = staging",
+    "query": "nitrite,nitrite-staging",
+    "includeAll": false,
+    "multi": false,
+    "hide": 0,
+    "skipUrlSync": false,
+    "options": [
+     {
+      "text": "nitrite",
+      "value": "nitrite",
+      "selected": false
+     },
+     {
+      "text": "nitrite-staging",
+      "value": "nitrite-staging",
+      "selected": true
+     }
+    ],
+    "current": {
+     "text": "nitrite-staging",
+     "value": "nitrite-staging"
+    }
+   }
+  ]
+ },
+ "annotations": {
+  "list": []
+ },
+ "links": [
+  {
+   "type": "dashboards",
+   "title": "Other dashboards",
+   "tags": [
+    "snatcherseal"
+   ],
+   "asDropdown": true,
+   "includeVars": true,
+   "keepTime": true,
+   "icon": "external link",
+   "targetBlank": false
+  }
+ ],
+ "panels": [
+  {
+   "id": 1,
+   "type": "stat",
+   "title": "Stuck in buying",
+   "description": "In Buying for more than 10 minutes. Normal is under 3 minutes. The same number as in the list below.",
+   "gridPos": {
+    "x": 0,
+    "y": 0,
+    "w": 8,
+    "h": 4
+   },
+   "datasource": {
+    "type": "prometheus",
+    "uid": "numbers"
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "numbers"
+     },
+     "expr": "sum(snatcherseal_needs_person{namespace=\"$namespace\", kind=\"booking_buying_stuck\"})",
+     "legendFormat": "Stuck in buying",
+     "instant": true,
+     "range": false
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "suffix: bookings",
+     "noValue": "not collected here",
+     "color": {
+      "mode": "thresholds"
+     },
+     "thresholds": {
+      "mode": "absolute",
+      "steps": [
+       {
+        "color": "text",
+        "value": null
+       },
+       {
+        "color": "red",
+        "value": 1
+       }
+      ]
+     },
+     "mappings": [
+      {
+       "type": "value",
+       "options": {
+        "1": {
+         "text": "1 booking"
+        }
+       }
+      }
+     ]
+    },
+    "overrides": []
+   },
+   "options": {
+    "text": {
+     "titleSize": 14,
+     "valueSize": 30
+    },
+    "orientation": "auto",
+    "reduceOptions": {
+     "calcs": [
+      "lastNotNull"
+     ],
+     "fields": "",
+     "values": false
+    },
+    "colorMode": "value",
+    "graphMode": "none",
+    "justifyMode": "auto",
+    "textMode": "auto",
+    "wideLayout": true
+   }
+  },
+  {
+   "id": 2,
+   "type": "stat",
+   "title": "Oldest in buying",
+   "description": "How long the oldest booking has been in Buying. 0 = none.",
+   "gridPos": {
+    "x": 8,
+    "y": 0,
+    "w": 8,
+    "h": 4
+   },
+   "datasource": {
+    "type": "prometheus",
+    "uid": "numbers"
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "numbers"
+     },
+     "expr": "max(snatcherseal_bookings_buying_oldest_seconds{namespace=\"$namespace\"})",
+     "legendFormat": "Oldest in buying",
+     "instant": true,
+     "range": false
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "s",
+     "noValue": "not collected here",
+     "color": {
+      "mode": "thresholds"
+     },
+     "thresholds": {
+      "mode": "absolute",
+      "steps": [
+       {
+        "color": "text",
+        "value": null
+       },
+       {
+        "color": "red",
+        "value": 600
+       }
+      ]
+     },
+     "mappings": []
+    },
+    "overrides": []
+   },
+   "options": {
+    "text": {
+     "titleSize": 14,
+     "valueSize": 30
+    },
+    "orientation": "auto",
+    "reduceOptions": {
+     "calcs": [
+      "lastNotNull"
+     ],
+     "fields": "",
+     "values": false
+    },
+    "colorMode": "value",
+    "graphMode": "none",
+    "justifyMode": "auto",
+    "textMode": "auto",
+    "wideLayout": true
+   }
+  },
+  {
+   "id": 3,
+   "type": "stat",
+   "title": "Waiting for a person",
+   "description": "All kinds together that are collected here.",
+   "gridPos": {
+    "x": 16,
+    "y": 0,
+    "w": 8,
+    "h": 4
+   },
+   "datasource": {
+    "type": "prometheus",
+    "uid": "numbers"
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "numbers"
+     },
+     "expr": "sum(snatcherseal_needs_person{namespace=\"$namespace\"})",
+     "legendFormat": "Waiting for a person",
+     "instant": true,
+     "range": false
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "suffix: cases",
+     "noValue": "not collected here",
+     "color": {
+      "mode": "thresholds"
+     },
+     "thresholds": {
+      "mode": "absolute",
+      "steps": [
+       {
+        "color": "text",
+        "value": null
+       },
+       {
+        "color": "red",
+        "value": 1
+       }
+      ]
+     },
+     "mappings": [
+      {
+       "type": "value",
+       "options": {
+        "1": {
+         "text": "1 case"
+        }
+       }
+      }
+     ]
+    },
+    "overrides": []
+   },
+   "options": {
+    "text": {
+     "titleSize": 14,
+     "valueSize": 30
+    },
+    "orientation": "auto",
+    "reduceOptions": {
+     "calcs": [
+      "lastNotNull"
+     ],
+     "fields": "",
+     "values": false
+    },
+    "colorMode": "value",
+    "graphMode": "none",
+    "justifyMode": "auto",
+    "textMode": "auto",
+    "wideLayout": true
+   }
+  },
+  {
+   "id": 4,
+   "type": "stat",
+   "title": "Payments that became unclear",
+   "description": "KTMB did not say whether the payment went through, last 24 hours, also those that are solved by now. What is still open is \"KTMB payment unclear\" in the list below. Do not send such a booking back before you looked at KTMB.",
+   "gridPos": {
+    "x": 0,
+    "y": 4,
+    "w": 12,
+    "h": 4
+   },
+   "datasource": {
+    "type": "prometheus",
+    "uid": "numbers"
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "numbers"
+     },
+     "expr": "sum(increase(snatcherseal_buy_result_total{namespace=\"$namespace\", result=\"payment_unclear\"}[24h]))",
+     "legendFormat": "Payments that became unclear",
+     "instant": true,
+     "range": false
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "suffix: times",
+     "noValue": "no number yet",
+     "color": {
+      "mode": "thresholds"
+     },
+     "thresholds": {
+      "mode": "absolute",
+      "steps": [
+       {
+        "color": "text",
+        "value": null
+       },
+       {
+        "color": "red",
+        "value": 1
+       }
+      ]
+     },
+     "mappings": [
+      {
+       "type": "value",
+       "options": {
+        "1": {
+         "text": "1 time"
+        }
+       }
+      }
+     ]
+    },
+    "overrides": []
+   },
+   "options": {
+    "text": {
+     "titleSize": 14,
+     "valueSize": 30
+    },
+    "orientation": "auto",
+    "reduceOptions": {
+     "calcs": [
+      "lastNotNull"
+     ],
+     "fields": "",
+     "values": false
+    },
+    "colorMode": "value",
+    "graphMode": "none",
+    "justifyMode": "auto",
+    "textMode": "auto",
+    "wideLayout": true
+   }
+  },
+  {
+   "id": 5,
+   "type": "stat",
+   "title": "Not collected here",
+   "description": "Of the 15 kinds below, so many are not known to the zinc-api of this namespace. They are missing in the list: that does not mean 0.",
+   "gridPos": {
+    "x": 12,
+    "y": 4,
+    "w": 12,
+    "h": 4
+   },
+   "datasource": {
+    "type": "prometheus",
+    "uid": "numbers"
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "numbers"
+     },
+     "expr": "15 - count(sum(snatcherseal_needs_person{namespace=\"$namespace\"}) by (kind))",
+     "legendFormat": "Not collected here",
+     "instant": true,
+     "range": false
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "suffix: kinds",
+     "noValue": "not collected here",
+     "color": {
+      "mode": "thresholds"
+     },
+     "thresholds": {
+      "mode": "absolute",
+      "steps": [
+       {
+        "color": "text",
+        "value": null
+       }
+      ]
+     },
+     "mappings": [
+      {
+       "type": "value",
+       "options": {
+        "1": {
+         "text": "1 kind"
+        }
+       }
+      }
+     ]
+    },
+    "overrides": []
+   },
+   "options": {
+    "text": {
+     "titleSize": 14,
+     "valueSize": 30
+    },
+    "orientation": "auto",
+    "reduceOptions": {
+     "calcs": [
+      "lastNotNull"
+     ],
+     "fields": "",
+     "values": false
+    },
+    "colorMode": "value",
+    "graphMode": "none",
+    "justifyMode": "auto",
+    "textMode": "auto",
+    "wideLayout": true
+   }
+  },
+  {
+   "id": 6,
+   "type": "bargauge",
+   "title": "What waits, by kind",
+   "description": "One line for each kind. A kind that is not listed is not known to this version of zinc-api: that is not the same as 0.",
+   "gridPos": {
+    "x": 0,
+    "y": 8,
+    "w": 12,
+    "h": 14
+   },
+   "datasource": {
+    "type": "prometheus",
+    "uid": "numbers"
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "numbers"
+     },
+     "expr": "sum(snatcherseal_needs_person{namespace=\"$namespace\"}) by (kind)",
+     "legendFormat": "{{kind}}",
+     "instant": true,
+     "range": false
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "suffix: cases",
+     "noValue": "not collected here",
+     "color": {
+      "mode": "thresholds"
+     },
+     "thresholds": {
+      "mode": "absolute",
+      "steps": [
+       {
+        "color": "text",
+        "value": null
+       },
+       {
+        "color": "red",
+        "value": 1
+       }
+      ]
+     },
+     "min": 0,
+     "mappings": [
+      {
+       "type": "value",
+       "options": {
+        "1": {
+         "text": "1 case"
+        }
+       }
+      }
+     ]
+    },
+    "overrides": [
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "booking_manual"
+      },
+      "properties": [
+       {
+        "id": "displayName",
+        "value": "booking by hand"
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "booking_buying_stuck"
+      },
+      "properties": [
+       {
+        "id": "displayName",
+        "value": "stuck in buying"
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "booking_recovering_overdue"
+      },
+      "properties": [
+       {
+        "id": "displayName",
+        "value": "check takes too long"
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "ktmb_payment_unclear"
+      },
+      "properties": [
+       {
+        "id": "displayName",
+        "value": "KTMB payment unclear"
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "ticket_file_missing"
+      },
+      "properties": [
+       {
+        "id": "displayName",
+        "value": "ticket file missing"
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "termination_unconfirmed"
+      },
+      "properties": [
+       {
+        "id": "displayName",
+        "value": "give-back not confirmed"
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "payment_recovery"
+      },
+      "properties": [
+       {
+        "id": "displayName",
+        "value": "payment to be recovered"
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "card_charge_unknown"
+      },
+      "properties": [
+       {
+        "id": "displayName",
+        "value": "card charge unclear"
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "card_refund_failed"
+      },
+      "properties": [
+       {
+        "id": "displayName",
+        "value": "card refund failed"
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "card_refund_unknown_owner"
+      },
+      "properties": [
+       {
+        "id": "displayName",
+        "value": "card refund, no owner"
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "card_hold_problem"
+      },
+      "properties": [
+       {
+        "id": "displayName",
+        "value": "card hold problem"
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "paynow_order_manual"
+      },
+      "properties": [
+       {
+        "id": "displayName",
+        "value": "PayNow, wrong amount"
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "paynow_refund_manual"
+      },
+      "properties": [
+       {
+        "id": "displayName",
+        "value": "PayNow refund by hand"
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "withdrawal_manual"
+      },
+      "properties": [
+       {
+        "id": "displayName",
+        "value": "withdrawal by hand"
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "group_blocked"
+      },
+      "properties": [
+       {
+        "id": "displayName",
+        "value": "group needs a decision"
+       }
+      ]
+     }
+    ]
+   },
+   "options": {
+    "text": {
+     "titleSize": 13,
+     "valueSize": 14
+    },
+    "orientation": "horizontal",
+    "sizing": "manual",
+    "displayMode": "basic",
+    "showUnfilled": false,
+    "valueMode": "text",
+    "namePlacement": "left",
+    "minVizHeight": 14,
+    "maxVizHeight": 24,
+    "reduceOptions": {
+     "calcs": [
+      "lastNotNull"
+     ],
+     "fields": "",
+     "values": false
+    }
+   }
+  },
+  {
+   "id": 7,
+   "type": "alertlist",
+   "title": "Alarms that are on, both namespaces",
+   "description": "This list does not follow the dropdown: it shows production and staging. The text of each one says what to do.",
+   "gridPos": {
+    "x": 12,
+    "y": 8,
+    "w": 12,
+    "h": 14
+   },
+   "options": {
+    "viewMode": "list",
+    "groupMode": "default",
+    "maxItems": 30,
+    "sortOrder": 1,
+    "folder": {
+     "uid": "snatcherseal",
+     "title": "SnatcherSeal"
+    },
+    "alertInstanceLabelFilter": "{alertname!=\"sign-of-life\"}",
+    "stateFilter": {
+     "firing": true,
+     "pending": true,
+     "error": true,
+     "noData": true,
+     "normal": false,
+     "recovering": true
+    }
+   }
+  },
+  {
+   "id": 8,
+   "type": "timeseries",
+   "title": "Over time",
+   "description": "Only kinds that were not 0.",
+   "gridPos": {
+    "x": 0,
+    "y": 22,
+    "w": 24,
+    "h": 8
+   },
+   "datasource": {
+    "type": "prometheus",
+    "uid": "numbers"
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "numbers"
+     },
+     "expr": "sum(snatcherseal_needs_person{namespace=\"$namespace\"}) by (kind) > 0",
+     "legendFormat": "{{kind}}",
+     "instant": false,
+     "range": true
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "suffix: cases",
+     "noValue": "not collected here",
+     "color": {
+      "mode": "palette-classic-by-name"
+     },
+     "decimals": 0,
+     "min": 0,
+     "custom": {
+      "lineWidth": 2,
+      "fillOpacity": 0,
+      "showPoints": "auto",
+      "pointSize": 4,
+      "spanNulls": 300000,
+      "axisSoftMax": 1
+     }
+    },
+    "overrides": [
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "booking_manual"
+      },
+      "properties": [
+       {
+        "id": "displayName",
+        "value": "booking by hand"
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "booking_buying_stuck"
+      },
+      "properties": [
+       {
+        "id": "displayName",
+        "value": "stuck in buying"
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "booking_recovering_overdue"
+      },
+      "properties": [
+       {
+        "id": "displayName",
+        "value": "check takes too long"
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "ktmb_payment_unclear"
+      },
+      "properties": [
+       {
+        "id": "displayName",
+        "value": "KTMB payment unclear"
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "ticket_file_missing"
+      },
+      "properties": [
+       {
+        "id": "displayName",
+        "value": "ticket file missing"
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "termination_unconfirmed"
+      },
+      "properties": [
+       {
+        "id": "displayName",
+        "value": "give-back not confirmed"
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "payment_recovery"
+      },
+      "properties": [
+       {
+        "id": "displayName",
+        "value": "payment to be recovered"
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "card_charge_unknown"
+      },
+      "properties": [
+       {
+        "id": "displayName",
+        "value": "card charge unclear"
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "card_refund_failed"
+      },
+      "properties": [
+       {
+        "id": "displayName",
+        "value": "card refund failed"
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "card_refund_unknown_owner"
+      },
+      "properties": [
+       {
+        "id": "displayName",
+        "value": "card refund, no owner"
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "card_hold_problem"
+      },
+      "properties": [
+       {
+        "id": "displayName",
+        "value": "card hold problem"
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "paynow_order_manual"
+      },
+      "properties": [
+       {
+        "id": "displayName",
+        "value": "PayNow, wrong amount"
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "paynow_refund_manual"
+      },
+      "properties": [
+       {
+        "id": "displayName",
+        "value": "PayNow refund by hand"
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "withdrawal_manual"
+      },
+      "properties": [
+       {
+        "id": "displayName",
+        "value": "withdrawal by hand"
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "group_blocked"
+      },
+      "properties": [
+       {
+        "id": "displayName",
+        "value": "group needs a decision"
+       }
+      ]
+     }
+    ]
+   },
+   "options": {
+    "legend": {
+     "displayMode": "list",
+     "placement": "bottom",
+     "showLegend": true
+    },
+    "tooltip": {
+     "mode": "multi",
+     "sort": "desc"
+    }
+   }
+  }
+ ]
+}

@@ -20,13 +20,28 @@ the servers still hold: ignore production's counters of that hour.
 
 **Grafana's switch:** `tunnel.enabled`. Off = no Grafana and no cloudflared, until Cloudflare's three values are in SSM.
 
+**The alarms' switch:** `alarms.send`. Off = alarms are only seen in Grafana. On needs three values in SSM (see
+`values.yaml`). `alarms.pages` lists the namespaces that may call a person: production only.
+
+## Alarms
+
+- One webhook gets them all, and its address is one key of one Secret: another on-call tool = another address, nothing
+  else. The label `level` says `page` (day and night) or `message`; the tool must make the difference.
+- **8, monitoring-silent, lives in that tool, not here:** Grafana sends a sign of life every 5 minutes to a second address,
+  and the tool calls when none came for 10 minutes. No sign comes when Alloy, VictoriaMetrics or Grafana is gone.
+- The same case is sent again after 4 hours. One more case is sent at once.
+- After the first install look at `kubectl -n monitoring get grafananotificationpolicy`: it can fail once, because the
+  webhooks are written in the same moment. The operator tries again by itself. While it is not ready, Grafana sends nothing.
+- 14, monitoring-behind: Alloy uses its whole CPU or a part writes too many lines.
+- After a new webhook address: Grafana has it within an hour. After a new `KTMB_WALLET_LIMIT`: restart Alloy.
+
 ## Where the next files go
 
 | What | Where |
 |---|---|
 | numbers from the database (PR B) | `files/alloy/<name>.alloy` (or `.tpl.alloy` when Helm must fill something in), its queries in `files/queries/<name>.yaml` (Alloy finds them as `/etc/alloy/<name>.yaml`). Send them to `prometheus.relabel.store.receiver` |
-| a dashboard (PR C) | `dashboards/<name>.json`. Data sources: uid `numbers` and `logs` |
-| alarms, contact point (PR C) | `alarms/<name>.yaml`, objects of the Grafana operator as they are, with `instanceSelector: { matchLabels: { grafana: snatcherseal } }`. The contact point is a plain webhook; its address is one key of one Secret, so the on-call tool can change without touching an alarm |
+| a dashboard | `scripts/monitoring-dashboards.ts`, then `bun scripts/monitoring-dashboards.ts` writes `dashboards/*.json`. A new number also goes into `gitops/monitoring-sample.ts` |
+| an alarm | `alarms/alarms.yaml`, and a case where it fires and one where it does not in `gitops/monitoring-alarms.test.ts` |
 
 ## The numbers from zinc's database (PR B)
 
@@ -66,6 +81,10 @@ After a zinc release that changes one of these tables: make the schema file agai
 
 ## Good to know
 
+- **A change in `files/alloy` is ready only when the whole configuration was started once**, unpatched, in the real Alloy:
+  `gitops/monitoring-alloy.test.ts` does that. `alloy validate` and the tests of single parts do not see a value that a part
+  refuses at its start. On 24 December 2026 staging was without monitoring for that reason: the interval of 5 s was added
+  after the run in the test cluster, and it was shorter than the waiting time of 10 s that Alloy takes by itself.
 - `snatcherseal_job_last_good_run_seconds` holds the TIME of the last good run: "how long ago" is `time() - x`.
 - `sum(snatcherseal_dates_watched)` is the number of dates watched; a date that is silent for 5 minutes is gone.
 - `snatcherseal_seats_not_held_total{why}`: tin writes KTMB's words only as a fingerprint. `taken` is the one we know

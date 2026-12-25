@@ -134,7 +134,7 @@ prometheus.relabel "alloy" {
 	rule {
 		action        = "keep"
 		source_labels = ["__name__"]
-		regex         = "snatcherseal_.*|up|alloy_build_info|loki_write_(sent|dropped)_entries_total|loki_process_dropped_lines_by_label_total|prometheus_remote_storage_samples_(failed|dropped)_total"
+		regex         = "snatcherseal_.*|up|alloy_build_info|process_cpu_seconds_total|loki_write_(sent|dropped)_entries_total|loki_process_dropped_lines_by_label_total|prometheus_remote_storage_samples_(failed|dropped)_total"
 	}
 
 	rule {
