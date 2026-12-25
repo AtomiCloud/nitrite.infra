@@ -813,22 +813,50 @@ back for that sum, everybody else gets theirs. Look at step 1 and the bank's pag
 - **"Refund it whole"** (the bank took the normal charge after the tickets were handed back): give the whole payment back on the
   bank's page. The entry stays in the list and the customer's account can't be deleted; nothing closes it.
 
-### Argo CD reads this repo with a read-only key (the repo is PRIVATE)
-Argo CD starts BEFORE the secrets operator, so its key cannot come through ExternalSecrets. Flow: terraform/cluster makes the
-ed25519 key (`argocd/REPO_KEY`, SSM `/nitrite/raichu/argocd/REPO_KEY`, SOPS `argocd.repo_key`); terraform/platform reads it
-from SSM and creates Secret `argocd-repo-nitrite-infra` (label `argocd.argoproj.io/secret-type=repository`, url
-`git@github.com:AtomiCloud/nitrite.infra.git`) BEFORE the root Application. GitHub's host keys are Argo CD's own
-(`argocd-ssh-known-hosts-cm`; `gitops/bootstrap/argocd-values.yaml` does not override them).
-- **Running cluster, repo still public (do this BEFORE the address change merges):** (1) `scripts/tf cluster apply -var allow_new_generated_secrets=true`
-  (adds 1 `tls_private_key`, 1 SSM parameter) then `bun scripts/secrets/writeback.ts` and commit `secrets/derived.sops.yaml`;
-  (2) `scripts/tf cluster output -json generated_ssh_public_keys`: add `argocd/REPO_KEY` as a READ-ONLY deploy key on
-  AtomiCloud/nitrite.infra; (3) `scripts/tf platform apply` (adds the Secret only); (4) check Argo CD: Settings > Repositories shows the
-  ssh address as Successful; (5) only then merge the address change (every `repoURL` of this repo becomes the ssh address).
-- **New cluster (`scripts/up`):** after step 2 (cluster), register the public half as above, THEN step 4 (platform). If the key is not on
-  GitHub yet, the root Application shows a ComparisonError and retries by itself; adding the key fixes it, nothing else to do.
-- **Rotate:** `TF_VAR_rotate_generated_secrets='["argocd/REPO_KEY"]'` as in "Add a generated key" (the key has `prevent_destroy`), swap the deploy
-  key on GitHub, then `scripts/tf platform apply`.
-- Argo CD reads only repos it has a Secret for: the other repos it reads (`gitops/bootstrap/argocd-values.yaml` `repositories`) are still public.
+### Make the repos private: Argo CD reads them with read-only keys (ONE order for the day)
+**What changes.** Argo CD reads four repos by ssh with one read-only deploy key EACH (a GitHub deploy key belongs to one repo): this infra repo
+(`argocd/REPO_KEY`), zinc (`..._ZINC`), tin (`..._TIN`), helium (`..._HELIUM`). Argon is not read by Argo CD (its chart is in this repo: no key). tin and
+helium charts are read from the repo by git path at the release tag `v<image tag>` (like zinc's prod chart), not from a published package; the sign-in
+chart (lithium) is a checked copy in `gitops/charts/aldehyde-lithium/<version>` (`scripts/vendor-lithium`). Argo CD starts BEFORE the secrets operator, so the keys
+do not come through ExternalSecrets: `terraform/cluster` makes the 4 ed25519 keys (SSM `/nitrite/raichu/argocd/REPO_KEY*`, SOPS `argocd.repo_key*`),
+`terraform/platform` reads them and creates the Secrets `argocd-repo-nitrite-{infra,zinc,tin,helium}` (label `argocd.argoproj.io/secret-type=repository`).
+GitHub's host keys are Argo CD's own (`argocd-ssh-known-hosts-cm`; `argocd-values.yaml` does not override them).
+
+**The order** (every step is checked before the next; nothing here changes the cluster before step 4):
+1. *Images (independent, may be done any day before):* `scripts/tf registry apply` (RUNBOOK "Image store (ECR)"; first plan 29 add). Not needed for this order.
+2. `scripts/tf cluster apply -var allow_new_generated_secrets=true`: first plan **8 to add** (4 `tls_private_key`, 4 SSM parameters), 0 change, 0 destroy. Then
+   `bun scripts/secrets/writeback.ts` and commit `secrets/derived.sops.yaml` (the 4 new keys).
+3. `scripts/tf cluster output -json generated_ssh_public_keys`: register each PUBLIC half as a **READ-ONLY deploy key** (never "allow write") on its own repo:
+   `argocd/REPO_KEY` → AtomiCloud/nitrite.infra, `..._ZINC` → nitrite.zinc, `..._TIN` → nitrite.tin, `..._HELIUM` → nitrite.helium. (Repo admin does this; the repos are still public.)
+4. `scripts/tf platform apply`: **4 to add** (the 4 Secrets), nothing else (the helm releases stay as they are). Check in Argo CD, Settings > Repositories: four ssh addresses
+   appear as **Successful** (Argo tests the key at once). If one says Failed: the key is not on that repo yet, or on the wrong repo. Stop here until all four are Successful.
+5. Merge the branch with the address changes (infra address in every Application, zinc address, tin and helium by git path, lithium copy). Argo CD re-reads everything:
+   **expected: every Application Synced + Healthy, and no pod restarts.** The only rendered difference is the labels `helm.sh/chart`, `atomi.cloud/chart` and
+   `app.kubernetes.io/version` of helium's ConfigMaps and CronJobs (the version label now says `1.16.0`, the chart's own number; **the image tag is the truth**, not that
+   label; helium's repo is not changed). Check: `argocd app list` all Synced/Healthy, no pod younger than the merge in nitrite / nitrite-staging.
+6. Only now make the repos private on GitHub: infra, zinc, tin, helium (and argon, aldehyde.lithium, logto, silicon: nothing in Argo CD reads them). Then in Argo CD hard-refresh
+   every Application: still Synced (they now only work through the keys). Check the repos list again: four Successful.
+7. CI and laptops: `scripts/render-envs.ts` clones zinc, tin and helium for the render (over https; ssh addresses are rewritten). A private repo needs a token that can read them:
+   `RENDER_GITHUB_TOKEN` (or `GH_TOKEN`/`GITHUB_TOKEN`). The default token of GitHub Actions in THIS repo cannot read other private repos: the `gitops` CI job needs a read-only token secret (not made
+   here). Without it the render step fails with "a private repo needs RENDER_GITHUB_TOKEN".
+8. Dev (branch `ets`): rebase `ets` on main BEFORE step 5 (dev's lithium chart is read from `ets` at `gitops/charts/aldehyde-lithium/v1.6.0`; until then dev's lithium Application shows a
+   ComparisonError, nothing else). The dev Applications use the same four keys.
+9. New cluster (`scripts/up`): after step 2 (cluster) register the 4 public halves (step 3), THEN step 4 (platform). Before the keys are on GitHub the root Application shows a ComparisonError and retries by itself.
+
+**The way back (each step undoes alone):**
+- Repos made private by mistake / anything fails after step 6: make the repo **public again** on GitHub; Argo CD keeps working (ssh with a key still works on a public repo, and no anonymous path was removed).
+- Address change (step 5) wrong: revert the merge commit(s) (https addresses, OCI charts for tin/helium/lithium come back; the published packages must still exist: do NOT delete them before step 5 has been stable for a week).
+- A key is wrong: rotate it (`TF_VAR_rotate_generated_secrets='["argocd/REPO_KEY_ZINC"]'` as in "Add a generated key"; the keys have `prevent_destroy`), swap the deploy key on GitHub, `scripts/tf platform apply`.
+- Nothing in steps 2-4 is destructive: the Secrets and SSM keys can stay unused.
+
+**What still reads anonymously after this** (public on purpose; if one of these goes private it needs its own key or a copy): Argo CD's third-party charts
+(cloudnative-pg, external-secrets, jetstack, stakater, metrics-server, external-dns, grafana, dragonfly-operator); `ghcr.io/atomicloud/sulfoxide.bromine` (an AtomiCloud package: a dependency of the zinc, tin and
+lithium charts; stays public, or vendor it); `ghcr.io/dragonflydb/dragonfly/helm` and Docker Hub `bitnamicharts` (dependencies of lithium); the **images** the pods pull
+(`ghcr.io/atomicloud/nitrite.*`): until the ECR switch (RUNBOOK "Image store (ECR)") they must stay public; the `nix-registry` flake input of the service repos.
+The packages `ghcr.io/atomicloud/nitrite.tin/root-chart`, `nitrite.helium/root-chart` and `aldehyde.lithium` are NOT read by anything here any more and may be deleted after step 5 has been stable.
+Where to get a lithium chart once its package is gone: `scripts/vendor-lithium vX.Y.Z --from-git <checkout of AtomiCloud/aldehyde.lithium at that tag>` (builds it from the repo: renders identical to the published one).
+**Not proven:** (a) that Argo CD's repo-server replaces tin's committed `charts/*.tgz` with a fresh `helm dependency build` (the render does; tin's own committed archives are 26 lines behind): after step 5
+compare tin's ConfigMap in the cluster with the render (`featureQueueName` must be there); (b) that a deploy key works for a private repo's chart clone from Argo's repo-server (standard, but the first sync after step 6 is the proof).
 
 ### Add a generated key (e.g. zinc `Pii:ReferenceKey`, zinc PR 36)
 

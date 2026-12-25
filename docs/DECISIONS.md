@@ -109,7 +109,7 @@ approved DurianCloud design (`ProtoDurian/diene-corpus` origin/main:
 
 - The lead creates the repo and pushes. Argo CD reads it anonymously: no deploy key, no repo secret.
   **Changed (the repo is going private): Argo CD reads `git@github.com:AtomiCloud/nitrite.infra.git` with a read-only deploy key**
-  (RUNBOOK "Argo CD reads this repo with a read-only key").
+  (RUNBOOK "Make the repos private").
 - **Zero secrets and zero account ids in git.**
   - Bucket names are fixed strings (`bucket_prefix`), not `…-<account id>`.
   - The ACM ARN stays out (D6).

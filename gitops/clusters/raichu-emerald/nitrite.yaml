@@ -47,9 +47,10 @@ metadata:
 spec:
   project: default
   sources:
-    - repoURL: ghcr.io/atomicloud/aldehyde.lithium
-      chart: aldehyde-lithium
-      targetRevision: v1.6.0 # owner prod batch 2026-12-21 (= staging)
+    # The sign-in chart is kept IN this repo (gitops/charts/aldehyde-lithium/v1.6.0, scripts/vendor-lithium, checked by checksums), not read from a package.
+    - repoURL: git@github.com:AtomiCloud/nitrite.infra.git
+      targetRevision: main
+      path: gitops/charts/aldehyde-lithium/v1.6.0 # owner prod batch 2026-12-21 (= staging)
       helm:
         releaseName: lithium
         valueFiles: [$values/gitops/nitrite/values/lithium.yaml]

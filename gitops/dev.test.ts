@@ -29,7 +29,7 @@ describe('the Argo CD project', () => {
     expect(project.spec.clusterResourceWhitelist).toEqual([]);
     expect(project.spec.clusterResourceBlacklist).toBeUndefined();
     expect(project.spec.namespaceResourceBlacklist).toBeUndefined(); // a whitelist, not a blacklist
-    expect(project.spec.sourceRepos).toEqual([THIS, 'git@github.com:AtomiCloud/nitrite.zinc.git', 'ghcr.io/atomicloud/aldehyde.lithium']);
+    expect(project.spec.sourceRepos).toEqual([THIS, 'git@github.com:AtomiCloud/nitrite.zinc.git']);
     const listed = project.spec.namespaceResourceWhitelist.map((r: any) => `${r.group}/${r.kind}`).sort();
     for (const never of ['SecretStore', 'ClusterSecretStore', 'PushSecret', 'Ingress', 'TargetGroupBinding', 'ResourceQuota', 'LimitRange', 'NetworkPolicy', 'PodDisruptionBudget'])
       expect(listed.filter((k: string) => k.endsWith('/' + never))).toEqual([]);

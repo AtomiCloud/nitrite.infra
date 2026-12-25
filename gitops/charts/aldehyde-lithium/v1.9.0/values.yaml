@@ -1,0 +1,285 @@
+serviceTree: &serviceTree
+  platform: &platform aldehyde
+  service: &service lithium
+  layer: &layer '2'
+
+tags: &tags
+  atomi.cloud/platform: *platform
+  atomi.cloud/service: *service
+  atomi.cloud/layer: *layer
+
+# -- YAML Anchor for PodSecurityContext
+podSecurityContext: &podSecurityContext
+  runAsUser: 1000
+  runAsGroup: 1000
+  fsGroup: 1000
+  runAsNonRoot: true
+
+# -- YAML Anchor for SecurityContext
+securityContext: &securityContext
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  runAsNonRoot: true
+  runAsUser: 1000
+  runAsGroup: 3000
+  capabilities:
+    drop:
+      - ALL
+#
+serviceAccount:
+  create: true
+  automount: true
+
+
+bromine:
+  serviceTree:
+    <<: *serviceTree
+  annotations:
+    argocd.argoproj.io/sync-wave: '1'
+  # -- Store name to create
+  storeName: *service
+  # -- Secret of Secrets reference
+  rootSecret:
+    name: *service
+    # -- Infisical Token Reference
+    ref:
+      # -- Client ID
+      clientId: ALDEHYDE_LITHIUM_CLIENT_ID
+      # -- Client Secret
+      clientSecret: ALDEHYDE_LITHIUM_CLIENT_SECRET
+
+  target: &target lithium
+
+
+
+# This sets the container image more information can be found here: https://kubernetes.io/docs/concepts/containers/images/
+image:
+  # AtomiCloud fork of Logto OSS (github.com/AtomiCloud/aldehyde.logto): upstream + boot-seed
+  # + page-only "Powered by Logto" removal. For commit-specific image tags, set the
+  # bare upstream version separately in alterationTarget below.
+  repository: ghcr.io/atomicloud/aldehyde.logto
+  pullPolicy: IfNotPresent
+  tag: 1.46.0
+  # -- Bare Logto version (X.Y.Z) for database alterations; empty uses image.tag.
+  # Set explicitly when image.tag is a commit-specific fork build (e.g. sha-<commit>).
+  alterationTarget: ''
+
+imagePullSecrets: [ ]
+nameOverride: ''
+fullnameOverride: ''
+
+# This is for setting up a service more information can be found here: https://kubernetes.io/docs/concepts/services-networking/service/
+service:
+  type: ClusterIP
+  ports:
+    http: 80
+    admin: 3002
+  containerPorts:
+    http: 3001
+    admin: 3002
+
+# This block is for setting up the ingress for more information can be found here: https://kubernetes.io/docs/concepts/services-networking/ingress/
+ingress:
+  enabled: true
+  className: traefik
+  hosts:
+    - host: # TODO: add host
+      paths:
+        - path: /
+          pathType: ImplementationSpecific
+  tls: [ ]
+
+# Optional separate ingress for the admin portal
+adminIngress:
+  enabled: false
+  className: traefik
+  hosts:
+    - host: # TODO: add admin host
+      paths:
+        - path: /
+          pathType: ImplementationSpecific
+  tls: [ ]
+
+resources:
+  limits:
+    cpu: 1
+    memory: 1Gi
+  requests:
+    cpu: 100m
+    memory: 64Mi
+
+# This is to setup the liveness and readiness probes more information can be found here: https://kubernetes.io/docs/tasks/configure-pod-container/configure-liveness-readiness-startup-probes/
+livenessProbe:
+  httpGet:
+    path: /api/status
+    port: http
+readinessProbe:
+  httpGet:
+    path: /api/status
+    port: http
+
+# This section is for setting up autoscaling more information can be found here: https://kubernetes.io/docs/concepts/workloads/autoscaling/
+replicaCount: 1
+autoscaling:
+  enabled: false
+  minReplicas: 1
+  maxReplicas: 100
+  targetCPUUtilizationPercentage: 80
+  # targetMemoryUtilizationPercentage: 80
+
+# Optional rollout and drain settings. All off by default (the render is then unchanged).
+# -- {maxSurge: 2, maxUnavailable: 0}, rendered as the Deployment's RollingUpdate strategy.
+rollingUpdate: { }
+# -- Seconds a new pod must be ready before it counts as available (0 = off).
+minReadySeconds: 0
+# -- Seconds a stopping pod stays in service doing nothing, before SIGTERM (native preStop sleep, Kubernetes 1.30+). 0 = off.
+preStopSleepSeconds: 0
+# -- Must be longer than preStopSleepSeconds plus the time to finish requests. Empty = the cluster default (30).
+terminationGracePeriodSeconds: null
+# -- Spread rules, as Kubernetes topologySpreadConstraints. A rule with no labelSelector counts this Deployment's own pods.
+# e.g. [{maxSkew: 1, topologyKey: kubernetes.io/hostname, whenUnsatisfiable: DoNotSchedule, matchLabelKeys: [pod-template-hash]}]
+topologySpreadConstraints: [ ]
+# PodDisruptionBudget for the Deployment's pods (a drain or an upgrade of a server may not take them all).
+podDisruptionBudget:
+  enabled: false
+  maxUnavailable: 1
+
+## No additional volumes or mounts required
+
+nodeSelector: { }
+
+tolerations: [ ]
+
+affinity: { }
+
+maincache:
+  podSecurityContext: *podSecurityContext
+  securityContext: *securityContext
+  storage:
+    enabled: false
+
+  resources:
+    requests:
+      memory: 256Mi
+      cpu: 100m
+    limits:
+      memory: 512Mi
+      cpu: 250m
+
+app:
+  # -- Size of each Postgres pool of one pod (env DATABASE_POOL_SIZE). Empty = Logto's default (20 per pool).
+  databasePoolSize: null
+  # Public endpoints
+  endpoint: ""        # e.g., https://auth.example.com
+  adminEndpoint: ""   # e.g., https://admin-auth.example.com
+  trustProxyHeader: 1
+  # Fixed-code test account (AtomiCloud Logto fork, fork/README.md): sign-in codes for this ONE
+  # address are always 123456 and never emailed. Needs BOTH values; the address must be on `domain`
+  # and its Logto user must have customData.testAccount=true. Empty = off (the default).
+  testAccount:
+    email: ""
+    domain: ""
+  # Which product's loader and busy buttons the sign-in and account pages use (AtomiCloud Logto
+  # fork, fork/README.md): "snatcherseal" or "lazytax". Empty = plain upstream Logto (the default).
+  experienceBrand: ""
+  # Loader animation and size per place, on top of the brand's preset (works with no brand too).
+  # Types: page, section, button. animation: upstream | seal | wisp | butterfly. size: whole pixels,
+  # 12 to 240. Invalid pieces are ignored with one warning in the pod log. Empty = the preset.
+  # e.g. {page: {size: 120}, button: {animation: seal, size: 20}}
+  experienceLoaders: {}
+  # The look per Logto application id, for one Logto serving many apps (the sign-in page only; the
+  # account page uses the defaults above). Each app takes a brand and/or loaders, same keys as above.
+  # An app with a brand stands alone; an app with only loaders keeps the defaults above, with its own
+  # on top. Unmapped or missing app id = the defaults. Bad values: one warning, never breaks sign-in.
+  # e.g. {"<application id>": {brand: lazytax, loaders: {page: {size: 120}}}}
+  experienceApps: {}
+
+secrets:
+  create: false
+  # If empty, uses "<release>-aldehyde-lithium-app"
+  nameOverride: *target
+  data:
+    # Required. Logto's Postgres connection string, e.g.
+    # postgres://user:pass@host:5432/logto. Production points this at an external
+    # DB (e.g. Neon); for transient/local set maindb.enable=true and point this
+    # at the bundled service (postgres://logto:<pw>@<fullnameOverride>:5432/logto).
+    DB_URL: ''
+
+# Optional bundled PostgreSQL for Logto's datastore — mirrors zinc's `maindb`.
+# Single toggle: maindb.enable (unset/false by default, so production deploys no
+# DB and uses the external DB_URL above). Enable for transient/local (lapras).
+maindb:
+  # -- Deploy the bundled Postgres. Off by default; Helm treats a missing condition as on.
+  enable: false
+  image:
+    repository: bitnamilegacy/postgresql
+  primary:
+    persistence:
+      enabled: false
+  auth:
+    username: logto
+    password: supersecret
+    database: logto
+  resources:
+    requests:
+      cpu: 100m
+      memory: 128Mi
+    limits:
+      cpu: '1'
+      memory: 512Mi
+
+# Bootstrap "master key" M2M — solves the Management-API chicken-and-egg.
+# Logto generates an app's client_id/secret and won't let you pre-set them via
+# the Management API, so a fresh instance has no M2M to call that API with. This
+# Job instead DB-seeds (idempotent) a master M2M whose id+secret you MOUNT as a
+# Secret, and grants it Logto's pre-seeded "Logto Management API access" role —
+# so a provisioner/operator can authenticate immediately, deterministically, on
+# every fresh/rebuilt Logto. Default OFF (production can manage this manually).
+#
+# Runs AFTER db seed/migrate (waits for the role to exist), so ordering is safe
+# regardless of sync-wave. The seed SQL targets Logto's 1.38-1.46 schema
+# (applications / application_secrets / applications_roles) — review on image bump.
+bootstrap:
+  enable: false
+  # k8s Secret holding the master key. Required keys:
+  #   LOGTO_M2M_APP_ID      (21-char application id — non-secret, your choice)
+  #   LOGTO_M2M_APP_SECRET  (the chosen secret; stored plaintext, retrievable)
+  masterKeySecret: ''
+  # psql client image used to run the idempotent seed.
+  image: "postgres:16-alpine"
+  syncWave: '5'
+  backoffLimit: 30
+  tenantId: default
+  appName: 'Bootstrap M2M'
+  managementRole: 'Logto Management API access'
+
+# OIDC key rotation (DB-managed keys)
+oidc:
+  rotate:
+    enabled: false
+    schedule: "0 0 * * *"
+    backoffLimit: 0
+    type: ec
+    cookieKeys: false
+
+# --- Persistence for connector data directory.
+# For HA (multiple replicas), prefer RWX storage (EFS/NFS). For immutable single-replica demos, `emptyDir` is acceptable.
+## No PVCs by default; connectors use emptyDir via initContainer.
+
+# --- Argo CD Sync Waves to orchestrate ordering
+syncWaves:
+  configmap: "3"
+  setupJob: "4"
+  migrationJob: "5"
+  deployment: "6"
+  service: "6"
+  ingress: "6"
+
+# --- Pre-setup and migration Jobs (run before Deployment)
+preSetup:
+  enabled: true
+  backoffLimit: 3
+
+migrations:
+  enabled: true
+  backoffLimit: 3

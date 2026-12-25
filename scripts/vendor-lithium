@@ -1,0 +1,47 @@
+#!/usr/bin/env bash
+# The Logto (sign-in) chart "aldehyde-lithium" lives INSIDE this repo, one copy per version in use, so Argo CD no longer pulls it
+# from the public package on ghcr (the code repo becomes private). One command adds or updates a version, and rewrites the checksums.
+#
+#   scripts/vendor-lithium v1.9.0                   fetch the published chart (helm pull) into gitops/charts/aldehyde-lithium/v1.9.0
+#   scripts/vendor-lithium v1.9.0 --from-git <dir>  once the public package is gone: build the SAME chart from a checkout of
+#                                                   AtomiCloud/aldehyde.lithium at tag v1.9.0 (the publish step rewrites version and
+#                                                   appVersion to the tag; this does the same, then `helm dependency build`)
+#   scripts/vendor-lithium --check                  re-compute every checksum and compare (the same check the test makes; offline)
+#   scripts/vendor-lithium --remove v1.6.0          drop a version no Application names any more
+#
+# Then point the Applications at the new directory (path: gitops/charts/aldehyde-lithium/<version>, targetRevision main) and
+# commit. A test (gitops/lithium-chart.test.ts) fails when a directory differs from CHECKSUMS, when an Application names a
+# directory that does not exist, or when any Application still reads the chart from ghcr.
+set -euo pipefail
+REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+BASE="$REPO_ROOT/gitops/charts/aldehyde-lithium"
+SUMS="$BASE/CHECKSUMS"
+PKG="oci://ghcr.io/atomicloud/aldehyde.lithium/aldehyde-lithium"
+
+sums() { (cd "$BASE" && find . -mindepth 2 -type f -not -name CHECKSUMS | LC_ALL=C sort | sed 's|^\./||' | while read -r f; do printf '%s  %s\n' "$(sha256sum "$f" | cut -d' ' -f1)" "$f"; done); }
+
+case "${1:-}" in
+  --check)
+    diff <(sums) "$SUMS" >/dev/null && echo "lithium chart: every file matches CHECKSUMS" || { echo "lithium chart differs from CHECKSUMS" >&2; exit 1; }
+    exit 0 ;;
+  --remove)
+    v="${2:?version}"; rm -rf "${BASE:?}/$v"; sums >"$SUMS"; echo "removed $v"; exit 0 ;;
+  "") echo "usage: $0 <vX.Y.Z> [--from-git <checkout>] | --check | --remove <vX.Y.Z>" >&2; exit 1 ;;
+esac
+
+v="$1"
+[[ "$v" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "version must look like v1.9.0" >&2; exit 1; }
+tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
+if [[ "${2:-}" == "--from-git" ]]; then
+  src="${3:?checkout dir of AtomiCloud/aldehyde.lithium at tag $v}"
+  [[ "$(git -C "$src" describe --tags --exact-match 2>/dev/null)" == "$v" ]] || { echo "$src is not at tag $v" >&2; exit 1; }
+  mkdir -p "$tmp/aldehyde-lithium"; cp -r "$src/chart/." "$tmp/aldehyde-lithium/"
+  sed -i -E "s/^version: .*/version: $v/; s/^appVersion: .*/appVersion: $v/" "$tmp/aldehyde-lithium/Chart.yaml"
+  (cd "$tmp/aldehyde-lithium" && helm dependency build >/dev/null)
+else
+  helm pull "$PKG" --version "$v" --untar -d "$tmp"
+fi
+[[ -f "$tmp/aldehyde-lithium/Chart.yaml" ]] || { echo "no chart came out" >&2; exit 1; }
+rm -rf "${BASE:?}/$v"; mkdir -p "$BASE"; cp -r "$tmp/aldehyde-lithium" "$BASE/$v"
+sums >"$SUMS"
+echo "vendored $v ($(find "$BASE/$v" -type f | wc -l) files); CHECKSUMS rewritten. Now point the Applications at gitops/charts/aldehyde-lithium/$v and commit."

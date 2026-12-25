@@ -1,0 +1,140 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "aldehyde-lithium.fullname" . }}
+  labels:
+    {{ include "aldehyde-lithium.labels" . | nindent 4 }}
+    atomi.cloud/module: 'api'
+  annotations: {{- include "aldehyde-lithium.annotations" . | nindent 4 }}
+    argocd.argoproj.io/sync-wave: "{{ .Values.syncWaves.deployment | default "6" }}"
+spec:
+  {{- if not .Values.autoscaling.enabled }}
+  replicas: {{ .Values.replicaCount }}
+  {{- end }}
+  {{- /* Optional rollout shape and settle time. Off (omitted) by default. */}}
+  {{- with .Values.minReadySeconds }}
+  minReadySeconds: {{ . }}
+  {{- end }}
+  {{- with .Values.rollingUpdate }}
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      {{- toYaml . | nindent 6 }}
+  {{- end }}
+  selector:
+    matchLabels:
+      {{ include "aldehyde-lithium.selectorLabels" . | nindent 6 }}
+      atomi.cloud/module: 'api'
+  template:
+    metadata:
+      annotations: {{- include "aldehyde-lithium.labels" . | nindent 8 }}
+      labels: {{- include "aldehyde-lithium.labels" . | nindent 8 }}
+        atomi.cloud/module: 'api'
+    spec:
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      serviceAccountName: {{ include "aldehyde-lithium.serviceAccountName" . }}
+      {{- with .Values.terminationGracePeriodSeconds }}
+      terminationGracePeriodSeconds: {{ . }}
+      {{- end }}
+      {{- /* Optional spread. A constraint without its own labelSelector counts this Deployment's own pods (its selector labels). */}}
+      {{- with .Values.topologySpreadConstraints }}
+      topologySpreadConstraints:
+        {{- range . }}
+        {{- $c := deepCopy . }}
+        {{- if not $c.labelSelector }}
+        {{- $sel := fromYaml (include "aldehyde-lithium.selectorLabels" $) }}
+        {{- $_ := set $sel "atomi.cloud/module" "api" }}
+        {{- $_ := set $c "labelSelector" (dict "matchLabels" $sel) }}
+        {{- end }}
+        - {{- toYaml $c | nindent 10 }}
+        {{- end }}
+      {{- end }}
+      containers:
+        - name: {{ .Chart.Name }}
+          command:
+            - npm
+            - start
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          ports:
+            - name: http
+              containerPort: {{ .Values.service.containerPorts.http }}
+              protocol: TCP
+            - name: admin
+              containerPort: {{ .Values.service.containerPorts.admin }}
+              protocol: TCP
+          {{- /* AtomiCloud Logto fork settings. Pod env, not the ConfigMap, so a change rolls the pod. */}}
+          {{- $testAccount := .Values.app.testAccount | default dict }}
+          {{- $hasTestAccount := and $testAccount.email $testAccount.domain }}
+          {{- if or $hasTestAccount .Values.app.databasePoolSize .Values.app.experienceBrand .Values.app.experienceLoaders .Values.app.experienceApps }}
+          env:
+            {{- /* Fixed-code test account (sign-in code 123456 for ONE flagged user). Only when both are set. */}}
+            {{- if $hasTestAccount }}
+            - name: TEST_ACCOUNT_EMAIL
+              value: {{ $testAccount.email | quote }}
+            - name: TEST_ACCOUNT_DOMAIN
+              value: {{ $testAccount.domain | quote }}
+            {{- end }}
+            {{- /* Size of each Postgres pool of one pod (Logto's default is 20 per tenant pool). Only when set. */}}
+            {{- with .Values.app.databasePoolSize }}
+            - name: DATABASE_POOL_SIZE
+              value: {{ . | quote }}
+            {{- end }}
+            {{- with .Values.app.experienceBrand }}
+            - name: ATOMI_EXPERIENCE_BRAND
+              value: {{ . | quote }}
+            {{- end }}
+            {{- /* Loader animation and size per type, as JSON. Only when the map is not empty. */}}
+            {{- with .Values.app.experienceLoaders }}
+            - name: ATOMI_EXPERIENCE_LOADERS
+              value: {{ . | toJson | quote }}
+            {{- end }}
+            {{- /* The look per Logto application id (one Logto, many apps), as JSON. Only when the map is not empty. */}}
+            {{- with .Values.app.experienceApps }}
+            - name: ATOMI_EXPERIENCE_APPS
+              value: {{ . | toJson | quote }}
+            {{- end }}
+          {{- end }}
+          envFrom:
+            - configMapRef:
+                name: {{ include "aldehyde-lithium.fullname" . }}-app
+            - secretRef:
+                name: {{ default (printf "%s-app" (include "aldehyde-lithium.fullname" .)) .Values.secrets.nameOverride }}
+            - secretRef:
+                name: {{ include "aldehyde-lithium.fullname-with-suffix" (dict "root" . "arg" "redis") }}
+          {{- /* Optional pre-stop pause (native sleep action): the pod stays in service while endpoints and the load balancer catch up. */}}
+          {{- with .Values.preStopSleepSeconds }}
+          lifecycle:
+            preStop:
+              sleep:
+                seconds: {{ . }}
+          {{- end }}
+          {{- with .Values.livenessProbe }}
+          livenessProbe:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- with .Values.readinessProbe }}
+          readinessProbe:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- with .Values.resources }}
+          resources:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+
+          # no additional volume mounts
+      {{- with .Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
