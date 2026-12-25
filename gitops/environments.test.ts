@@ -420,10 +420,22 @@ describe('KTMB: one session per account (owner 2026-12-16: prod is the test bed 
   test('each env has ONE switch that drives every login module', () => {
     for (const [name, vals] of [['prod', base], ['staging', stg]] as const) {
       expect([0, 1]).toContain(vals.ktmbLoginReplicas);
-      for (const m of LOGIN_MODULES) expect({ name, m, r: vals[m].replicaCount }).toEqual({ name, m, r: vals.ktmbLoginReplicas });
+      for (const m of LOGIN_MODULES) {
+        if (name === 'staging' && m === 'poller') continue; // the next test
+        expect({ name, m, r: vals[m].replicaCount }).toEqual({ name, m, r: vals.ktmbLoginReplicas });
+      }
     }
     expect(read('gitops/nitrite/values/tin.yaml')).toMatch(/^ktmbLoginReplicas: &ktmbLogin [01]$/m);
     expect(read('gitops/nitrite-staging/values/tin.yaml')).toMatch(/^ktmbLoginReplicas: &ktmbLogin [01]$/m);
+  });
+
+  test("staging's tin-poller may run alone: it never logs in, and only with the test tools' own keys", () => {
+    if (stg.poller.replicaCount === stg.ktmbLoginReplicas) return;
+    expect(stg.poller.replicaCount).toBe(1);
+    expect(stg.poller.appSettings.poller.engine).toBe('pollee');
+    expect(stg.poller.appSettings.pool.key).toMatch(/^race:/);
+    expect(stg.poller.appSettings.ktmb.loginKey).toMatch(/^race:/);
+    expect(stg.reserver.appSettings.pool?.key ?? 'default').toBe('default');
   });
 
   test('never both envs on the current account: staging stays OFF until ktmb_prod.* is sealed', () => {
@@ -1192,8 +1204,8 @@ describe.skipIf(!R || !existsSync(join(R ?? '', 'staging')))('rendered envs', ()
           .flatMap(({ text }) => docsOf(text).filter((d) => ['Deployment', 'StatefulSet'].includes(d.kind)).map((d) => [d.metadata.name, d.spec.replicas])),
       );
     for (const [env, rel] of [['prod', 'gitops/nitrite/values/tin.yaml'], ['staging', 'gitops/nitrite-staging/values/tin.yaml']] as const) {
-      const sw = (Bun.YAML.parse(read(rel)) as any).ktmbLoginReplicas;
-      expect({ env, reps: reps(env) }).toEqual({ env, reps: { 'tin-cdc': 1, 'tin-enricher': sw, 'tin-loginer': sw, 'tin-poller': sw, 'tin-reserver': sw } });
+      const { ktmbLoginReplicas: sw, poller } = Bun.YAML.parse(read(rel)) as any;
+      expect({ env, reps: reps(env) }).toEqual({ env, reps: { 'tin-cdc': 1, 'tin-enricher': sw, 'tin-loginer': sw, 'tin-poller': poller.replicaCount, 'tin-reserver': sw } });
     }
   });
 

@@ -65,10 +65,15 @@ cdc:
   image: *image
   appSettings: *appSettings
 
+# On by itself, unlike the switch above: tin-poller never logs in. It only reads the session that staging's test tools
+# opened, and starts the pollees (lists only: nothing is reserved or bought while tin-reserver and tin-buyer are off).
 poller:
   image: *image
-  appSettings: *appSettings
-  replicaCount: *ktmbLogin
+  appSettings:
+    <<: *appSettings
+    pool: { key: 'race:ktmb:pool' }
+    ktmb: { loginKey: 'race:login-session' }
+  replicaCount: 1
 
 enricher:
   image: *image
