@@ -152,7 +152,7 @@
    "id": 3,
    "type": "stat",
    "title": "Got a ticket",
-   "description": "Of the bookings that had their chance.",
+   "description": "Counts the bookings that got a ticket, travel dates of the last 7 full days, only those that really had their chance. That is less than \"bought (Completed)\" on board 3, which counts every booking with a ticket, of every date.",
    "gridPos": {
     "x": 8,
     "y": 6,

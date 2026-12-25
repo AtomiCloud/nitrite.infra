@@ -1,0 +1,38 @@
+# The KTMB wallet limit for alarm 5b (alarms/alarms.yaml). It reaches Alloy ALWAYS, also while `alarms.send` is false:
+# then the alarm is only seen in Grafana, and nothing is sent anywhere. These two objects send nothing; they only read
+# one value from SSM into one Secret. The three ALARM_* addresses stay in the Secret `alarms`, behind `alarms.send`.
+{{- if .Values.grafana.enabled }}
+---
+apiVersion: external-secrets.io/v1
+kind: SecretStore
+metadata:
+  name: aws-ssm
+  namespace: {{ .Release.Namespace }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "5"
+spec:
+  provider:
+    aws:
+      service: ParameterStore
+      region: ap-southeast-1
+      prefix: {{ .Values.alarms.ssmPath }}
+      # No auth block: ESO uses its EKS Pod Identity role. This store reads only the path above
+---
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: ktmb-wallet-limit
+  namespace: {{ .Release.Namespace }}
+  annotations:
+    # the LAST wave: while the value is not in SSM this object cannot become ready, and then nothing waits for it.
+    # Alloy (wave 0) reads the limit only when it starts: restart Alloy once after the first sync (README, Alarms)
+    argocd.argoproj.io/sync-wave: "7"
+spec:
+  refreshInterval: 1h
+  secretStoreRef: { kind: SecretStore, name: aws-ssm }
+  target:
+    name: ktmb-wallet-limit
+    creationPolicy: Owner
+  data:
+    - { secretKey: KTMB_WALLET_LIMIT, remoteRef: { key: KTMB_WALLET_LIMIT } }
+{{- end }}

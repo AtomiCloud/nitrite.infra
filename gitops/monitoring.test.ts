@@ -149,7 +149,16 @@ describe.skipIf(!on)('rendered', () => {
       { secretKey: 'GRAFANA_APP_ID', remoteRef: { key: 'grafana-logto-app', property: 'GRAFANA_APP_ID' } },
       { secretKey: 'GRAFANA_APP_SECRET', remoteRef: { key: 'grafana-logto-app', property: 'GRAFANA_APP_SECRET' } },
     ]]);
-    expect(docs.filter((d) => d.metadata.name === 'aws-ssm')).toEqual([]); // SSM is asked only for the alarms' three values
+    // SSM is asked for ONE value while the alarms are off: the KTMB wallet limit (alarm 5b shows in Grafana). The three addresses of the
+    // alarms are asked only with alarms.send (monitoring-alarms.test.ts). The store sits in wave 5 (>= 4 like the rest of Grafana's
+    // side): a SSM that does not answer holds up no store and no collector, only its own ExternalSecret in the last wave
+    const stores = docs.filter((d) => d.metadata.name === 'aws-ssm');
+    expect(stores.map((d) => d.kind)).toEqual(['SecretStore']);
+    const asked = docs.filter((d) => d.kind === 'ExternalSecret' && d.spec.secretStoreRef?.name === 'aws-ssm');
+    expect(asked.flatMap((d) => d.spec.data.map((x: any) => x.remoteRef.key))).toEqual(['KTMB_WALLET_LIMIT']);
+    for (const k of ['ALARM_WEBHOOK_URL', 'ALARM_MESSAGE_URL', 'ALARM_SIGN_OF_LIFE_URL']) expect(JSON.stringify(docs)).not.toContain(k);
+    const waveOf = (d: any) => Number(d.metadata.annotations?.['argocd.argoproj.io/sync-wave'] ?? 0);
+    for (const e of asked) expect([e.metadata.name, waveOf(stores[0]) < waveOf(e)]).toEqual([e.metadata.name, true]);
   });
 
   // ---- the way of a line and of a number

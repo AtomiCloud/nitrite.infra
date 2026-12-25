@@ -232,7 +232,7 @@ describe.skipIf(!run)('rendered', () => {
     const route = get('GrafanaNotificationPolicy', 'alarms').spec.route;
     expect([route.receiver, route.repeat_interval]).toEqual(['alarms', '4h']);
     const remote = Object.fromEntries(get('ExternalSecret', 'alarms').spec.data.map((d: any) => [d.secretKey, d.remoteRef.key]));
-    expect(remote).toEqual({ WEBHOOK_URL: 'ALARM_WEBHOOK_URL', MESSAGE_URL: 'ALARM_MESSAGE_URL', SIGN_OF_LIFE_URL: 'ALARM_SIGN_OF_LIFE_URL', KTMB_WALLET_LIMIT: 'KTMB_WALLET_LIMIT' });
+    expect(remote).toEqual({ WEBHOOK_URL: 'ALARM_WEBHOOK_URL', MESSAGE_URL: 'ALARM_MESSAGE_URL', SIGN_OF_LIFE_URL: 'ALARM_SIGN_OF_LIFE_URL' });
   });
 
   test('only a message goes the quiet way; a page, and an alarm without a level or with an unknown one, calls', () => {
@@ -337,4 +337,55 @@ describe.skipIf(!run)('rendered', () => {
     expect(p.exitCode).not.toBe(0);
     expect(`${p.stdout}${p.stderr}`).toContain('no numbers at all'); // the alarm it did not expect
   }, 60_000);
+});
+
+// The wallet limit works while `alarms.send` is false: the alarm is seen in Grafana, and NOTHING is sent anywhere.
+describe.skipIf(!run)('send false: the limit is there, nothing leaves', () => {
+  const off = run ? helm('grafana.enabled=true', 'alarms.send=false', 'collect.nitrite.enabled=true') : [];
+  const kinds = (ds: any[]) => ds.map((d) => `${d.kind}/${d.metadata.name}`);
+
+  test('the limit gets into the Secret for Alloy, with send false and with send true: one value, optional for Alloy', () => {
+    for (const ds of [off, docs]) {
+      const e = ds.find((d) => d.kind === 'ExternalSecret' && d.metadata.name === 'ktmb-wallet-limit');
+      expect(e.spec.data).toEqual([{ secretKey: 'KTMB_WALLET_LIMIT', remoteRef: { key: 'KTMB_WALLET_LIMIT' } }]);
+      expect(e.spec.secretStoreRef).toEqual({ kind: 'SecretStore', name: 'aws-ssm' });
+      // the LAST wave: while the value is missing in SSM nothing waits behind this object
+      expect(e.metadata.annotations['argocd.argoproj.io/sync-wave']).toBe('7');
+      const store = ds.find((d) => d.kind === 'SecretStore' && d.metadata.name === 'aws-ssm');
+      // the store is made before every ExternalSecret that reads from it, the alarms' own one (send true) included
+      const wave = (d: any) => Number(d.metadata.annotations['argocd.argoproj.io/sync-wave']);
+      for (const x of ds.filter((d) => d.kind === 'ExternalSecret' && d.spec.secretStoreRef?.name === 'aws-ssm')) expect([x.metadata.name, wave(store) < wave(x)]).toEqual([x.metadata.name, true]);
+      expect(store.spec.provider.aws.prefix).toBe('/nitrite-staging/raichu/monitoring/');
+      const envs: any[] = [];
+      const walk = (x: any) => { if (Array.isArray(x)) x.forEach(walk); else if (x && typeof x === 'object') { if (x.name === 'KTMB_WALLET_LIMIT' && x.valueFrom) envs.push(x); Object.values(x).forEach(walk); } };
+      walk(ds);
+      expect(envs.map((e) => e.valueFrom.secretKeyRef)).toEqual([{ name: 'ktmb-wallet-limit', key: 'KTMB_WALLET_LIMIT', optional: true }]);
+    }
+  });
+
+  test('send false: no contact point, no notification policy, no Secret of addresses, no sign of life: no receiver at all', () => {
+    for (const k of ['GrafanaContactPoint', 'GrafanaNotificationPolicy']) expect(off.filter((d) => d.kind === k).map((d) => d.metadata.name)).toEqual([]);
+    expect(off.filter((d) => d.kind === 'ExternalSecret' && d.metadata.name === 'alarms')).toEqual([]);
+    expect(JSON.stringify(off)).not.toContain('WEBHOOK_URL');
+    expect(JSON.stringify(off)).not.toContain('ALARM_');
+    // and with send true those are there, so the test above really tells the two apart
+    expect(docs.filter((d) => d.kind === 'GrafanaContactPoint').length).toBeGreaterThan(0);
+    expect(docs.filter((d) => d.kind === 'GrafanaNotificationPolicy').length).toBeGreaterThan(0);
+    expect(kinds(docs).filter((k) => !kinds(off).includes(k)).every((k) => /ContactPoint|NotificationPolicy|ExternalSecret\/alarms|AlertRuleGroup\/sign-of-life/.test(k))).toBe(true);
+  });
+
+  test("Grafana's own default policy has no way out: no SMTP anywhere in what is rendered, with send false and true", () => {
+    for (const ds of [off, docs]) {
+      const all = JSON.stringify(ds).toLowerCase();
+      expect(all).not.toContain('smtp');
+      expect(all).not.toContain('gf_smtp');
+      expect(all).not.toContain('grafana-default-email');
+    }
+  });
+
+  test('alarm 5b is in the rule group with send false, the very same rules as with send true: it fires in Grafana (the cases above run these rules)', () => {
+    const rg = (ds: any[]) => ds.find((d) => d.kind === 'GrafanaAlertRuleGroup' && d.metadata.name === 'alarms');
+    expect(rg(off).spec).toEqual(rg(docs).spec);
+    expect(rg(off).spec.rules.map((r: any) => r.title)).toContain('ktmb-wallet-under-limit');
+  });
 });

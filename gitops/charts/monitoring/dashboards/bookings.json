@@ -521,7 +521,7 @@
    "id": 7,
    "type": "table",
    "title": "Bookings by status",
-   "description": "All bookings of the database, by their status now.",
+   "description": "All bookings of the database, by their status now. \"bought (Completed)\" counts every booking that has a ticket, of every travel date: that is more than \"Got a ticket\" on board 7, which counts only the last 7 full travel days and only bookings that really had their chance.",
    "gridPos": {
     "x": 0,
     "y": 8,
@@ -731,7 +731,7 @@
    "fieldConfig": {
     "defaults": {
      "unit": "suffix: bookings",
-     "noValue": "not collected here",
+     "noValue": "none waiting",
      "color": {
       "mode": "fixed",
       "fixedColor": "blue"

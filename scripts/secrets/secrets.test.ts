@@ -215,7 +215,7 @@ describe('guard modes', () => {
 test('the real repo passes the check (worktree and index)', () => {
   expect(check()).toEqual([]);
   expect(check(repoRoot, join(repoRoot, 'secrets'), { kind: 'index' })).toEqual([]);
-});
+}, 60_000); // starts git, sops or copies the repo: 2 to 11 s on a busy computer
 
 describe('review round 2', () => {
   t('inline comments and odd sops metadata values are caught', () => {
@@ -342,7 +342,7 @@ esac
     const r = run(['zinc'], ['zinc'], START);
     expect(r.exitCode).toBe(1);
     expect(r.stderr.toString()).toContain('FAIL  externalsecret/zinc (nitrite) not Ready with fresh data');
-  });
+  }, 60_000); // starts git, sops or copies the repo: 2 to 11 s on a busy computer
 
   test('an API error for tin is NOT treated as "not synced yet"', () => {
     writeFileSync(join(fake, 'forbidden'), '');
@@ -368,7 +368,7 @@ esac
     const r = run(['external-dns'], ['cloudflare-dns'], '2026-12-16T00:00:05Z', ['changes']);
     expect(r.exitCode).toBe(1);
     expect(r.stderr.toString()).toContain('Reloader did not roll deploy/external-dns');
-  });
+  }, 60_000); // starts git, sops or copies the repo: 2 to 11 s on a busy computer
 
   test('a missing non-tin service is an error', () => {
     const r = run(['zinc', 'argon'], ['argon'], '2026-12-16T00:00:05Z');
@@ -585,7 +585,7 @@ esac
     const tf = run([join(repo, 'scripts/tf'), 'platform', 'plan'], { fy: null, env: { ...env, SS_AMBIENT: '1' } });
     expect(tf.exitCode).toBe(0);
     expect(tf.stdout.toString()).toContain('aws=ambient-id');
-  });
+  }, 60_000); // starts git, sops or copies the repo: 2 to 11 s on a busy computer
 
   // Ambient mode (scripts/secrets/ambient.ts). The fake aws answers sts with a
   // different account per credential: fy key 000.., SOPS key 111.., shell key
@@ -662,7 +662,7 @@ esac
     backend('cluster', '222222222222');
     expect(amb({}).exitCode).toBe(1);
     expect(amb({ AWS_ACCESS_KEY_ID: 'ambient-id' }).stdout.toString()).toContain('aws=ambient-id');
-  });
+  }, 60_000); // starts git, sops or copies the repo: 2 to 11 s on a busy computer
 
   t('ambient guard without local state: the SOPS key account, or SS_EXPECT_ACCOUNT', () => {
     clearState();
@@ -684,7 +684,7 @@ esac
     const broken = amb({ AWS_ACCESS_KEY_ID: 'broken-id', SS_EXPECT_ACCOUNT: '222222222222' });
     expect(broken.exitCode).toBe(1);
     expect(broken.stderr.toString()).toContain('InvalidClientTokenId');
-  });
+  }, 60_000); // starts git, sops or copies the repo: 2 to 11 s on a busy computer
 
   t('ambient through the wrappers: scripts/tf and scripts/kubeconfig-style nesting', () => {
     clearState();
@@ -730,7 +730,7 @@ describe('pre-push hook', () => {
     } finally {
       rmSync(base, { recursive: true, force: true });
     }
-  });
+  }, 60_000); // copies the whole repo: 2 to 6 s on a GitHub machine since the charts are in git
 });
 
 describe('namespaces with an underscore (ktmb_prod, owner !A98)', () => {
