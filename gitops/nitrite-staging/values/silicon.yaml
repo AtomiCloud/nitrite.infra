@@ -11,7 +11,7 @@ serviceTree:
 image:
   repository: ghcr.io/atomicloud/nitrite.silicon/nitrite-silicon
   # The package must be PUBLIC: we have no pull secret, a private one = ImagePullBackOff and a red root.
-  tag: v1.7.0
+  tag: v1.9.0
 # Its own Secret (ExternalSecret silicon): LOGTO_APP_ID, LOGTO_APP_SECRET, and its OWN LOGTO_COOKIE_SECRET (never argon's:
 # a customer-site cookie must not open the backoffice).
 envFromSecret: silicon
@@ -27,6 +27,9 @@ env:
   ERROR_PORTAL_URL: https://errors.atomi.cloud
   # Next.js closes an idle connection after 5 s, the ALB after 60 s (rare 502): 65 s is longer than the ALB's.
   KEEP_ALIVE_TIMEOUT: "65000"
+  # The ETS staff pages (/ets-orders with Stop / Start buying, /ets-timetable) exist only where this is exactly "true". Staging: together with zinc's
+  # Ets settings, because the Stop button stops only the zinc of its own site.
+  ETS_PAGES: "true"
 replicaCount: 1
 # Asks little: a staff site. Limits stay as the chart's (argon's).
 resources:
