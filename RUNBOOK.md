@@ -833,7 +833,7 @@ the publish step's appVersion rewrite; proven to render identical to the publish
 `scripts/vendor-chart --check` (offline) re-checks every checksum; CI runs the same test.
 
 **The order** (every step is checked before the next; nothing changes the cluster before step 4):
-1. *Images (independent, any day before):* `scripts/tf registry apply` (RUNBOOK "Image store (ECR)"; first plan 29 add). Not needed for this order.
+1. *(Images are not part of this order: they stay on ghcr.io for now.)*
 2. `scripts/tf cluster apply -var allow_new_generated_secrets=true`: first plan **4 to add** (2 `tls_private_key`, 2 SSM parameters), 0 change, 0 destroy. Then
    `bun scripts/secrets/writeback.ts` and commit `secrets/derived.sops.yaml` (the 2 new keys).
 3. `scripts/tf cluster output -json generated_ssh_public_keys`: register each PUBLIC half as a **READ-ONLY deploy key** (never "allow write") on its own repo:
@@ -861,7 +861,7 @@ the publish step's appVersion rewrite; proven to render identical to the publish
 **What still reads anonymously after this** (public on purpose; if one goes private it needs its own key or a copy): Argo CD's third-party charts (cloudnative-pg, external-secrets, jetstack, stakater,
 metrics-server, external-dns, grafana, dragonfly-operator); `ghcr.io/atomicloud/sulfoxide.bromine` (an AtomiCloud package: a dependency of the zinc chart; zinc's prod chart is read by git path and Argo builds it,
 so this package must stay public; the copies of tin and lithium already contain it); `ghcr.io/dragonflydb/dragonfly/helm` (zinc's dependency); the **images** the pods pull (`ghcr.io/atomicloud/nitrite.*`):
-until the ECR switch (RUNBOOK "Image store (ECR)") they stay public; the `nix-registry` flake input of the service repos. The packages `ghcr.io/atomicloud/nitrite.tin/root-chart`, `nitrite.helium/root-chart`
+until the images move (not decided here) they stay public; the `nix-registry` flake input of the service repos. The packages `ghcr.io/atomicloud/nitrite.tin/root-chart`, `nitrite.helium/root-chart`
 and `aldehyde.lithium` are NOT read by anything here any more and may be deleted after step 5 has been stable (they remain the first source of `scripts/vendor-chart`; after that use `--from-git`).
 **Not proven:** (a) that a deploy key clones a private repo's chart from Argo's repo-server (standard; the first sync after step 6 is the proof); (b) the first real zinc pin after the packages are gone, built with `--from-git` (tested only against the published copies).
 

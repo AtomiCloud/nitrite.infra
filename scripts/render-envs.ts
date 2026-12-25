@@ -81,9 +81,9 @@ function pruneDisabledRemoteDeps(chart: string, valueFiles: string[]): string[] 
  * Without one (this laptop) the address is rewritten to https, and a token (RENDER_GITHUB_TOKEN, GH_TOKEN or GITHUB_TOKEN) is sent as a
  * header (never on the command line) when one is set. A public repo needs no token; a private repo needs a key or a token that can read it.
  */
-export function cloneEnv(env: Record<string, string | undefined> = process.env): Record<string, string> {
+export function cloneEnv(env: Record<string, string | undefined> = process.env, forceHttps = false): Record<string, string> {
   const token = env.RENDER_GITHUB_TOKEN || env.GH_TOKEN || env.GITHUB_TOKEN;
-  const ssh = !token && !!(env.SSH_AUTH_SOCK || env.GIT_SSH_COMMAND);
+  const ssh = !forceHttps && !token && !!(env.SSH_AUTH_SOCK || env.GIT_SSH_COMMAND);
   const cfg: [string, string][] = ssh ? [] : [['url.https://github.com/.insteadOf', 'git@github.com:']];
   if (token) cfg.push(['http.https://github.com/.extraheader', `AUTHORIZATION: basic ${Buffer.from(`x-access-token:${token}`).toString('base64')}`]);
   const out: Record<string, string> = { ...(env as Record<string, string>), GIT_TERMINAL_PROMPT: '0', GIT_CONFIG_COUNT: String(cfg.length) };
@@ -98,7 +98,12 @@ function gitChart(cache: string, repoURL: string, rev: string, path: string, val
   const canon = join(cache, `${repoURL.replace(/[^A-Za-z0-9]+/g, '_')}@${rev}`);
   if (!existsSync(canon)) {
     try {
-      const p = Bun.spawnSync(['git', 'clone', '-q', '--depth', '1', '--branch', rev, repoURL, canon], { env: cloneEnv(), stdout: 'pipe', stderr: 'pipe' });
+      const clone = (forceHttps: boolean) => Bun.spawnSync(['git', 'clone', '-q', '--depth', '1', '--branch', rev, repoURL, canon], { env: cloneEnv(process.env, forceHttps), stdout: 'pipe', stderr: 'pipe' });
+      let p = clone(false);
+      if (p.exitCode !== 0) {
+        rmSync(canon, { recursive: true, force: true });
+        p = clone(true); // an ssh agent without a key for this repo: try https (public repos, or with a token)
+      }
       if (p.exitCode !== 0) throw new Error(`git clone ${repoURL} @ ${rev} failed (a private repo needs an ssh key in an agent, or RENDER_GITHUB_TOKEN / GH_TOKEN that can read it):\n${p.stderr.toString().replace(/AUTHORIZATION: basic \S+/g, 'AUTHORIZATION: basic ***')}`);
     } catch (e) {
       // dev only: nitrite.zinc's branch `ets` may not be pushed yet; the chart of main stands in for the render
