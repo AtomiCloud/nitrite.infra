@@ -1,4 +1,5 @@
-{{- define "argon.name" -}}nitrite-argon{{- end }}
+{{- /* The workload name: nitrite-<name>. A second release (silicon) sets name: silicon. */}}
+{{- define "argon.name" -}}nitrite-{{ .Values.name }}{{- end }}
 
 {{- define "argon.selectorLabels" -}}
 app.kubernetes.io/name: {{ include "argon.name" . }}
