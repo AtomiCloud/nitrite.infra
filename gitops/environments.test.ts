@@ -609,8 +609,10 @@ describe('two pods or more (staging first, owner 2026-12-24)', () => {
     // Logto: up to 3 pools x pool size per pod, up to 5 pods (3 + a rollout of 2); a SEPARATE database, not added to zinc's
     expect(3 * sv('lithium').app.databasePoolSize * (sv('lithium').autoscaling.maxReplicas + sv('lithium').rollingUpdate.maxSurge)).toBeLessThanOrEqual(200);
   });
-  test('staging databases: max_connections 200 for zinc-maindb and lithium-maindb', () => {
-    expect(read('gitops/nitrite-staging/data/kustomization.yaml')).toContain('max_connections: "200"');
+  test('both databases of both environments: max_connections 200, set once in the shared file', () => {
+    const dbs = docs('gitops/nitrite/data/postgres.yaml').filter((d) => d.kind === 'Cluster');
+    expect(dbs.map((d) => [d.metadata.name, d.spec.postgresql.parameters.max_connections])).toEqual([['zinc-maindb', '200'], ['lithium-maindb', '200']]);
+    expect(read('gitops/nitrite-staging/data/kustomization.yaml')).not.toContain('max_connections:');
   });
 });
 
