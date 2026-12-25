@@ -80,8 +80,13 @@ locals {
   # quote: the read-only GitHub DEPLOY key of the private service repo (its pod clones a pinned
   # commit at start). Register the public half (output generated_ssh_public_keys) on that repo,
   # read-only. STAGING ONLY for now.
+  # argocd: the READ-ONLY key Argo CD reads THIS repo with (the repo becomes private). PROD tree, one for the
+  # whole cluster (one Argo CD serves prod and staging). Register the public half (output generated_ssh_public_keys)
+  # as a read-only DEPLOY key on the infra repo. terraform/platform puts the private half into the cluster (Argo
+  # CD starts before the secrets operator, so this key cannot come through it).
   generated_ssh = {
     "staging:quote/DEPLOY_KEY" = { derived = ["staging_quote", "deploy_key"] }
+    "argocd/REPO_KEY"          = { derived = ["argocd", "repo_key"] }
   }
 
   # Every generated key (random + SSH) -> its derived.sops.yaml [namespace, key].

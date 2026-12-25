@@ -813,6 +813,23 @@ back for that sum, everybody else gets theirs. Look at step 1 and the bank's pag
 - **"Refund it whole"** (the bank took the normal charge after the tickets were handed back): give the whole payment back on the
   bank's page. The entry stays in the list and the customer's account can't be deleted; nothing closes it.
 
+### Argo CD reads this repo with a read-only key (the repo is PRIVATE)
+Argo CD starts BEFORE the secrets operator, so its key cannot come through ExternalSecrets. Flow: terraform/cluster makes the
+ed25519 key (`argocd/REPO_KEY`, SSM `/nitrite/raichu/argocd/REPO_KEY`, SOPS `argocd.repo_key`); terraform/platform reads it
+from SSM and creates Secret `argocd-repo-nitrite-infra` (label `argocd.argoproj.io/secret-type=repository`, url
+`git@github.com:AtomiCloud/nitrite.infra.git`) BEFORE the root Application. GitHub's host keys are Argo CD's own
+(`argocd-ssh-known-hosts-cm`; `gitops/bootstrap/argocd-values.yaml` does not override them).
+- **Running cluster, repo still public (do this BEFORE the address change merges):** (1) `scripts/tf cluster apply -var allow_new_generated_secrets=true`
+  (adds 1 `tls_private_key`, 1 SSM parameter) then `bun scripts/secrets/writeback.ts` and commit `secrets/derived.sops.yaml`;
+  (2) `scripts/tf cluster output -json generated_ssh_public_keys`: add `argocd/REPO_KEY` as a READ-ONLY deploy key on
+  AtomiCloud/nitrite.infra; (3) `scripts/tf platform apply` (adds the Secret only); (4) check Argo CD: Settings > Repositories shows the
+  ssh address as Successful; (5) only then merge the address change (every `repoURL` of this repo becomes the ssh address).
+- **New cluster (`scripts/up`):** after step 2 (cluster), register the public half as above, THEN step 4 (platform). If the key is not on
+  GitHub yet, the root Application shows a ComparisonError and retries by itself; adding the key fixes it, nothing else to do.
+- **Rotate:** `TF_VAR_rotate_generated_secrets='["argocd/REPO_KEY"]'` as in "Add a generated key" (the key has `prevent_destroy`), swap the deploy
+  key on GitHub, then `scripts/tf platform apply`.
+- Argo CD reads only repos it has a Secret for: the other repos it reads (`gitops/bootstrap/argocd-values.yaml` `repositories`) are still public.
+
 ### Add a generated key (e.g. zinc `Pii:ReferenceKey`, zinc PR 36)
 
 A new entry in `local.generated` (`terraform/cluster/ssm.tf`) is in neither

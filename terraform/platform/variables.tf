@@ -10,6 +10,12 @@ variable "landscape" {
   default     = "raichu"
 }
 
+variable "platform" {
+  description = "DurianCloud platform (LPSM P); the SSM tree /<platform>/<landscape>/ of terraform/cluster."
+  type        = string
+  default     = "nitrite"
+}
+
 variable "mark" {
   description = "DurianCloud cluster mark; must match terraform/cluster."
   type        = string
