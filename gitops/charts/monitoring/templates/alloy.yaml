@@ -123,7 +123,7 @@ spec:
             {{- end }}
             {{- end }}
             # optional: until the Secret exists there is no limit, and only KTMB's own "no" makes the alarm ktmb-wallet-low
-            - { name: KTMB_WALLET_LIMIT, valueFrom: { secretKeyRef: { name: alarms, key: KTMB_WALLET_LIMIT, optional: true } } }
+            - { name: KTMB_WALLET_LIMIT, valueFrom: { secretKeyRef: { name: ktmb-wallet-limit, key: KTMB_WALLET_LIMIT, optional: true } } }
             {{- range $on }}
             - { name: CACHE_STATE_{{ . | snakecase | upper | replace "-" "_" }}, valueFrom: { secretKeyRef: { name: caches-{{ . }}, key: STATE } } }
             - { name: CACHE_STREAM_{{ . | snakecase | upper | replace "-" "_" }}, valueFrom: { secretKeyRef: { name: caches-{{ . }}, key: STREAM } } }

@@ -466,7 +466,7 @@ loki.process "counters" {
 // from one login to the next, also after a purchase.
 // 0 = KTMB said the wallet is empty; a line without the money = KTMB did not say it, then the last number stays.
 //
-// The limits are not in git, they come from the Secret `alarms`, KTMB_WALLET_LIMIT, all in one: "10,1=20,3=off"
+// The limits are not in git, they come from the Secret `ktmb-wallet-limit`, KTMB_WALLET_LIMIT, all in one: "10,1=20,3=off"
 //   10     for every account, but it counts only for one that bought in the last 7 days (the alarm asks that)
 //   1=20   account 1 has a limit of its own, and it always counts
 //   3=off  no alarm for account 3

@@ -27,7 +27,7 @@ at the login: who loses the role is out after 8 hours at most, or 1 hour without
 emergency login (below), Administration, Users, "Force logout". `gitops/monitoring-login.test.ts` tries all of it in the
 real Grafana with a made-up sign-in.
 
-**The alarms' switch:** `alarms.send`. Off = alarms are only seen in Grafana. On needs four values in SSM (see
+**The alarms' switch:** `alarms.send`. Off = alarms are only seen in Grafana. On needs the three ALARM_* values in SSM (see
 `values.yaml`). `alarms.pages` lists the namespaces that may call a person: production only.
 
 ## Alarms
@@ -40,6 +40,10 @@ real Grafana with a made-up sign-in.
 - After the first install look at `kubectl -n monitoring get grafananotificationpolicy`: it can fail once, because the
   webhooks are written in the same moment. The operator tries again by itself. While it is not ready, Grafana sends nothing.
 - 14, monitoring-behind: Alloy uses its whole CPU or a part writes too many lines.
+- **The wallet limit works with `alarms.send` off too:** `KTMB_WALLET_LIMIT` (SSM, under `alarms.ssmPath`) goes into the Secret
+  `ktmb-wallet-limit`, which Alloy reads (optional: no value in SSM = no limit, the app still syncs and Alloy still starts).
+  Alarm 5b then shows in Grafana. Nothing is sent: contact points, the notification policy and the three ALARM_* addresses
+  exist only with `send: true`, and Grafana has no SMTP, so its own default policy has no way out either.
 - After a new webhook address: Grafana has it within an hour. After a new `KTMB_WALLET_LIMIT`: restart
   Alloy; it holds for an account from its next purchase or login on, for a quiet one that can take days. Then look at the
   column "limit" of the board KTMB wallets: a typing mistake switches a limit off. To stop a call at once: mute it in Grafana.

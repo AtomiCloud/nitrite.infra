@@ -140,7 +140,8 @@ grafana:
 # The alarms themselves: alarms/alarms.yaml. A PAGE calls a person day and night, a MESSAGE does not (label `level`).
 alarms:
   pages: [nitrite] # production only. While we prove the alarms on staging: add nitrite-staging
-  # false = the alarms are only seen in Grafana. true needs four values in SSM, under `ssmPath`:
+  # false = the alarms are only seen in Grafana: nothing is sent anywhere. true needs these values in SSM, under `ssmPath`.
+  # Only KTMB_WALLET_LIMIT is read in both cases (alarm 5b is then seen in Grafana); the three ALARM_* addresses only with send:
   #   ALARM_WEBHOOK_URL       where a PAGE goes (a plain webhook: any on-call tool); it must call, day and night
   #   ALARM_MESSAGE_URL       where a MESSAGE goes: the same tool, a second address that does not call
   #   ALARM_SIGN_OF_LIFE_URL  gets a sign of life every 2 to 3 minutes; that tool must call when none came for 10 minutes

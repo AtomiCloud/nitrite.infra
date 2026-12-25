@@ -43,21 +43,7 @@ spec:
   rules: {{- toYaml $rules | nindent 4 }}
 {{- if .Values.alarms.send }}
 ---
-apiVersion: external-secrets.io/v1
-kind: SecretStore
-metadata:
-  name: aws-ssm
-  namespace: {{ .Release.Namespace }}
-  annotations:
-    argocd.argoproj.io/sync-wave: "-5"
-spec:
-  provider:
-    aws:
-      service: ParameterStore
-      region: ap-southeast-1
-      prefix: {{ .Values.alarms.ssmPath }}
-      # No auth block: ESO uses its EKS Pod Identity role. This store reads only the path above
----
+# the store "aws-ssm" is in ktmb-wallet-limit.yaml: it is there also while send is false
 # from terraform. The on-call tool is changed HERE and nowhere else
 apiVersion: external-secrets.io/v1
 kind: ExternalSecret
@@ -76,7 +62,6 @@ spec:
     - { secretKey: WEBHOOK_URL, remoteRef: { key: ALARM_WEBHOOK_URL } }
     - { secretKey: MESSAGE_URL, remoteRef: { key: ALARM_MESSAGE_URL } }
     - { secretKey: SIGN_OF_LIFE_URL, remoteRef: { key: ALARM_SIGN_OF_LIFE_URL } }
-    - { secretKey: KTMB_WALLET_LIMIT, remoteRef: { key: KTMB_WALLET_LIMIT } }
 {{- range $name, $key := dict "alarms" "WEBHOOK_URL" "messages" "MESSAGE_URL" "sign-of-life" "SIGN_OF_LIFE_URL" }}
 ---
 apiVersion: grafana.integreatly.org/v1beta1
