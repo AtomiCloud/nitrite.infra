@@ -1,11 +1,16 @@
 #!/usr/bin/env bash
 # Pin image tags in the gitops values (RUNBOOK step 5), PER ENVIRONMENT (D19).
 # Tags must already be pushed to ghcr.io/atomicloud/nitrite.<service>/...
-# Every pinned line carries a "# image-tag:<service>" marker; helium and tin
-# also have a "# chart-ref:<service>" marker on their app (their chart is read from that
-# git tag "v<tag>" of nitrite.<service>), and so has prod's zinc (git tag of nitrite.zinc).
+# Every pinned line carries a "# image-tag:<service>" marker; prod's zinc also has a
+# "# chart-ref:zinc" marker (its chart is read from that git tag of nitrite.zinc).
+# tin, helium and lithium (the sign-in chart) have their chart as a COPY in this repo
+# (gitops/charts/<nitrite-tin|nitrite-helium|aldehyde-lithium>/<version>, scripts/vendor-chart): pinning one
+# of them vendors that version by itself (the published package; or, for a build that was never published,
+# from your checkout: VENDOR_TIN_CHECKOUT=<dir> / VENDOR_HELIUM_CHECKOUT=<dir> / VENDOR_LITHIUM_CHECKOUT=<dir>), points this env's
+# Application at it, and removes every copy no Application names any more.
 #
-#   scripts/set-image-tags [--env staging|prod] zinc=<tag> tin=<tag> helium=<tag> argon=<tag>
+#   scripts/set-image-tags [--env staging|prod] zinc=<tag> tin=<tag> helium=<tag> argon=<tag> lithium=<vX.Y.Z>
+#   (a release X.Y.Z gives the chart version X.Y.Z; any other tag <t> (sha6-branch) gives 0.0.0-<t>)
 #
 # --env defaults to STAGING. The flow is: pin staging -> sync + verify staging
 # -> pin prod (same tags) -> sync prod.
@@ -34,13 +39,33 @@ done
 for kv in "$@"; do
   svc="${kv%%=*}"
   tag="${kv#*=}"
-  case "$svc" in zinc|tin|helium|argon) ;; *) echo "unknown service $svc (zinc|tin|helium|argon)" >&2; exit 1 ;; esac
+  case "$svc" in zinc|tin|helium|argon|lithium) ;; *) echo "unknown service $svc (zinc|tin|helium|argon|lithium)" >&2; exit 1 ;; esac
   [[ "$tag" =~ ^[A-Za-z0-9_.-]+$ ]] || { echo "bad tag for $svc: $tag" >&2; exit 1; }
   # helium's tag also appears in tin.yaml (poller.pollee.version).
   sed -i -E "s~^([[:space:]]*(tag|version): )[^ ]+( # image-tag:$svc\b.*)$~\1$tag\3~" "$V"/*.yaml
-  # the chart of helium and tin (and prod's zinc) is read from the git tag "v<version>" of its repo: bump it too.
+  # prod's zinc reads its chart from the git tag "v<version>" of nitrite.zinc: bump it too.
   sed -i -E "s~^([[:space:]]*targetRevision: )[^ ]+( # chart-ref:$svc\b.*)$~\1v${tag#v}\2~" "$APPS"
+  # tin / helium / lithium: the chart is a copy in this repo; vendor this version, point this env's Application at it
+  case "$svc" in tin|helium|lithium)
+    if [[ "$svc" == lithium ]]; then cv="v${tag#v}"
+    elif [[ "${tag#v}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then cv="${tag#v}"; else cv="0.0.0-$tag"; fi
+    case "$svc" in tin) cdir=nitrite-tin ;; helium) cdir=nitrite-helium ;; lithium) cdir=aldehyde-lithium ;; esac
+    if [[ ! -f "$REPO_ROOT/gitops/charts/$cdir/$cv/Chart.yaml" ]]; then
+      co_var="VENDOR_$(echo "$svc" | tr a-z A-Z)_CHECKOUT"; co="${!co_var:-}"
+      if [[ -n "$co" ]]; then
+        if [[ "${tag#v}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then ref="v${tag#v}"; else ref="${tag%%-*}"; fi
+        "$REPO_ROOT/scripts/vendor-chart" "$svc" "$cv" --from-git "$co" "$ref"
+      else
+        "$REPO_ROOT/scripts/vendor-chart" "$svc" "$cv" || { echo "no published chart $cv: set $co_var=<checkout of the service repo> to build it from the commit" >&2; exit 1; }
+      fi
+    fi
+    grep -qE "path: gitops/charts/$cdir/[^ ]+" "$APPS" || { echo "$APPS has no Application reading gitops/charts/$cdir" >&2; exit 1; }
+    sed -i -E "s~(path: gitops/charts/$cdir/)[^ ]+~\1$cv~" "$APPS"
+    echo "[$env_name] chart of $svc -> gitops/charts/$cdir/$cv" ;;
+  esac
   echo "[$env_name] pinned $svc -> $tag:"
-  grep -n "# image-tag:$svc" "$V"/*.yaml | sed "s|^$REPO_ROOT/||; s|^|  |"
+  grep -n "# image-tag:$svc" "$V"/*.yaml | sed "s|^$REPO_ROOT/||; s|^|  |" || true
   grep -nE "# chart-ref:$svc\b" "$APPS" | sed "s|^|  ${APPS#$REPO_ROOT/}:|" || true
 done
+# a copy no Application names any more (an older pin of any environment) goes away
+"$REPO_ROOT/scripts/vendor-chart" --prune
