@@ -6,7 +6,7 @@
 #   3. on STATE: SET reserver:engine off, every tin-reserver pod must log it, then SET reserver:engine rust. Stop: SET reserver:engine off
 enabled: false
 image:
-  tag: not-released-yet # v1.31.0 and older have no reserver. The chart refuses `enabled` with this
+  tag: v1.32.0 # a helium release; v1.31.1 and older have no reserver
 ktmbUrl: "" # which KTMB it calls. The chart refuses `enabled` without it
 # loginKeys in the order of tin: ktmb.loginKey, then ktmb.moreAccounts (a Secret: RUNBOOK "Two reservers" compares them).
 # The place in the list decides where a login is read: the first one uses the plain keys ktmb:userData and ktmb:store.

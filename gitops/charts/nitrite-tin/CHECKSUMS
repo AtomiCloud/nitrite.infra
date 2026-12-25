@@ -106,10 +106,10 @@ a9a0f84f943ca98ad2426747b7c3a81482ce885e94dfab0585cbe8c8acd4cde3  1.66.0/values.
 12366f459faaed673408221165619c33bdded784edba3e18dd53562536030cad  1.66.0/values.yaml
 bb987e6a8ef45a99255d1d632812482d5f0f3255ea841520b4d90342df5fe2b3  1.82.0/.helmignore
 97ddcc96bf31d80cf76a9c689913c06d98b207a116eb9d35a59bb2ad5e66cfce  1.82.0/Chart.lock
-b35da26e55c2469ef021fa5f6c049e2790a97e03f94fba9233ceda643c831523  1.82.0/Chart.yaml
+7bc63d86a90867fc6e855a9acd23ad7c64491efa68242a03b6a6f23cbfd2fde3  1.82.0/Chart.yaml
 17324ab521ca4124b073adfd4ff3f810a9a50c1285b8067c98b65df7fdb1310c  1.82.0/README.md
 bb987e6a8ef45a99255d1d632812482d5f0f3255ea841520b4d90342df5fe2b3  1.82.0/charts/golang-chart/.helmignore
-7ba5689c6cde979c26966ceb0b00ff13ecabd426dc91b57e55fa399e846ae1ec  1.82.0/charts/golang-chart/Chart.yaml
+50ea97415219afc00d975b0f617cf682939be0df646624f92580cfb1c713e9b6  1.82.0/charts/golang-chart/Chart.yaml
 81ba4f0792c193e3bd2c8d0756c6a5c3ab38e83d27fca0f06d21ebad37e754c9  1.82.0/charts/golang-chart/README.md
 be644b2cbbe35df7a6bc8381ed12fe459b4491bc5f16765351db80cca729ad72  1.82.0/charts/golang-chart/app/settings.lapras.yaml
 9b8a733115c4bd50d759d5be950926a4fa2dfd422e1ccbe4f40c7bc226b0cc79  1.82.0/charts/golang-chart/app/settings.pichu.yaml
@@ -129,10 +129,10 @@ ebad4f8861e70352f582718ccfdf2ddf8aef7c99632c69df77d2cb94e826cb92  1.82.0/charts/
 4d8cf2220cc8bbe3c98ec3329553e76f4b521226282ac66c83f0139449827a33  1.82.0/charts/golang-chart/values.example.yaml
 0d56817c640173aec921bab291208496c973e6c0424077693bb3fbcdf828a1e1  1.82.0/charts/golang-chart/values.yaml
 24eb8bdae246b16a9cff3422fcccf87da87f3e1b85dd8020541f83c1ec3282ef  1.82.0/charts/redis/.relok8s-images.yaml
-9d833a360eb9bc38a8ee4e01446536421c1d03e821e984daeeb2407309c25c15  1.82.0/charts/redis/Chart.yaml
+113a2947d8fe7de1a6de83b1c823ecef8c3ef751d34f66ce7b87730af1505eff  1.82.0/charts/redis/Chart.yaml
 cdc2978473f7d668d85a479f4f79b9a1923924fb6b0cc1ae6aa4d9b5ad1475d4  1.82.0/charts/redis/README.md
 6a475186ccbaa9a0a4de5e96a5cb6ddcf9fad0d76bc38e04470ac84445b21a16  1.82.0/charts/redis/charts/common/.helmignore
-009d8c2d70a8fe062b8fb95be9869307272a33cc1229e5c9ee141ad380d2ecbb  1.82.0/charts/redis/charts/common/Chart.yaml
+a9b085eeefa8663b253715f35ee70d05278d7d3872ed938eed3955120f49d1e0  1.82.0/charts/redis/charts/common/Chart.yaml
 1ef07b40aea481ccc5ed0e45f8170ad66528336dd3e0907a9e226bb2b1b482ae  1.82.0/charts/redis/charts/common/README.md
 dfb608c74bc7263cd4920e34ec0f3c20464ad080917d1206ba9132273e12dcc9  1.82.0/charts/redis/charts/common/templates/_affinities.tpl
 f0862974f9f8c09d5421e6ce5b613ea58c10e0c04b5966dbd4310d042cadfb3d  1.82.0/charts/redis/charts/common/templates/_capabilities.tpl

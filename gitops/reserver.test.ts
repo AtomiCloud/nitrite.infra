@@ -80,7 +80,7 @@ test.skipIf(!helm)('the values for several accounts belong together: a mix is re
     ['stopAfterWin', [...two, 'several.stopAfterWin=false', 'several.maxPods=1']],
     ['minReplicas', [...two, 'autoscaling.minReplicas=3']],
     ['ktmbUrl', ['enabled=true', 'image.tag=v0.0.0']],
-    ['image.tag', ['enabled=true', 'ktmbUrl=https://ktmb.invalid']],
+    ['image.tag', ['image.tag=']],
     ['not from settings', ['settings.ATOMI_RESERVER__MAX_PODS=5']],
   ];
   for (const [why, set] of bad) {
