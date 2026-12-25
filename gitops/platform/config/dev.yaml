@@ -85,6 +85,7 @@ rules:
       - lithium-maindb-app
       - nitrite-cache-passwords
       - nitrite-logto-apps
+      - ets-buyers # keys OWNER, STAFF_TEST: the Logto user ids that may order real ETS tickets on dev (made by hand; no id in git)
     verbs: [get, list, watch]
   - apiGroups: [authorization.k8s.io]
     resources: [selfsubjectrulesreviews]
