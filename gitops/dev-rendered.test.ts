@@ -107,7 +107,7 @@ describe.if(there)('rendered dev', () => {
     // settings that must be OFF in the zinc output: money, mail, storage, telemetry
     const zinc = files().find((f) => f.app === 'nitrite-dev-zinc')!.text;
     expect(zinc).toMatch(/Landscape: pichu/);
-    expect(zinc).toMatch(/Ets:\s*\n\s*Enabled: true\s*\n\s*Source: pretend/);
+    expect(zinc).toMatch(/Ets:\s*\n\s*Enabled: true\s*\n\s*Source: ktmb/);
     expect(zinc).toMatch(/ErrorPortal:\s*\n\s*Url: https:\/\/errors\.atomi\.cloud/); // set explicitly: the pichu base has none
     const argon = all().find((x) => x.d.kind === 'Deployment' && x.d.metadata.name === 'nitrite-argon')!.d;
     expect(argon.spec.template.spec.containers[0].env.find((e: any) => e.name === 'ETS_ENABLED')?.value).toBe('true');
@@ -202,12 +202,12 @@ describe.if(there)('rendered dev', () => {
     expect([aenv.ETS_ENABLED, aenv.ARGON_TEST_SITE, aenv.ARGON_NOINDEX]).toEqual(['true', 'true', 'true']);
     // zinc by env needs the ATOMI_ prefix (without it the setting is silently off) ...
     const zenv = docsOf(readFileSync(join(root, DEV_DIR, 'secrets/zinc/externalsecret.yaml'), 'utf8'))[0].spec.target.template.data;
-    expect([zenv.ATOMI_Ets__Enabled, zenv.ATOMI_Ets__Source]).toEqual(['true', 'pretend']);
+    expect([zenv.ATOMI_Ets__Enabled, zenv.ATOMI_Ets__Source]).toEqual(['true', 'ktmb']);
     expect(Object.keys(zenv).filter((k) => /Ets__/i.test(k) && !k.startsWith('ATOMI_'))).toEqual([]);
     // ... and the YAML settings put Ets at the ROOT of the settings (beside ErrorPortal), in the api's ConfigMap
     const cm = all().find((x) => x.d.kind === 'ConfigMap' && x.d.metadata.name === 'zinc-api-config')!.d;
     const settings = Object.values(cm.data as Record<string, string>).map((v) => Bun.YAML.parse(v) as any).find((s) => s && typeof s === 'object' && s.ErrorPortal)!;
-    expect(settings.Ets).toEqual({ Enabled: true, Source: 'pretend' });
+    expect(settings.Ets).toEqual({ Enabled: true, Source: 'ktmb' });
     // CONSUMERS = exactly the ExternalSecrets the provisioner's Role (on main) may patch: any other name is a 403 and fails every run
     const role = docsOf(readFileSync(join(root, 'gitops/platform/config/dev.yaml'), 'utf8')).find((d) => d.kind === 'Role' && d.metadata.name === 'lithium-provisioner')!;
     const allowed = role.rules.find((r: any) => r.resources.includes('externalsecrets')).resourceNames;

@@ -42,11 +42,12 @@ appSettings: &appSettings
   Brand:
     Domain: dev.snatcherseal.com
     SiteUrl: https://dev.snatcherseal.com
-  # ---- ETS (branch `ets`): pretend timetable only. The settings are unknown to zinc on main;
+  # ---- ETS (branch `ets`): fares and seats a reader on staging brings from KTMB, only when somebody searches (gasper 24 Dec);
+  # dev itself never talks to KTMB. "pretend" = made-up fares, the way back. The settings are unknown to zinc on main;
   # .NET configuration ignores keys nothing reads (D of docs/DEV.md: tried with the staging image).
   Ets:
     Enabled: true
-    Source: pretend
+    Source: ktmb
   # No collector: stdout only (the env pins in the ExternalSecret switch OTLP off for real).
   Logs:
     Exporter:
@@ -97,7 +98,7 @@ api:
   appSettings: *appSettings
   image:
     repository: ghcr.io/atomicloud/nitrite.zinc/api
-    tag: 431e8c-ets # branch ets of zinc; the daily push sets it
+    tag: 9e1aa3-ets # branch ets of zinc; the daily push sets it
   configChecksum: { enabled: true }
   securityContext: *securityContext
   podSecurityContext: *podSecurityContext
@@ -128,7 +129,7 @@ migration:
     App: { Landscape: pichu, Mode: Migration }
   image:
     repository: ghcr.io/atomicloud/nitrite.zinc/migrate
-    tag: 431e8c-ets # branch ets of zinc; the daily push sets it
+    tag: 9e1aa3-ets # branch ets of zinc; the daily push sets it
   securityContext:
     <<: *securityContext
     readOnlyRootFilesystem: false
