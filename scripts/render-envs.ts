@@ -9,7 +9,7 @@
 //     "$values/..." resolved to THIS checkout, release name and namespace
 //   - a path in THIS repo: kustomize if it has a kustomization.yaml, else the
 //     plain YAML files
-// External git charts (nitrite.zinc) are cloned shallow at their targetRevision
+// External git charts (nitrite.zinc, tin, helium) are cloned shallow (over https, with a token when the repo is private: cloneEnv) at their targetRevision
 // into <outDir>/.charts. Output: <outDir>/<env>/<app>.yaml.
 // gitops/environments.test.ts checks the result (RENDER_DIR=<outDir>), CI runs
 // kubeconform on it.
@@ -75,6 +75,20 @@ function pruneDisabledRemoteDeps(chart: string, valueFiles: string[]): string[] 
   return dropped.map((d: any) => d.alias ?? d.name);
 }
 
+/**
+ * Environment for `git clone` of a chart repo. Argo CD reads the repos with ssh addresses and a deploy key; a render (a laptop without
+ * that key, CI) reads them over https instead: the address is rewritten, and a token (RENDER_GITHUB_TOKEN, GH_TOKEN or GITHUB_TOKEN)
+ * is sent as a header (never on the command line) when one is set. Public repos need no token; private repos need one that can read them.
+ */
+export function cloneEnv(env: Record<string, string | undefined> = process.env): Record<string, string> {
+  const token = env.RENDER_GITHUB_TOKEN || env.GH_TOKEN || env.GITHUB_TOKEN;
+  const cfg: [string, string][] = [['url.https://github.com/.insteadOf', 'git@github.com:']];
+  if (token) cfg.push(['http.https://github.com/.extraheader', `AUTHORIZATION: basic ${Buffer.from(`x-access-token:${token}`).toString('base64')}`]);
+  const out: Record<string, string> = { ...(env as Record<string, string>), GIT_TERMINAL_PROMPT: '0', GIT_CONFIG_COUNT: String(cfg.length) };
+  cfg.forEach(([k, v], i) => ((out[`GIT_CONFIG_KEY_${i}`] = k), (out[`GIT_CONFIG_VALUE_${i}`] = v)));
+  return out;
+}
+
 function gitChart(cache: string, repoURL: string, rev: string, path: string, valueFiles: string[], fallbackRev?: string): string {
   // Canonical clone, never modified. Each set of value files gets its OWN working
   // copy (keyed by their contents), because pruning edits Chart.yaml: one env's
@@ -82,7 +96,8 @@ function gitChart(cache: string, repoURL: string, rev: string, path: string, val
   const canon = join(cache, `${repoURL.replace(/[^A-Za-z0-9]+/g, '_')}@${rev}`);
   if (!existsSync(canon)) {
     try {
-      run(['git', 'clone', '-q', '--depth', '1', '--branch', rev, repoURL, canon]);
+      const p = Bun.spawnSync(['git', 'clone', '-q', '--depth', '1', '--branch', rev, repoURL, canon], { env: cloneEnv(), stdout: 'pipe', stderr: 'pipe' });
+      if (p.exitCode !== 0) throw new Error(`git clone ${repoURL} @ ${rev} failed (a private repo needs RENDER_GITHUB_TOKEN or GH_TOKEN that can read it):\n${p.stderr.toString().replace(/AUTHORIZATION: basic \S+/g, 'AUTHORIZATION: basic ***')}`);
     } catch (e) {
       // dev only: nitrite.zinc's branch `ets` may not be pushed yet; the chart of main stands in for the render
       if (!fallbackRev) throw e;

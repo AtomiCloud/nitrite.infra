@@ -3,7 +3,7 @@
 import { describe, expect, test } from 'bun:test';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
-import { docsOf } from '../scripts/render-envs';
+import { cloneEnv, docsOf } from '../scripts/render-envs';
 
 const root = join(import.meta.dir, '..');
 const read = (p: string) => readFileSync(join(root, p), 'utf8');
@@ -75,5 +75,15 @@ describe('Argo CD reads the private repos with a key', () => {
     for (const r of repos) expect(ssm).toContain(`"argocd/${r.ssm}"`);
     // and Argo CD's own repository list names none of them (the Secrets are the only way in)
     expect(read('gitops/bootstrap/argocd-values.yaml')).not.toMatch(/github\.com\/AtomiCloud\/nitrite\.(zinc|tin|helium|argon)/);
+  });
+
+  test('a render reads the ssh addresses over https, with the token in the git config (never on the command line)', () => {
+    const anon = cloneEnv({ PATH: 'p' });
+    expect(anon.GIT_CONFIG_COUNT).toBe('1');
+    expect([anon.GIT_CONFIG_KEY_0, anon.GIT_CONFIG_VALUE_0]).toEqual(['url.https://github.com/.insteadOf', 'git@github.com:']);
+    const withToken = cloneEnv({ PATH: 'p', GH_TOKEN: 'secret-token' });
+    expect(withToken.GIT_CONFIG_COUNT).toBe('2');
+    expect(withToken.GIT_CONFIG_VALUE_1).toBe(`AUTHORIZATION: basic ${Buffer.from('x-access-token:secret-token').toString('base64')}`);
+    expect(read('scripts/render-envs.ts')).not.toMatch(/'clone'[^\n]*(token|TOKEN)/);
   });
 });
