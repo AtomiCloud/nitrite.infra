@@ -252,15 +252,23 @@ describe.if(there)('the on/off lines (switch/) all say the same', () => {
   });
 });
 
-// ETS is dev's alone: the settings exist only on the branch `ets`, and Ets:Source=pretend is refused in raichu (which
-// staging and prod both use), so none of the three may ever reach their output.
-const others = process.env.RENDER_DIR ? ['staging', 'prod'].map((e) => join(process.env.RENDER_DIR!, e)) : [];
-describe.if(others.length > 0 && others.every(existsSync))('ETS settings in staging and prod', () => {
-  test('ETS_ENABLED, Ets__Enabled and Ets__Source appear in no staging or prod output', () => {
+// ETS is for dev and staging, NEVER prod: staging and prod run the same landscape (raichu), where zinc starts with ETS only when
+// Ets:AllowServing says so. So none of it may ever reach prod. Staging gets its settings in a PR of its own; until then it is off there too.
+// zinc's chart carries the default (Ets: Enabled false) since zinc#165: that line alone is fine.
+const envDir = (e: string) => join(process.env.RENDER_DIR ?? '', e);
+describe.if(Boolean(process.env.RENDER_DIR) && ['staging', 'prod'].every((e) => existsSync(envDir(e))))('ETS settings in staging and prod', () => {
+  test('no ETS switch, buyer or setting that is on, in any output', () => {
     let n = 0;
-    for (const d of others) for (const f of readdirSync(d)) {
+    for (const e of ['staging', 'prod']) for (const file of readdirSync(envDir(e))) {
+      const f = e + '/' + file;
       n++;
-      expect({ f, hit: /ETS_ENABLED|Ets__|ATOMI_Ets|\bEts:\s*$/m.test(readFileSync(join(d, f), 'utf8')) }).toEqual({ f, hit: false });
+      const text = readFileSync(join(envDir(e), file), 'utf8');
+      expect({ f, hit: /ETS_ENABLED|(ATOMI|NITRITE)_Ets__|ets-buyer\b/i.test(text) }).toEqual({ f, hit: false }); // .NET ignores case
+      // the chart may carry the default (everything off), never anything that is on
+      for (const d of docsOf(text).filter((x) => x.kind === 'ConfigMap')) for (const [k, v] of Object.entries((d.data ?? {}) as Record<string, string>)) {
+        if (!/^settings.*\.yaml$/.test(k)) continue;
+        for (const [key, ets] of Object.entries((Bun.YAML.parse(v) ?? {}) as Record<string, unknown>)) if (/^ets$/i.test(key)) expect({ f, on: /:"?true\b/i.test(JSON.stringify(ets)) }).toEqual({ f, on: false });
+      }
     }
     expect(n).toBeGreaterThan(10);
   });
