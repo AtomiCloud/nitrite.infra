@@ -1040,10 +1040,6 @@ Turn it off (ORDER matters: while `GOOGLE=on` every sync recreates the connector
 2. Console: Connectors → Social → delete Google; Sign-in experience → Social sign-in: remove Google
    and set "Automatic account linking" back to what you want.
 
-### Staging telemetry Access token (Primordial)
-
-STAGING only (prod has no telemetry parameter). Owner: `fy secret set PRIMORDIAL_OBS_CF_ACCESS_CLIENT_ID` and `PRIMORDIAL_OBS_CF_ACCESS_CLIENT_SECRET` (the `snatcherseal-staging` Access service token from charlotte's Primordial tofu), then `bun scripts/secrets/import.ts primordial_obs` → commit `secrets/secrets.sops.yaml` → `scripts/tf cluster apply` (SSM `/nitrite-staging/raichu/telemetry/CF_ACCESS_CLIENT_ID` + `_SECRET`, `__UNSET__` until sealed) (the ExternalSecret that reads them ships with the collector's own PR).
-
 ### KTMB blocks AWS IPs (contingency, D9)
 
 There is no proxy by default. Signs: tin loginer/enricher or helium scheduler logs

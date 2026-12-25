@@ -33,7 +33,7 @@ const sopsEnv = () => ({ ...process.env, SOPS_AGE_KEY_FILE: ageKeyFile() });
 
 // Create-time namespaces: <ns>.<key> -> terraform variable <ns>_<key> (TF_VAR_<ns>_<key>).
 // (No logto: the Logto app creds are made in-cluster by the lithium-provisioner Job.)
-export const TF_NAMESPACES = ['cloudflare', 'ktmb', 'ktmb_prod', 'airwallex', 'google', 'primordial_obs'] as const;
+export const TF_NAMESPACES = ['cloudflare', 'ktmb', 'ktmb_prod', 'airwallex', 'google'] as const;
 /** The namespace of a terraform variable (longest match: ktmb_prod_email -> ktmb_prod). */
 export const tfNamespaceOf = (v: string): string | undefined =>
   [...TF_NAMESPACES].sort((a, b) => b.length - a.length).find((n) => v.startsWith(`${n}_`));
@@ -62,14 +62,7 @@ export function sopsAwsEnv(user: Tree): Record<string, string> {
   return Object.keys(env).length === Object.keys(AWS_ENV).length ? env : {};
 }
 
-// Namespaces whose fy names are NOT SNATCHERSEAL_-prefixed: the owner's fy secret already
-// carries the name Primordial's tofu uses (primordial_obs.cf_access_client_id ->
-// PRIMORDIAL_OBS_CF_ACCESS_CLIENT_ID).
-export const UNPREFIXED_FY_NAMESPACES: ReadonlySet<string> = new Set(['primordial_obs']);
-export const fyName = (key: string): string => {
-  const name = key.replace('.', '_').toUpperCase();
-  return UNPREFIXED_FY_NAMESPACES.has(key.split('.')[0]!) ? name : `SNATCHERSEAL_${name}`;
-};
+export const fyName = (key: string): string => `SNATCHERSEAL_${key.replace('.', '_').toUpperCase()}`;
 /** terraform variable for a user key: ktmb.email -> ktmb_email. */
 export const tfVar = (key: string): string => key.replace('.', '_');
 
