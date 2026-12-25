@@ -341,7 +341,7 @@ is verified there, then prod. Table and procedures: RUNBOOK "Environments".
   current account at once; prod then held the session and staging was rejected.)
 - **Airwallex:** staging uses the sandbox keys permanently; prod uses them until launch (live
   keys: launch PR). The webhook stays on prod's `api.` host.
-- **No backups for staging Postgres** (disposable). Cost: +~1 node at most (COST.md).
+- **Staging Postgres = prod setup** (owner 2026-12-25: "production the exact same setup as staging, just larger"): 2 copies, WAL archive + daily backup in its OWN bucket, kept 3 days (was: no backups, 1 copy). Cost: +$1.55 a month for the second copies' disks, plus their CPU/memory asks (COST.md).
 - Same landscape (`raichu`) for both: the env is the namespace. DurianCloud maps staging to
   its own landscape at the move (MIGRATION).
 

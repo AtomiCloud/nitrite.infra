@@ -52,8 +52,8 @@ operators.
 | Line | Size | $/month |
 |---|---|---|
 | Nodes | best case: fits on the 2 × t3a.large (≈2.6 of ≈3.8 allocatable vCPU, ≈8 of ≈14 GiB); worst case: Karpenter adds 1 × t3a.large ($68.91 + ≈12% Auto Mode fee + 30 GiB root volume $2.88) | **0 – ≈80** |
-| EBS PVCs | 10 + 5 GiB Postgres, 3 × 1 GiB Dragonfly | ≈1.73 |
-| S3 | staging ticket bucket (no Postgres backups for staging) | pennies |
+| EBS PVCs | 2 × (10 + 5 GiB) Postgres (two copies each, like prod), 3 × 1 GiB Dragonfly | ≈3.28 (+1.55 for the second copies) |
+| S3 | staging ticket bucket + staging backup bucket (3 days of Postgres backups, old versions gone after 3 days) | pennies |
 | ACM cert, SSM standard params, IAM, extra ALB rules / LCU | | ≈0 |
 | **Delta** | | **≈ +$2 (packs) to ≈ +$82 (one more node)** |
 

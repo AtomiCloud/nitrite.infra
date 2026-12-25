@@ -1139,7 +1139,7 @@ describe.skipIf(!R || !existsSync(join(R ?? '', 'staging')))('rendered envs', ()
     expect(hosts('prod').some((h) => h.includes('staging'))).toBe(false);
   });
 
-  test('same objects in both envs, except: no backups and no www redirect in staging; the quote service staging-only', () => {
+  test('same objects in both envs, except: no www redirect in staging; the quote service staging-only', () => {
     const ids = (env: 'prod' | 'staging') =>
       new Set(
         rendered(env).flatMap(({ text }) =>
@@ -1173,10 +1173,6 @@ describe.skipIf(!R || !existsSync(join(R ?? '', 'staging')))('rendered envs', ()
     ]);
     expect([...p].filter((x) => !s.has(x)).sort()).toEqual([
       'Ingress/nitrite-argon-redirect',
-      'ObjectStore/lithium-maindb',
-      'ObjectStore/zinc-maindb',
-      'ScheduledBackup/lithium-maindb-daily',
-      'ScheduledBackup/zinc-maindb-daily',
     ]);
   });
 
@@ -1629,7 +1625,7 @@ describe.skipIf(!R || !existsSync(join(R ?? '', 'staging')))('rendered: quote se
     expect({ name: r.name, login: r.login, inRoles: r.inRoles, su: r.superuser, db: r.createdb, cr: r.createrole, rep: r.replication, rls: r.bypassrls, pw: r.passwordSecret })
       .toEqual({ name: 'quote_ro', login: true, inRoles: ['pg_read_all_data'], su: false, db: false, cr: false, rep: false, rls: false, pw: { name: 'quote-maindb-role' } });
     expect(r.connectionLimit).toBe(10); // service pool 4 x 2 (rolling update) + 2 retrain ticks
-    expect(cluster.spec.instances).toBe(1); // -ro has no endpoints with one instance; revisit the URL if a standby is added
+    expect(cluster.spec.instances).toBe(2); // two copies like prod; the URL stays on the -rw Service (the role is read-only anyway)
     const pdb = docsIn('prod', 'nitrite-data').find((d) => d.kind === 'Cluster' && d.metadata.name === 'zinc-maindb');
     expect(pdb.spec.managed).toBeUndefined();
     const roleEs = docsIn('staging', 'nitrite-staging-data').find((d) => d.kind === 'ExternalSecret' && d.metadata.name === 'quote-maindb-role');
@@ -1752,5 +1748,46 @@ describe('zinc thread-pool floor (both envs)', () => {
     // CLRConfig parses this DWORD as hex; a bare "32" would mean 50. Keep the 0x prefix explicit.
     expect(Number.parseInt(v, 16)).toBe(32);
     expect(ops().some((o) => o.path.endsWith('ForceMinWorkerThreads'))).toBe(false);
+  });
+});
+
+// Staging's databases are set up like prod's: two copies, WAL archive + daily backup, each env in its OWN bucket.
+describe.skipIf(!R || !existsSync(join(R ?? '', 'staging')))('staging databases = prod setup, own backup bucket', () => {
+  const PROD_BUCKET = 'snatcherseal-nitrite-raichu-backup';
+  const STAGING_BUCKET = 'snatcherseal-nitrite-raichu-staging-backup';
+  const all = (env: 'prod' | 'staging') => rendered(env).flatMap(({ text }) => docsOf(text));
+  const bucketsNamed = (env: 'prod' | 'staging', needle: string) =>
+    all(env).filter((d) => JSON.stringify(d).includes(needle)).map((d) => `${d.kind}/${d.metadata.name}`).sort();
+
+  test('both envs: two copies, WAL archiver plugin, a daily backup, a PDB left on; only the numbers differ', () => {
+    for (const env of ['prod', 'staging'] as const) {
+      for (const name of ['zinc-maindb', 'lithium-maindb']) {
+        const c = all(env).find((d) => d.kind === 'Cluster' && d.metadata.name === name);
+        expect([env, name, c.spec.instances, c.spec.primaryUpdateMethod, c.spec.enablePDB, c.spec.plugins?.[0]?.isWALArchiver]).toEqual([env, name, 2, 'switchover', undefined, true]);
+        expect(c.spec.inheritedMetadata.annotations?.['karpenter.sh/do-not-disrupt']).toBeUndefined();
+        expect(c.spec.plugins[0].parameters.barmanObjectName).toBe(name);
+        expect(all(env).some((d) => d.kind === 'ScheduledBackup' && d.spec.cluster.name === name)).toBe(true);
+        const os = all(env).find((d) => d.kind === 'ObjectStore' && d.metadata.name === name);
+        expect(os.spec.retentionPolicy).toBe(env === 'prod' ? '30d' : '3d');
+      }
+    }
+  });
+
+  test('the backup bucket of each env is its own: staging never names prod\'s bucket, prod never names staging\'s', () => {
+    const stores = (env: 'prod' | 'staging') => all(env).filter((d) => d.kind === 'ObjectStore').map((d) => d.spec.configuration.destinationPath);
+    expect(stores('prod')).toEqual([`s3://${PROD_BUCKET}/cnpg`, `s3://${PROD_BUCKET}/cnpg`]);
+    expect(stores('staging')).toEqual([`s3://${STAGING_BUCKET}/cnpg`, `s3://${STAGING_BUCKET}/cnpg`]);
+    // the whole staging render may not carry prod's bucket name as a bucket (the staging name only CONTAINS "-raichu-" + "staging-backup")
+    expect(bucketsNamed('staging', `${PROD_BUCKET}/`)).toEqual([]);
+    expect(bucketsNamed('staging', `s3://${PROD_BUCKET}`)).toEqual([]);
+    expect(bucketsNamed('prod', 'staging-backup')).toEqual([]);
+    // nothing sets a serverName that would point a cluster at another folder
+    for (const env of ['prod', 'staging'] as const) for (const d of all(env).filter((x) => x.kind === 'ObjectStore')) expect(d.spec.configuration.serverName).toBeUndefined();
+  });
+
+  test('quote-store stays one copy without backups', () => {
+    const s = all('staging').find((d) => d.kind === 'Cluster' && d.metadata.name === 'quote-store');
+    expect(s.spec.instances).toBe(1);
+    expect(s.spec.plugins).toBeUndefined();
   });
 });

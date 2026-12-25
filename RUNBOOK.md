@@ -461,12 +461,13 @@ there, then prod.**
 | Image + chart pins | `gitops/nitrite/values`, `nitrite.yaml` | `gitops/nitrite-staging/values`, `staging/apps.yaml` |
 | SSM tree / store | `/nitrite/raichu/`, `aws-ssm` | `/nitrite-staging/raichu/`, `aws-ssm-staging` |
 | Generated keys | own (`derived.sops.yaml` `zinc/tin/argon`) | own (`staging_zinc/tin/argon`) |
-| Postgres / Dragonfly | own; daily backups | own; **no backups** (disposable) |
+| Postgres / Dragonfly | own; 2 copies, daily backups kept 30 days (`…-raichu-backup`) | own; the SAME setup: 2 copies, daily backups kept 3 days (`…-raichu-staging-backup`). Practise restores here |
 | Logto | own, provisioner run, sign-up OPEN (2026-12-17) | own, own provisioner run, sign-up OPEN (2026-12-19) |
 | Email (SES, one `snatcherseal.com` identity) | OFF: `EMAIL=off`, not in terraform `email_envs` (its own PR) | ON: `EMAIL=ses`, sign-up asks for a verified email (SES production access granted 2026-12-19: any address receives) |
 | Google sign-in | OFF: `GOOGLE` unset (own draft PR) | ON: `GOOGLE=on`, client from the staging SSM tree |
 | Logto fork image | chart v1.4.0, image tag `1.46.0` (CI never moves this tag) | chart v1.6.0 (v1.5.0+ needed), image `sha-<aldehyde.logto commit>` with `image.alterationTarget: 1.46.0` (migrations stay on the upstream version; the migrate/setup Jobs get a hash suffix); `app.testAccount` (audit@snatcherseal.com, code 123456) ON. Promote image + chart to prod in the owner batch; the test account stays OFF in prod until the owner says yes |
 | Ticket bucket | `…-raichu-store` | `…-raichu-staging-store` |
+| Backup bucket | `…-raichu-backup` | `…-raichu-staging-backup` (own, so a staging role never reaches prod's backups) |
 | Airwallex | sandbox (DEMO) until launch, then live (launch PR, `airwallex.live_*`, owner only). The webhook stays on prod's `api.` host | the same sandbox keys, permanently |
 | KTMB login (ONE session per account: never shared) | until launch: `ktmb.*` (the current account; prod is the test bed). At launch: `ktmb_prod.*` | OFF until launch (`ktmbLoginReplicas: 0`); after the launch swap: `ktmb.*` |
 | tin | manual sync, buyer + pay OFF | manual sync, buyer + pay OFF |
@@ -836,6 +837,13 @@ zinc PR 36 also reads `Pii:KnownNetworks` (in `gitops/nitrite/values/zinc.yaml`,
 the ALB's public subnets, so `X-Forwarded-For` is trusted only from the ALB. After the
 rollout, one staff reveal on staging must log the caller's public IP, not a `10.80.x.x` one.
 
+### Staging databases: 1 → 2 copies, backups on (one-time switch)
+Staging's Postgres was one copy without backups; it now has prod's setup (2 copies, WAL archive, daily backup). Order matters:
+1. **Terraform apply first** (new bucket `…-staging-backup` + roles `zinc-maindb-staging`/`lithium-maindb-staging`). Check the bucket is EMPTY: CNPG refuses to archive into a folder that already has WAL or backups (`Expected empty archive`). A new bucket is; to reuse a name, empty it first.
+2. **Then merge the gitops change**, in a quiet moment and nothing else in the same minutes. CNPG first makes the second copy (no break), then restarts the primary on its disk with the backup sidecar: zinc and sign-in have no database for that moment. It does not switch over during this. Never merge before the apply: without the role the archive fails and WAL piles up on the disk. **Wait for `ContinuousArchiving` = True on both databases** (`scripts/ss kubectl -n nitrite-staging describe cluster`) before anything else touches them: while archiving fails, the next switchover hangs.
+3. After: `scripts/ss kubectl -n nitrite-staging get cluster` (2 ready), run a backup (`cnpg backup zinc-maindb -n nitrite-staging --method plugin --plugin-name barman-cloud.cloudnative-pg.io`) and wait for phase `completed`.
+4. **Practise a restore here, not in prod:** new Cluster from the staging backup (`bootstrap.recovery` + `externalClusters` with the barman plugin, `serverName` = the old cluster name) in a scratch name. It needs `serviceAccountName: zinc-maindb` (or `lithium-maindb`), else it has no right to read the bucket, and NO `isWALArchiver` plugin of its own (it would write into the real archive). Check the data, delete it. `quote-store` stays one copy, no backups.
+
 ### Quote service (STAGING ONLY): the internal quote service zinc calls
 
 zinc (`Guarantee:Mode`, staging `Shadow`) calls an internal quote service at
@@ -850,7 +858,7 @@ In-cluster only (ClusterIP, no Ingress). Prod: nothing (no app, no keys, zinc de
 |---|---|
 | Token, DB password, deploy key | terraform generated keys `staging:quote/*` (`ssm.tf`), SOPS `staging_quote.*` |
 | zinc's copy of the token | none: the staging zinc ExternalSecret reads the SAME parameter `quote/QUOTE_TOKEN` |
-| Read-only DB role `quote_ro` | CNPG managed role on staging `zinc-maindb` (`gitops/nitrite-staging/data`): `pg_read_all_data`, LOGIN, connection limit 10 (service pool 4 x 2 during a rollout + the 2 retrain ticks), nothing else. Password Secret `quote-maindb-role` (ESO). The service connects through `zinc-maindb-rw` (staging runs ONE instance, so `-ro` has no endpoints; switch to `-ro` if a standby is added) |
+| Read-only DB role `quote_ro` | CNPG managed role on staging `zinc-maindb` (`gitops/nitrite-staging/data`): `pg_read_all_data`, LOGIN, connection limit 10 (service pool 4 x 2 during a rollout + the 2 retrain ticks), nothing else. Password Secret `quote-maindb-role` (ESO). The service connects through `zinc-maindb-rw` (it follows the primary after a switchover; `-ro`, the second copy, would work too now) |
 
 First rollout (done once; same order as "Add a generated key"): `scripts/tf cluster plan -var
 allow_new_generated_secrets=true` (expect 6 to add: 2 `random_password`, 1 `tls_private_key`, 3
@@ -1018,7 +1026,7 @@ providers, so users see only a different sender path.
 2. **Freeze (a quiet 10 minutes):** announce it; merge nothing else touching `nitrite[-staging]-lithium`;
    pause that app's auto-sync if you want it explicit. Prod only: take a Logto DB backup first,
    `scripts/ss kubectl cnpg backup lithium-maindb -n nitrite --method plugin --plugin-name barman-cloud.cloudnative-pg.io`
-   and wait until that `Backup` shows phase `completed` (`scripts/ss kubectl -n nitrite get backup`) before step 3 (staging has no backups: its data is disposable, so there the connector note below is the only record). Note the current connector: Logto console →
+   and wait until that `Backup` shows phase `completed` (`scripts/ss kubectl -n nitrite get backup`) before step 3 (staging has backups too now, 3 days: take one the same way in `nitrite-staging`). Note the current connector: Logto console →
    Connectors → Email.
 3. **Switch (one reviewed PR):** in that env's Job/overlay keep the mode you run today and change only
    the provider: `EMAIL: ses` → `EMAIL: smtp` (mandatory email stays), `EMAIL: connector` → `EMAIL: connector`

@@ -2,11 +2,9 @@
 # with its own CNPG clusters, Dragonfly caches and generated passwords (every
 # generated Secret is minted fresh in this namespace; nothing is shared).
 # Differences from prod:
-#   - NO backups: staging data is disposable (no ObjectStore, ScheduledBackup or
-#     WAL archiving, and no backup IAM role in terraform).
-#   - ONE Postgres instance (prod has a standby, !A155) and no PDB: staging
-#     downtime is fine, and no PDB holds up a node drain. Both clusters only ask
-#     Karpenter to leave them alone (last patch).
+#   - the SAME setup as prod: two copies of each database, a daily backup, WAL archiving and a PDB. Its own
+#     backup bucket, kept 3 days (prod: 30). Only the numbers differ.
+#   - Not in prod yet (STAGING ONLY): the quote_ro role, max_connections 200, lighter Dragonfly asks.
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 namespace: nitrite-staging
@@ -18,34 +16,16 @@ labels:
   - pairs: { durian.cloud/environment: staging }
     includeSelectors: false
 patches:
+  # Backups like prod, in STAGING's OWN bucket (terraform/cluster/s3.tf staging_backup): the ObjectStores point at it,
+  # keep 3 days. The destination must never be prod's bucket (gitops/environments.test.ts checks both ways).
   - target: { group: barmancloud.cnpg.io, kind: ObjectStore }
     patch: |-
-      $patch: delete
-      apiVersion: barmancloud.cnpg.io/v1
-      kind: ObjectStore
-      metadata: { name: any }
-  - target: { group: postgresql.cnpg.io, kind: ScheduledBackup }
-    patch: |-
-      $patch: delete
-      apiVersion: postgresql.cnpg.io/v1
-      kind: ScheduledBackup
-      metadata: { name: any }
-  - target: { group: postgresql.cnpg.io, kind: Cluster }
-    patch: |-
-      - op: remove
-        path: /spec/plugins
       - op: replace
-        path: /spec/instances
-        value: 1
-      # a switchover needs a standby; with one instance, restart in place
+        path: /spec/configuration/destinationPath
+        value: s3://snatcherseal-nitrite-raichu-staging-backup/cnpg
       - op: replace
-        path: /spec/primaryUpdateMethod
-        value: restart
-      # no PDB: a lone staging primary would hold a draining node for up to 24h
-      # (Auto Mode grace period); staging accepts the restart instead
-      - op: add
-        path: /spec/enablePDB
-        value: false
+        path: /spec/retentionPolicy
+        value: 3d
   # Dragonfly v2.2.1 in staging first (the base, so prod, follows in a prod batch:
   # nitrite-data syncs by itself). It fixes a cache-mode bug (unreachable keys;
   # zinc-maincache uses that mode). It is not faster (measured, docs/CACHE-LATENCY.md).
@@ -85,7 +65,7 @@ patches:
   # made by quote-role.yaml). pg_read_all_data = SELECT on every table, no write
   # anywhere (PG 17: PUBLIC has no CREATE on schema public). CNPG managed roles cannot
   # set role parameters (e.g. default_transaction_read_only), so the grant is the guard.
-  # zinc-maindb runs one instance: the quote app connects through zinc-maindb-rw.
+  # The quote app connects through zinc-maindb-rw (it follows the primary).
   - target: { group: postgresql.cnpg.io, kind: Cluster, name: zinc-maindb }
     patch: |-
       - op: add
@@ -107,8 +87,8 @@ patches:
               inRoles: [pg_read_all_data]
               passwordSecret: { name: quote-maindb-role }
   # Two zinc pods (Npgsql default pool: 100 per pod) and two Logto pods (20 per pool, several pools) can ask for more
-  # than Postgres' default 100 connections in total: 200 for both. NEEDS A RESTART of each staging database (CNPG does
-  # it in place, one instance = a few seconds of "database down"); say so before the sync. Logto's own pool is also cut
+  # than Postgres' default 100 connections in total: 200 for both. A change NEEDS A RESTART of each database (CNPG:
+  # the second copy first, then a switchover = some seconds of "database down"); say so before the sync. Logto's own pool is also cut
   # (DATABASE_POOL_SIZE 10, with the lithium chart v1.9.0).
   - target: { group: postgresql.cnpg.io, kind: Cluster, name: (zinc-maindb|lithium-maindb) }
     patch: |-
@@ -117,13 +97,3 @@ patches:
         value:
           parameters:
             max_connections: "200"
-  # Karpenter must not move zinc's or sign-in's database to save a server: every move
-  # cuts the only instance, also in the middle of a payment test. CNPG puts the
-  # annotation on the running pod without a restart. It holds the pod's whole server.
-  # Not covered: AWS taking the spot server back, a crash. A node update waits
-  # up to 24 h for these pods; to let one go now: delete the pod by hand.
-  - target: { group: postgresql.cnpg.io, kind: Cluster }
-    patch: |-
-      - op: add
-        path: /spec/inheritedMetadata/annotations
-        value: { karpenter.sh/do-not-disrupt: "true" }
