@@ -823,7 +823,7 @@ built with their dependencies CLEAN and listed in `CHECKSUMS` (`scripts/vendor-c
 dependency only when it is MISSING, so a `charts/*.tgz` committed in the service repo is used as it is; tin commits stale ones (26 lines of settings behind at v1.66.0 and
 v1.76.0, e.g. `featureQueueName`, `slotAware`, `walletCheck*`) and could not be changed. Argon is not read by Argo CD. Argo CD starts BEFORE the secrets operator, so the keys do not
 come through ExternalSecrets: `terraform/cluster` makes the 2 ed25519 keys (SSM `/nitrite/raichu/argocd/REPO_KEY*`, SOPS `argocd.repo_key*`), `terraform/platform` reads them and creates
-the Secrets `argocd-repo-nitrite-infra` and `argocd-repo-nitrite-zinc` (label `argocd.argoproj.io/secret-type=repository`). GitHub's host keys are Argo CD's own.
+the Secrets `argocd-key-infra` and `argocd-key-zinc` (label `argocd.argoproj.io/secret-type=repository`). GitHub's host keys are Argo CD's own. (The names are NOT `argocd-repo-*`: Argo CD's own helm install owns Secrets with names like that, and a clash would appear on the way back.)
 
 **Pinning a version moves its chart by itself.** `scripts/set-image-tags [--env ...] tin=<tag> helium=<tag> lithium=<vX.Y.Z>` vendors that chart version (the published package;
 for a build that was never published `VENDOR_TIN_CHECKOUT=<checkout of nitrite.tin>` builds it from the commit), points the env's Application at the new directory and removes every
@@ -832,29 +832,36 @@ for every pin: `scripts/vendor-chart <tin|helium|lithium> <version> --from-git <
 the publish step's appVersion rewrite; proven to render identical to the published chart for all 6 pinned versions: tin 1.66.0/1.76.0, helium 1.22.1/1.29.0, lithium v1.6.0/v1.9.0).
 `scripts/vendor-chart --check` (offline) re-checks every checksum; CI runs the same test.
 
-**The order** (every step is checked before the next; nothing changes the cluster before step 4):
-1. *(Images are not part of this order: they stay on ghcr.io for now.)*
+**The order** (every step is checked before the next; nothing changes the cluster before step 4). The owner decided: **no Team plan, no own server; no tests at GitHub** (a repo is marked "tested here", `private/tested-here`, instead of the green-checks rule); two waves.
+0. **The organisation's switch for deploy keys must be ON** (GitHub: organisation Settings > Member privileges > Deploy keys; `gh api orgs/AtomiCloud` says `deploy_keys_enabled_for_repositories`; today it says **false**).
+   With it off GitHub may refuse NEW deploy keys (and may stop old ones). It is the owner's setting: look first, ask for it before step 3. https://docs.github.com/en/organizations/managing-organization-settings/restricting-deploy-keys-in-your-organization
+1. *(Images are not part of this order: they stay on ghcr.io for now; the pull key for private images has its own section "Private images".)*
 2. `scripts/tf cluster apply -var allow_new_generated_secrets=true`: first plan **4 to add** (2 `tls_private_key`, 2 SSM parameters), 0 change, 0 destroy. Then
    `bun scripts/secrets/writeback.ts` and commit `secrets/derived.sops.yaml` (the 2 new keys).
+2b. **Merge soon after step 2.** Until the branch is merged, a cluster apply from main stops with an error (it would have to delete the 2 protected keys). Nothing breaks meanwhile.
 3. `scripts/tf cluster output -json generated_ssh_public_keys`: register each PUBLIC half as a **READ-ONLY deploy key** (never "allow write") on its own repo:
    `argocd/REPO_KEY` → AtomiCloud/nitrite.infra, `argocd/REPO_KEY_ZINC` → AtomiCloud/nitrite.zinc. (A repo admin does this; the repos are still public.)
-4. `scripts/tf platform apply`: **2 to add** (the 2 Secrets), nothing else. Check in Argo CD, Settings > Repositories: both ssh addresses appear as **Successful**. Stop until both are.
-5. Merge the branch (every address ssh; tin, helium and lithium from the copies). Argo CD re-reads everything: **expected: every Application Synced + Healthy, no pod restarts, and no
+4. Two halves. **(a)** `scripts/tf platform apply -target='kubernetes_secret_v1.argocd_repo'`: **2 to add** (the 2 Secrets `argocd-key-infra`, `argocd-key-zinc`). Check in Argo CD, Settings > Repositories: both ssh addresses appear as **Successful**. Stop until both are.
+   **(b)** then the full `scripts/tf platform apply`: **2 to add AND 2 to change**, 0 destroy: Argo CD's own install changes (the 4 old repository Secrets of its values go; I rendered the chart both ways: nothing else differs, Argo CD does not restart),
+   and the ROOT Application moves to the ssh address (so it must come AFTER the check that both keys work). Anything else in that plan: stop.
+5. **Before the merge, dev:** copy `gitops/charts/aldehyde-lithium` from this branch onto `ets` and push (see step 8). Then merge the branch (every address ssh; tin, helium and lithium from the copies). Argo CD re-reads everything: **expected: every Application Synced + Healthy, no pod restarts, and no
    rendered difference at all** (0 lines for prod, staging, monitoring; helium's labels too: the copies are the published charts). Check: `argocd app list`.
-6. Only now make the repos private on GitHub (infra, zinc, tin, helium, argon, aldehyde.lithium, logto, silicon; Argo CD reads only infra and zinc). Hard-refresh every Application: still
-   Synced (they now work only through the keys). Repositories: two Successful.
-7. CI: the `gitops` job renders every Application and clones only zinc (its prod chart). It uses **the zinc read key as an Actions secret**, not a personal token: add the PRIVATE half of
+6. Only now, **after step 7 (CI) is in place**, make repos private on GitHub, in TWO WAVES (owner: no Team plan, no server, no tests at GitHub): **first** infra, tin, helium, lithium (aldehyde.lithium); **second** zinc and argon.
+   Argo CD reads only infra and zinc; the others are not read by the cluster. **aldehyde.logto is a FORK**: GitHub does not let a fork change its visibility by itself ("You cannot change the visibility of a fork by itself"), so it is NOT in this list;
+   it is its own task (a new private repo). Hard-refresh every Application after each wave: still Synced (they now work only through the keys). Repositories: two Successful.
+7. **Do this BEFORE step 6.** CI: the `gitops` job renders every Application and clones only zinc (its prod chart). It uses **the zinc read key as an Actions secret**, not a personal token: add the PRIVATE half of
    `argocd/REPO_KEY_ZINC` (read it from SSM `/nitrite/raichu/argocd/REPO_KEY_ZINC`) as the secret `ZINC_READ_KEY` of THIS repo, and in the `gitops` job
    before the render add `- uses: webfactory/ssh-agent@v0.9.0` with `ssh-private-key: ${{ secrets.ZINC_READ_KEY }}` (the render then clones `git@github.com:AtomiCloud/nitrite.zinc.git` by ssh as it is, no rewrite).
    **Not created here:** neither the secret nor the workflow line; until they are, the job's zinc clone fails with "a private repo needs an ssh key in an agent". A laptop without that key can use
    `RENDER_GITHUB_TOKEN` / `GH_TOKEN` (read access to zinc) instead.
-8. Dev (branch `ets`): rebase `ets` on main BEFORE step 5 (dev's lithium chart is read from `ets` at `gitops/charts/aldehyde-lithium/v1.6.0`; until then dev's lithium Application shows a ComparisonError,
-   nothing else). Dev uses the same two keys.
+8. Dev (branch `ets`) **cannot be rebased first**: main has `gitops/charts/aldehyde-lithium` only AFTER this branch is merged, and `ets` has no such directory today. So, BEFORE the merge (step 5):
+   put `gitops/charts/aldehyde-lithium` from this branch on `ets` and push; rebase `ets` on main later as usual (a trial merge of `ets` with this branch has no conflict). Without it, after the merge dev's sign-in Application shows an
+   error and dev's zinc and argon may wait behind it; running pods stay, and prod and staging never wait for dev. Dev's Applications use git@ addresses that differ from the old https ones, so they can show red for some minutes until their own addresses change. Dev uses the same two keys.
 9. New cluster (`scripts/up`): after step 2 (cluster) register the 2 public halves (step 3), THEN step 4 (platform). Before the keys are on GitHub the root Application shows a ComparisonError and retries by itself.
 
 **The way back (each step undoes alone):**
 - Repos made private by mistake / anything fails after step 6: make the repo **public again**; Argo CD keeps working (ssh with a key also works on a public repo).
-- Address change (step 5) wrong: revert the merge commit(s). That brings back OCI charts for tin, helium and lithium, so the published packages must still exist: do NOT delete them before step 5 has been stable for a week.
+- Address change (step 5) wrong: revert the merge commit(s). **A revert does not move the ROOT Application back**: only `scripts/tf platform apply` does (root is set by terraform). Harmless while the key works; do the apply when the key is wrong. That brings back OCI charts for tin, helium and lithium, so the published packages must still exist: do NOT delete them before step 5 has been stable for a week.
 - A key is wrong: rotate it (`TF_VAR_rotate_generated_secrets='["argocd/REPO_KEY_ZINC"]'` as in "Add a generated key"; the keys have `prevent_destroy`), swap the deploy key on GitHub, `scripts/tf platform apply`.
 - Nothing in steps 2-4 is destructive: the Secrets and SSM keys can stay unused.
 
