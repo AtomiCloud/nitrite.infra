@@ -392,6 +392,11 @@ function buyerOnStaging(x: { base: any; stg: any; heliumBase: any; helium: any; 
     // the poller's Jobs have their address in that copy, not in this file. Only the name can be checked here
     if (s?.poller?.pollee?.configRef !== 'e2e-helium-config') no.push(`${p}: poller.pollee.configRef is not e2e-helium-config`);
     if ((s?.poller?.engine ?? 'jobs') !== 'jobs' || s?.poller?.pollee?.image !== BUN_POLLER) no.push(`${p}: not the Bun poller`);
+    // the pace of the test days, for the limit we share with BunnyBooker: a Job makes at most 10 looks a second, never more than two Jobs at once, and the trains of one
+    // list are asked one after the other. Measured in a rehearsal with a pretend KTMB: 50 / 55 / 1 made up to 55 calls in one second, 40 is the limit
+    if (!(s?.poller?.fullDelay >= 100)) no.push(`${p}: poller.fullDelay is below 100 ms`);
+    if (!(s?.poller?.minGenerationSeconds >= 65)) no.push(`${p}: poller.minGenerationSeconds is below 65`);
+    if (!(s?.enricher?.delay >= 100)) no.push(`${p}: enricher.delay is below 100 ms`);
     if (s?.buyer?.payEnabled !== false) no.push(`${p}: payEnabled is not false`);
     if (JSON.stringify(all[p].command) !== JSON.stringify(x.base[p]?.command) || all[p].args) no.push(`${p}: another command than in the base file`);
     if (p !== 'cdc' && all[p].enabled !== false && all[p].replicaCount !== 0) no.push(`${p}: replicaCount is not 0`);
@@ -473,7 +478,7 @@ describe('staging tin', () => {
   const PARTS = tinParts(layered(base, v));
   const forTheTest = () => {
     const x = { base: structuredClone(base), stg: structuredClone(v), heliumBase: structuredClone(heliumBase), helium: structuredClone(helium), days: ['2030-03-10'], now: Date.parse('2030-03-10T12:00:00-07:00') };
-    const set = { ktmb: { ...GUARD }, poller: { engine: 'jobs', pollee: { configRef: 'e2e-helium-config', image: BUN_POLLER } } };
+    const set = { ktmb: { ...GUARD }, enricher: { delay: 100 }, poller: { engine: 'jobs', fullDelay: 100, minGenerationSeconds: 65, pollee: { configRef: 'e2e-helium-config', image: BUN_POLLER } } };
     for (const p of PARTS) x.stg[p] = layered(x.stg[p] ?? {}, { appSettings: set, ...(p === 'cdc' ? {} : { replicaCount: 0 }) });
     for (const p of ['buyer', 'terminator', 'recoverer']) x.stg[p].enabled = true;
     x.helium.scheduler = { ...x.helium.scheduler, enabled: false };
@@ -499,6 +504,9 @@ describe('staging tin', () => {
       ['appUrl is not said', (x) => delete x.stg[p].appSettings.ktmb.appUrl, 'ktmb.appUrl is not the guard'],
       ['configRef is staging\'s own', (x) => (x.stg[p].appSettings.poller.pollee.configRef = 'helium-pollee-config'), 'poller.pollee.configRef is not e2e-helium-config'],
       ['the Rust engine', (x) => (x.stg[p].appSettings.poller.engine = 'pollee'), 'not the Bun poller'],
+      ['the short pause of the Rust poller', (x) => (x.stg[p].appSettings.poller.fullDelay = 10), 'poller.fullDelay is below 100 ms'],
+      ['tin\'s own time between two Jobs', (x) => (x.stg[p].appSettings.poller.minGenerationSeconds = 55), 'poller.minGenerationSeconds is below 65'],
+      ['no pause between the trains', (x) => delete x.stg[p].appSettings.enricher.delay, 'enricher.delay is below 100 ms'],
       ['the Rust image', (x) => (x.stg[p].appSettings.poller.pollee.image = 'ghcr.io/atomicloud/nitrite.helium/helium-poller'), 'not the Bun poller'],
       ['payEnabled is true in the base', (x) => (x.base[p].appSettings = layered(x.base[p].appSettings, { buyer: { payEnabled: true } })), 'payEnabled is not false'],
     ];
