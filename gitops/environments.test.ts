@@ -369,7 +369,7 @@ describe('zinc PII config (PR 36): reference key + trusted proxies', () => {
 // Outside these days this check goes red by itself, and it stays red until the test's settings are reverted.
 // What stops money is the guard + the GO file; may-pay is set by hand on the pod. So "payEnabled false" below is NOT what
 // keeps money safe. This check only makes sure that nothing can go to KTMB except through the guard, and only on those days.
-const REAL_TICKET_TEST_DAYS: readonly string[] = [];
+const REAL_TICKET_TEST_DAYS: readonly string[] = ['2026-12-25', '2026-12-26', '2026-12-27'];
 const GUARD = { apiUrl: 'http://e2e-ktmb-guard:8081', appUrl: 'http://e2e-ktmb-guard:8082' };
 const BUN_POLLER = 'ghcr.io/atomicloud/nitrite.helium/nitrite-helium'; // on the test days: one Job of the Rust poller makes more than a thousand calls a second, the guard is made for this one
 const isMap = (x: any) => x !== null && typeof x === 'object' && !Array.isArray(x);
