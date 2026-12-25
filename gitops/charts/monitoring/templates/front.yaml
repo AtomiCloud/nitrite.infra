@@ -103,8 +103,9 @@ metadata:
     alb.ingress.kubernetes.io/listen-ports: '[{"HTTP":80},{"HTTPS":443}]'
     alb.ingress.kubernetes.io/ssl-redirect: "443"
     alb.ingress.kubernetes.io/healthcheck-path: /front-health
-    # LAST in the shared load balancer group (silicon 1100): it must not push the other sites' rules down.
-    alb.ingress.kubernetes.io/group.order: "1200"
+    # Behind all sites of production and staging in the shared load balancer group (they have none = 0), before dev (1000).
+    # Only -1000 to 1000 is allowed: ONE number outside and the controller applies no Ingress change for ANY site any more.
+    alb.ingress.kubernetes.io/group.order: "910"
     # external-dns writes the Cloudflare CNAME (DNS-only). The certificate must be ISSUED before this Ingress exists
     # (terraform acm.tf): a host without one stops the shared load balancer from applying changes for ALL sites.
     external-dns.alpha.kubernetes.io/ttl: "60"

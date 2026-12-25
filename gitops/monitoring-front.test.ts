@@ -28,7 +28,7 @@ describe.skipIf(!hasHelm)('rendered', () => {
     expect(ing.length).toBe(1);
     expect(ing[0].spec.rules.map((r: any) => r.host)).toEqual(['grafana.snatcherseal.com']);
     expect(ing[0].spec.rules[0].http.paths.map((p: any) => [p.path, p.backend.service.name, p.backend.service.port.number])).toEqual([['/', 'grafana-front', 8080]]);
-    expect(ing[0].metadata.annotations['alb.ingress.kubernetes.io/group.order']).toBe('1200');
+    expect(ing[0].metadata.annotations['alb.ingress.kubernetes.io/group.order']).toBe('910'); // allowed: -1000 to 1000, else the whole shared group stops
     const d = all.find((o) => o.kind === 'Deployment' && o.metadata.name === 'grafana-front');
     expect(d.spec.replicas).toBe(1);
     expect(d.spec.template.spec.nodeSelector).toEqual({ 'karpenter.sh/nodepool': 'nitrite-spot' });
