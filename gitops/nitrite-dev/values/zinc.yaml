@@ -51,6 +51,18 @@ appSettings: &appSettings
     # Orders for REAL tickets (docs/DEV.md), ON since 25 Dec 2026. RM per ticket / per day / in all. Who may order: env, from the Secret ets-buyers.
     Buying: { Enabled: false, MaxFare: 140, MaxPerDay: 150, MaxTotal: 150 }
   # No collector: stdout only (the env pins in the ExternalSecret switch OTLP off for real).
+  # Bookings as on staging (several times, at most 3; several trips; a party on one train). Without demo payments nobody can finish one here yet.
+  Booking:
+    SlotAwareBuyerConfirmed: true # needs Booking:PassportKeySecret (secrets/zinc)
+    MultiSlotEnabled: true
+    MultiSlotPayNowEnabled: true
+    MultiSlotPriorityEnabled: true
+    PartyTogetherEnabled: true
+    MultiTripSubmitEnabled: true
+    MaxLinesPerSubmit: 10
+    MaxSlotsPerLine: 3
+    MaxOpenMultiSlotBookings: 3
+  Blocks: { PassportBlocksEnabled: true }
   Logs:
     Exporter:
       Console: { Enabled: false }
@@ -100,7 +112,7 @@ api:
   appSettings: *appSettings
   image:
     repository: ghcr.io/atomicloud/nitrite.zinc/api
-    tag: d51e9d-ets # branch ets of zinc; the daily push sets it
+    tag: 1.128.2 # a normal release of zinc (the same code as staging); an image <sha6>-ets of the branch ets works too
   configChecksum: { enabled: true }
   securityContext: *securityContext
   podSecurityContext: *podSecurityContext
@@ -131,7 +143,7 @@ migration:
     App: { Landscape: pichu, Mode: Migration }
   image:
     repository: ghcr.io/atomicloud/nitrite.zinc/migrate
-    tag: d51e9d-ets # branch ets of zinc; the daily push sets it
+    tag: 1.128.2 # a normal release of zinc (the same code as staging); an image <sha6>-ets of the branch ets works too
   securityContext:
     <<: *securityContext
     readOnlyRootFilesystem: false
