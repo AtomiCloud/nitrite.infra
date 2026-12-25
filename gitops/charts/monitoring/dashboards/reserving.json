@@ -9,7 +9,7 @@
  "editable": false,
  "graphTooltip": 1,
  "refresh": "1m",
- "timezone": "browser",
+ "timezone": "America/Los_Angeles",
  "time": {
   "from": "now-24h",
   "to": "now"
@@ -608,7 +608,7 @@
   },
   {
    "id": 8,
-   "type": "bargauge",
+   "type": "table",
    "title": "Why a try failed",
    "description": "Last 24 hours. \"KTMB refused\" is every answer of KTMB that is not one of the others.",
    "gridPos": {
@@ -631,7 +631,8 @@
      "expr": "sum(increase(snatcherseal_seats_not_held_total{namespace=\"$namespace\"}[24h])) by (why)",
      "legendFormat": "{{why}}",
      "instant": true,
-     "range": false
+     "range": false,
+     "format": "table"
     }
    ],
    "fieldConfig": {
@@ -661,92 +662,103 @@
         }
        }
       }
-     ]
+     ],
+     "custom": {
+      "align": "left",
+      "filterable": false
+     }
     },
     "overrides": [
      {
       "matcher": {
        "id": "byName",
-       "options": "taken"
+       "options": "Value"
       },
       "properties": [
        {
-        "id": "displayName",
-        "value": "others were faster"
+        "id": "custom.cellOptions",
+        "value": {
+         "type": "gauge",
+         "mode": "basic",
+         "valueDisplayMode": "text"
+        }
        }
       ]
      },
      {
       "matcher": {
        "id": "byName",
-       "options": "refused"
+       "options": "why"
       },
       "properties": [
        {
-        "id": "displayName",
-        "value": "KTMB refused"
-       }
-      ]
-     },
-     {
-      "matcher": {
-       "id": "byName",
-       "options": "too_many_calls"
-      },
-      "properties": [
+        "id": "unit",
+        "value": "string"
+       },
        {
-        "id": "displayName",
-        "value": "too many calls"
-       }
-      ]
-     },
-     {
-      "matcher": {
-       "id": "byName",
-       "options": "ktmb_down"
-      },
-      "properties": [
+        "id": "color",
+        "value": {
+         "mode": "fixed",
+         "fixedColor": "text"
+        }
+       },
        {
-        "id": "displayName",
-        "value": "KTMB is down"
-       }
-      ]
-     },
-     {
-      "matcher": {
-       "id": "byName",
-       "options": "network"
-      },
-      "properties": [
+        "id": "custom.width",
+        "value": 210
+       },
        {
-        "id": "displayName",
-        "value": "network"
+        "id": "mappings",
+        "value": [
+         {
+          "type": "value",
+          "options": {
+           "taken": {
+            "text": "others were faster",
+            "index": 0
+           },
+           "refused": {
+            "text": "KTMB refused",
+            "index": 1
+           },
+           "too_many_calls": {
+            "text": "too many calls",
+            "index": 2
+           },
+           "ktmb_down": {
+            "text": "KTMB is down",
+            "index": 3
+           },
+           "network": {
+            "text": "network",
+            "index": 4
+           }
+          }
+         }
+        ]
        }
       ]
      }
     ]
    },
    "options": {
-    "text": {
-     "titleSize": 13,
-     "valueSize": 14
-    },
-    "orientation": "horizontal",
-    "sizing": "manual",
-    "displayMode": "basic",
-    "showUnfilled": false,
-    "valueMode": "text",
-    "namePlacement": "left",
-    "minVizHeight": 14,
-    "maxVizHeight": 24,
-    "reduceOptions": {
-     "calcs": [
-      "lastNotNull"
-     ],
-     "fields": "",
-     "values": false
+    "showHeader": false,
+    "cellHeight": "sm"
+   },
+   "transformations": [
+    {
+     "id": "organize",
+     "options": {
+      "excludeByName": {
+       "Time": true
+      },
+      "indexByName": {
+       "why": 0,
+       "Value": 1
+      },
+      "renameByName": {}
+     }
     }
-   }
+   ]
   },
   {
    "id": 9,
@@ -921,7 +933,7 @@
     "x": 0,
     "y": 24,
     "w": 12,
-    "h": 8
+    "h": 9
    },
    "datasource": {
     "type": "prometheus",
@@ -985,14 +997,14 @@
   },
   {
    "id": 12,
-   "type": "bargauge",
+   "type": "table",
    "title": "How purchases ended",
    "description": "Last 24 hours.",
    "gridPos": {
     "x": 12,
     "y": 24,
     "w": 12,
-    "h": 8
+    "h": 9
    },
    "datasource": {
     "type": "prometheus",
@@ -1008,7 +1020,8 @@
      "expr": "sum(increase(snatcherseal_buy_result_total{namespace=\"$namespace\"}[24h])) by (result)",
      "legendFormat": "{{result}}",
      "instant": true,
-     "range": false
+     "range": false,
+     "format": "table"
     }
    ],
    "fieldConfig": {
@@ -1038,128 +1051,115 @@
         }
        }
       }
-     ]
+     ],
+     "custom": {
+      "align": "left",
+      "filterable": false
+     }
     },
     "overrides": [
      {
       "matcher": {
        "id": "byName",
-       "options": "bought"
+       "options": "Value"
       },
       "properties": [
        {
-        "id": "displayName",
-        "value": "bought"
+        "id": "custom.cellOptions",
+        "value": {
+         "type": "gauge",
+         "mode": "basic",
+         "valueDisplayMode": "text"
+        }
        }
       ]
      },
      {
       "matcher": {
        "id": "byName",
-       "options": "sent_back"
+       "options": "result"
       },
       "properties": [
        {
-        "id": "displayName",
-        "value": "sent back to waiting"
-       }
-      ]
-     },
-     {
-      "matcher": {
-       "id": "byName",
-       "options": "duplicate_passenger"
-      },
-      "properties": [
+        "id": "unit",
+        "value": "string"
+       },
        {
-        "id": "displayName",
-        "value": "already has this ticket"
-       }
-      ]
-     },
-     {
-      "matcher": {
-       "id": "byName",
-       "options": "ticket_missing"
-      },
-      "properties": [
+        "id": "color",
+        "value": {
+         "mode": "fixed",
+         "fixedColor": "text"
+        }
+       },
        {
-        "id": "displayName",
-        "value": "paid, no ticket file"
-       }
-      ]
-     },
-     {
-      "matcher": {
-       "id": "byName",
-       "options": "failed_before_payment"
-      },
-      "properties": [
+        "id": "custom.width",
+        "value": 210
+       },
        {
-        "id": "displayName",
-        "value": "failed before paying"
-       }
-      ]
-     },
-     {
-      "matcher": {
-       "id": "byName",
-       "options": "payment_unclear"
-      },
-      "properties": [
-       {
-        "id": "displayName",
-        "value": "payment unclear"
-       }
-      ]
-     },
-     {
-      "matcher": {
-       "id": "byName",
-       "options": "not_reported"
-      },
-      "properties": [
-       {
-        "id": "displayName",
-        "value": "bought, not reported"
-       }
-      ]
-     },
-     {
-      "matcher": {
-       "id": "byName",
-       "options": "failed"
-      },
-      "properties": [
-       {
-        "id": "displayName",
-        "value": "failed"
+        "id": "mappings",
+        "value": [
+         {
+          "type": "value",
+          "options": {
+           "bought": {
+            "text": "bought",
+            "index": 0
+           },
+           "sent_back": {
+            "text": "sent back to waiting",
+            "index": 1
+           },
+           "duplicate_passenger": {
+            "text": "already has this ticket",
+            "index": 2
+           },
+           "ticket_missing": {
+            "text": "paid, no ticket file",
+            "index": 3
+           },
+           "failed_before_payment": {
+            "text": "failed before paying",
+            "index": 4
+           },
+           "payment_unclear": {
+            "text": "payment unclear",
+            "index": 5
+           },
+           "not_reported": {
+            "text": "bought, not reported",
+            "index": 6
+           },
+           "failed": {
+            "text": "failed",
+            "index": 7
+           }
+          }
+         }
+        ]
        }
       ]
      }
     ]
    },
    "options": {
-    "text": {
-     "titleSize": 13,
-     "valueSize": 14
-    },
-    "orientation": "horizontal",
-    "sizing": "manual",
-    "displayMode": "basic",
-    "showUnfilled": false,
-    "valueMode": "text",
-    "namePlacement": "left",
-    "minVizHeight": 14,
-    "maxVizHeight": 24,
-    "reduceOptions": {
-     "calcs": [
-      "lastNotNull"
-     ],
-     "fields": "",
-     "values": false
+    "showHeader": false,
+    "cellHeight": "sm"
+   },
+   "transformations": [
+    {
+     "id": "organize",
+     "options": {
+      "excludeByName": {
+       "Time": true
+      },
+      "indexByName": {
+       "result": 0,
+       "Value": 1
+      },
+      "renameByName": {}
+     }
     }
-   }
+   ]
   },
   {
    "id": 13,
@@ -1168,7 +1168,7 @@
    "description": "Length of each queue. A line that stays high means its worker is behind or switched off.",
    "gridPos": {
     "x": 0,
-    "y": 32,
+    "y": 33,
     "w": 24,
     "h": 11
    },

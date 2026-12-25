@@ -9,7 +9,7 @@
  "editable": false,
  "graphTooltip": 1,
  "refresh": "1m",
- "timezone": "browser",
+ "timezone": "America/Los_Angeles",
  "time": {
   "from": "now-24h",
   "to": "now"

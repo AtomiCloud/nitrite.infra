@@ -7,6 +7,8 @@ export interface Sample { name: string; labels: Labels; at: (hoursAgo: number) =
 const STATUS = ['pending', 'buying', 'completed', 'cancelled', 'refunded', 'terminated', 'recovering', 'duplicate', 'manual_intervention', 'awaiting_payment', 'payment_needed', 'payment_expired'];
 const KIND = ['booking_manual', 'booking_buying_stuck', 'booking_recovering_overdue', 'ktmb_payment_unclear', 'ticket_file_missing', 'termination_unconfirmed', 'payment_recovery', 'card_charge_unknown', 'card_refund_failed', 'card_refund_unknown_owner', 'card_hold_problem', 'paynow_order_manual', 'paynow_refund_manual', 'withdrawal_manual', 'group_blocked'];
 const day = (n: number) => new Date(Date.now() + 8 * 3600_000 + n * 86_400_000).toISOString().slice(0, 10);
+/** as KTMB writes a date: 27-12-2026 */
+const ktmbDay = (n: number) => day(n).split('-').reverse().join('-');
 
 export function samples(namespace: string): Sample[] {
   const out: Sample[] = [];
@@ -21,7 +23,7 @@ export function samples(namespace: string): Sample[] {
     c(`${name}_bucket`, perHour, { le: '+Inf' });
   };
   // files/alloy/counters.alloy
-  for (let i = 0; i < 14; i++) { c('polls_total', 90_000 / (i + 1), { date: day(i) }); s('dates_watched', 1, { date: day(i) }); }
+  for (let i = 0; i < 14; i++) { c('polls_total', 90_000 / (i + 1), { date: ktmbDay(i) }); s('dates_watched', 1, { date: ktmbDay(i) }); }
   c('polls_failed_total', 900);
   for (const [status, n] of [['429', 0.2], ['403', 1.4]] as const) c('ktmb_refused_total', n, { status });
   c('new_days_found_total', 0.1);
@@ -70,6 +72,7 @@ export function samples(namespace: string): Sample[] {
   const waits = (kind: string) => (h: number) => (namespace === 'nitrite-staging' && h < 7 && ['booking_manual', 'booking_buying_stuck', 'paynow_refund_manual', 'group_blocked'].includes(kind) ? 1 : 0);
   STATUS.forEach((status, i) => s('bookings', (h) => (status === 'manual_intervention' ? waits('booking_manual')(h) : Math.round([wave(h, 38), 2, 1210, 85, 140, 12, 1, 6, 0, 3, 2, 1][i]!)), { status }));
   c('tickets_bought_total', 4.4);
+  s('tickets_last_24_hours', 105); s('tickets_last_7_days', 740);
   s('bookings_boosted', 7, { state: 'waiting' }); s('bookings_boosted', 96, { state: 'ever' });
   for (let i = 0; i < 9; i++) for (const direction of ['JToW', 'WToJ']) if ((i + direction.length) % 3) s('queue_bookings', Math.round((9 - i) / 2), { date: day(i), direction });
   s('queue_oldest_seconds', (h) => 90_000 - h * 3600);

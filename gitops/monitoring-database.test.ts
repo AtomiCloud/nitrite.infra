@@ -44,7 +44,7 @@ const NEEDS = [
 const NAMES: Record<string, string[]> = {
   database_read_seconds: [],
   bookings: ['status'], queue_oldest_seconds: [], bookings_buying_stuck: [], bookings_buying_oldest_seconds: [], bookings_boosted: ['state'],
-  tickets_bought_total: [], success_counted: [], success_bought: [], queue_bookings: ['date', 'direction'], together_groups: ['result'],
+  tickets_bought_total: [], tickets_last_24_hours: [], tickets_last_7_days: [], success_counted: [], success_bought: [], queue_bookings: ['date', 'direction'], together_groups: ['result'],
   needs_person: ['kind'],
   guaranteed_groups: ['status'], guarantee_stopped: [], guarantee_loss_sgd: [], guarantee_reserve_sgd: [],
   paynow_orders_waiting: [], paynow_orders_overdue: [], money_in_sgd_total: ['via'], money_out_sgd_total: ['via'], refunds_waiting: ['via'],
@@ -434,7 +434,7 @@ describe.skipIf(!haveTools)('every query on made-up rows', () => {
       expect(val(metrics, 'money_out_sgd_total', { via })).toBe(0);
       expect(val(metrics, 'refunds_waiting', { via })).toBe(0);
     }
-    for (const name of ['tickets_bought_total', 'success_counted', 'success_bought', 'queue_oldest_seconds', 'bookings_buying_stuck', 'bookings_buying_oldest_seconds', 'card_held_sgd', 'guarantee_loss_sgd', 'guarantee_reserve_sgd', 'paynow_orders_waiting', 'paynow_orders_overdue']) expect(val(metrics, name)).toBe(0);
+    for (const name of ['tickets_bought_total', 'tickets_last_24_hours', 'tickets_last_7_days', 'success_counted', 'success_bought', 'queue_oldest_seconds', 'bookings_buying_stuck', 'bookings_buying_oldest_seconds', 'card_held_sgd', 'guarantee_loss_sgd', 'guarantee_reserve_sgd', 'paynow_orders_waiting', 'paynow_orders_overdue']) expect(val(metrics, name)).toBe(0);
     expect(val(metrics, 'bookings_boosted', { state: 'waiting' })).toBe(0);
     expect(val(metrics, 'bookings_boosted', { state: 'ever' })).toBe(0);
     // empty queue = no series; no settings row = no series: "missing", never a 0 that looks like an answer
@@ -498,15 +498,18 @@ describe.skipIf(!haveTools)('every query on made-up rows', () => {
       booking({ Status: 5, ...TK }),
       booking({ Status: 2 }), // no TicketCompletedAt: not counted as a ticket
     ];
+    rows.push(booking({ Status: 2, TicketCompletedAt: ago('3 hours') }), booking({ Status: 2, TicketCompletedAt: ago('30 hours') }), booking({ Status: 5, TicketCompletedAt: ago('8 days') }));
     owner('queue', rows.join('\n'));
     const { metrics, failed } = read('queue');
     expect(failed).toEqual({});
     expect(val(metrics, 'bookings', { status: 'pending' })).toBe(7);
     expect(val(metrics, 'bookings', { status: 'buying' })).toBe(3);
-    expect(val(metrics, 'bookings', { status: 'completed' })).toBe(2);
-    expect(val(metrics, 'bookings', { status: 'terminated' })).toBe(1);
+    expect(val(metrics, 'bookings', { status: 'completed' })).toBe(4);
+    expect(val(metrics, 'bookings', { status: 'terminated' })).toBe(2);
     expect(val(metrics, 'bookings', { status: 'cancelled' })).toBe(0);
-    expect(val(metrics, 'tickets_bought_total')).toBe(3); // also the old row without TicketCompletedAt (same rule as the success rate)
+    expect(val(metrics, 'tickets_last_24_hours')).toBe(1);
+    expect(val(metrics, 'tickets_last_7_days')).toBe(4); // two of 4 days ago; the one of 8 days ago is out
+    expect(val(metrics, 'tickets_bought_total')).toBe(6); // also the old row without TicketCompletedAt (same rule as the success rate)
     expect(val(metrics, 'bookings_boosted', { state: 'waiting' })).toBe(2);
     expect(val(metrics, 'bookings_boosted', { state: 'ever' })).toBe(3);
     const q = metrics.queue_bookings!.map((r) => `${r.labels.date}|${r.labels.direction}|${r.value}`).sort();

@@ -9,7 +9,7 @@
  "editable": false,
  "graphTooltip": 1,
  "refresh": "1m",
- "timezone": "browser",
+ "timezone": "America/Los_Angeles",
  "time": {
   "from": "now-24h",
   "to": "now"
@@ -457,14 +457,14 @@
   },
   {
    "id": 6,
-   "type": "bargauge",
+   "type": "table",
    "title": "What waits, by kind",
    "description": "One line for each kind. A kind that is not listed is not known to this version of zinc-api: that is not the same as 0.",
    "gridPos": {
     "x": 0,
     "y": 8,
     "w": 12,
-    "h": 14
+    "h": 16
    },
    "datasource": {
     "type": "prometheus",
@@ -480,7 +480,8 @@
      "expr": "sum(snatcherseal_needs_person{namespace=\"$namespace\"}) by (kind)",
      "legendFormat": "{{kind}}",
      "instant": true,
-     "range": false
+     "range": false,
+     "format": "table"
     }
    ],
    "fieldConfig": {
@@ -513,212 +514,143 @@
         }
        }
       }
-     ]
+     ],
+     "custom": {
+      "align": "left",
+      "filterable": false
+     }
     },
     "overrides": [
      {
       "matcher": {
        "id": "byName",
-       "options": "booking_manual"
+       "options": "Value"
       },
       "properties": [
        {
-        "id": "displayName",
-        "value": "booking by hand"
+        "id": "custom.cellOptions",
+        "value": {
+         "type": "gauge",
+         "mode": "basic",
+         "valueDisplayMode": "text"
+        }
        }
       ]
      },
      {
       "matcher": {
        "id": "byName",
-       "options": "booking_buying_stuck"
+       "options": "kind"
       },
       "properties": [
        {
-        "id": "displayName",
-        "value": "stuck in buying"
-       }
-      ]
-     },
-     {
-      "matcher": {
-       "id": "byName",
-       "options": "booking_recovering_overdue"
-      },
-      "properties": [
+        "id": "unit",
+        "value": "string"
+       },
        {
-        "id": "displayName",
-        "value": "check takes too long"
-       }
-      ]
-     },
-     {
-      "matcher": {
-       "id": "byName",
-       "options": "ktmb_payment_unclear"
-      },
-      "properties": [
+        "id": "color",
+        "value": {
+         "mode": "fixed",
+         "fixedColor": "text"
+        }
+       },
        {
-        "id": "displayName",
-        "value": "KTMB payment unclear"
-       }
-      ]
-     },
-     {
-      "matcher": {
-       "id": "byName",
-       "options": "ticket_file_missing"
-      },
-      "properties": [
+        "id": "custom.width",
+        "value": 210
+       },
        {
-        "id": "displayName",
-        "value": "ticket file missing"
-       }
-      ]
-     },
-     {
-      "matcher": {
-       "id": "byName",
-       "options": "termination_unconfirmed"
-      },
-      "properties": [
-       {
-        "id": "displayName",
-        "value": "give-back not confirmed"
-       }
-      ]
-     },
-     {
-      "matcher": {
-       "id": "byName",
-       "options": "payment_recovery"
-      },
-      "properties": [
-       {
-        "id": "displayName",
-        "value": "payment to be recovered"
-       }
-      ]
-     },
-     {
-      "matcher": {
-       "id": "byName",
-       "options": "card_charge_unknown"
-      },
-      "properties": [
-       {
-        "id": "displayName",
-        "value": "card charge unclear"
-       }
-      ]
-     },
-     {
-      "matcher": {
-       "id": "byName",
-       "options": "card_refund_failed"
-      },
-      "properties": [
-       {
-        "id": "displayName",
-        "value": "card refund failed"
-       }
-      ]
-     },
-     {
-      "matcher": {
-       "id": "byName",
-       "options": "card_refund_unknown_owner"
-      },
-      "properties": [
-       {
-        "id": "displayName",
-        "value": "card refund, no owner"
-       }
-      ]
-     },
-     {
-      "matcher": {
-       "id": "byName",
-       "options": "card_hold_problem"
-      },
-      "properties": [
-       {
-        "id": "displayName",
-        "value": "card hold problem"
-       }
-      ]
-     },
-     {
-      "matcher": {
-       "id": "byName",
-       "options": "paynow_order_manual"
-      },
-      "properties": [
-       {
-        "id": "displayName",
-        "value": "PayNow, wrong amount"
-       }
-      ]
-     },
-     {
-      "matcher": {
-       "id": "byName",
-       "options": "paynow_refund_manual"
-      },
-      "properties": [
-       {
-        "id": "displayName",
-        "value": "PayNow refund by hand"
-       }
-      ]
-     },
-     {
-      "matcher": {
-       "id": "byName",
-       "options": "withdrawal_manual"
-      },
-      "properties": [
-       {
-        "id": "displayName",
-        "value": "withdrawal by hand"
-       }
-      ]
-     },
-     {
-      "matcher": {
-       "id": "byName",
-       "options": "group_blocked"
-      },
-      "properties": [
-       {
-        "id": "displayName",
-        "value": "group needs a decision"
+        "id": "mappings",
+        "value": [
+         {
+          "type": "value",
+          "options": {
+           "booking_manual": {
+            "text": "booking by hand",
+            "index": 0
+           },
+           "booking_buying_stuck": {
+            "text": "stuck in buying",
+            "index": 1
+           },
+           "booking_recovering_overdue": {
+            "text": "check takes too long",
+            "index": 2
+           },
+           "ktmb_payment_unclear": {
+            "text": "KTMB payment unclear",
+            "index": 3
+           },
+           "ticket_file_missing": {
+            "text": "ticket file missing",
+            "index": 4
+           },
+           "termination_unconfirmed": {
+            "text": "give-back not confirmed",
+            "index": 5
+           },
+           "payment_recovery": {
+            "text": "payment to be recovered",
+            "index": 6
+           },
+           "card_charge_unknown": {
+            "text": "card charge unclear",
+            "index": 7
+           },
+           "card_refund_failed": {
+            "text": "card refund failed",
+            "index": 8
+           },
+           "card_refund_unknown_owner": {
+            "text": "card refund, no owner",
+            "index": 9
+           },
+           "card_hold_problem": {
+            "text": "card hold problem",
+            "index": 10
+           },
+           "paynow_order_manual": {
+            "text": "PayNow, wrong amount",
+            "index": 11
+           },
+           "paynow_refund_manual": {
+            "text": "PayNow refund by hand",
+            "index": 12
+           },
+           "withdrawal_manual": {
+            "text": "withdrawal by hand",
+            "index": 13
+           },
+           "group_blocked": {
+            "text": "group needs a decision",
+            "index": 14
+           }
+          }
+         }
+        ]
        }
       ]
      }
     ]
    },
    "options": {
-    "text": {
-     "titleSize": 13,
-     "valueSize": 14
-    },
-    "orientation": "horizontal",
-    "sizing": "manual",
-    "displayMode": "basic",
-    "showUnfilled": false,
-    "valueMode": "text",
-    "namePlacement": "left",
-    "minVizHeight": 14,
-    "maxVizHeight": 24,
-    "reduceOptions": {
-     "calcs": [
-      "lastNotNull"
-     ],
-     "fields": "",
-     "values": false
+    "showHeader": false,
+    "cellHeight": "sm"
+   },
+   "transformations": [
+    {
+     "id": "organize",
+     "options": {
+      "excludeByName": {
+       "Time": true
+      },
+      "indexByName": {
+       "kind": 0,
+       "Value": 1
+      },
+      "renameByName": {}
+     }
     }
-   }
+   ]
   },
   {
    "id": 7,
@@ -729,7 +661,7 @@
     "x": 12,
     "y": 8,
     "w": 12,
-    "h": 14
+    "h": 16
    },
    "options": {
     "viewMode": "list",
@@ -758,7 +690,7 @@
    "description": "Only kinds that were not 0.",
    "gridPos": {
     "x": 0,
-    "y": 22,
+    "y": 24,
     "w": 24,
     "h": 8
    },

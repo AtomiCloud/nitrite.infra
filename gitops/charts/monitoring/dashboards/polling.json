@@ -9,7 +9,7 @@
  "editable": false,
  "graphTooltip": 1,
  "refresh": "1m",
- "timezone": "browser",
+ "timezone": "America/Los_Angeles",
  "time": {
   "from": "now-24h",
   "to": "now"
@@ -606,8 +606,8 @@
       "type": "prometheus",
       "uid": "numbers"
      },
-     "expr": "limitk(10, sort_by_label(sum(rate(snatcherseal_polls_total{namespace=\"$namespace\"}[6m])) by (date), \"date\"))",
-     "legendFormat": "{{date}}",
+     "expr": "sort_by_label(sum(label_replace(label_replace(sum(rate(snatcherseal_polls_total{namespace=\"$namespace\"}[6m])) by (date) > 0, \"day\", \"$3-$2-$1\", \"date\", \"([0-9]+)-([0-9]+)-([0-9]+)\"), \"n\", \"$3$2$1\", \"date\", \"([0-9]+)-([0-9]+)-([0-9]+)\") and on (date) bottomk(10, label_value(label_replace(label_replace(sum(rate(snatcherseal_polls_total{namespace=\"$namespace\"}[6m])) by (date) > 0, \"day\", \"$3-$2-$1\", \"date\", \"([0-9]+)-([0-9]+)-([0-9]+)\"), \"n\", \"$3$2$1\", \"date\", \"([0-9]+)-([0-9]+)-([0-9]+)\"), \"n\"))) by (day), \"day\")",
+     "legendFormat": "{{day}}",
      "instant": false,
      "range": true
     }

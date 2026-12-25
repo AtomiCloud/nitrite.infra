@@ -162,6 +162,12 @@ const STAGING: Record<string, string[]> = {
     '      POST api/v{version:apiVersion}/Payment/webhook 200 12ms',
     '      POST api/v{version:apiVersion}/Payment/webhook 401 2ms',
     "      Could not record Airwallex refund progress 'x' for Withdrawal 'y' (refund 'z'); acknowledging anyway",
+    'fail: App.Payments.Worker[0]',
+    '      reason01 the bank refused; Cookie: SECRET01',
+    '      System.Exception: reason02 for lines@example.com',
+    '         at App.Payments.Worker.Run() in /src/reason03.cs:line 12',
+    'warn: App.Other[0]',
+    '      reason04',
   ],
 };
 const PRODUCTION: Record<string, string[]> = { tin: [tin('Successfully booked', { ...train, call: 1 })] };
@@ -263,7 +269,7 @@ beforeAll(async () => {
     counted = Object.fromEntries(
       [...page.matchAll(/^snatcherseal_(\w+)\{([^}]*)\} (\S+)$/gm)].map((m) => [`${m[1]}{${m[2]!.split(',').filter((l) => !l.startsWith('component_')).join(',')}}`, Number(m[3])]),
     );
-    if (keep.every((k) => stored.includes(k)) && Object.keys(COUNTED).every((k) => k in counted)) break;
+    if (stored.includes('reason04') && keep.every((k) => stored.includes(k)) && Object.keys(COUNTED).every((k) => k in counted)) break;
   }
 }, 120_000);
 
@@ -292,6 +298,14 @@ describe.skipIf(!run)('real Alloy, rendered rules', () => {
       expect(() => JSON.parse(line)).not.toThrow();
     }
     expect(stored).not.toContain('NO1');
+  });
+
+  test('zinc writes one message in several lines: one entry, with its reason and its level, and every line is cleaned', () => {
+    const entry = stored.split('\n').filter((l) => l.includes('fail: App.Payments.Worker[0]'));
+    expect(entry.length).toBe(1);
+    for (const word of ['reason01', 'reason02', 'reason03']) expect(entry[0]).toContain(word);
+    for (const word of ['SECRET01', 'lines@example.com', 'reason04', 'App.Request']) expect(entry[0]).not.toContain(word);
+    expect(entry[0]).toMatch(/structured_metadata=.*level.*error/);
   });
 
   test('a stored line has the labels namespace, service, module; the pod is a field, not a label', () => {

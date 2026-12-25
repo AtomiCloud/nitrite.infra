@@ -149,6 +149,30 @@ loki.process "redact" {
 loki.process "store" {
 	forward_to = [loki.write.store.receiver]
 
+	// zinc-api writes one message in several lines: "fail: <where>[0]", then the reason, then the stack. They become one
+	// entry, AFTER the rules above have cleaned every single line (their `$` means the end of a line)
+	stage.match {
+		selector = "{service=\"zinc\"}"
+
+		stage.multiline {
+			firstline     = "^(?:trce|dbug|info|warn|fail|crit): "
+			max_wait_time = "3s"
+		}
+
+		stage.regex {
+			expression = "^(?P<kind>trce|dbug|info|warn|fail|crit): "
+		}
+
+		stage.template {
+			source   = "level"
+			template = `{{ if eq .kind "fail" }}error{{ else if eq .kind "crit" }}fatal{{ else if eq .kind "warn" }}warn{{ else if .kind }}info{{ end }}`
+		}
+
+		stage.structured_metadata {
+			values = {level = ""}
+		}
+	}
+
 	// One part that goes wild cannot fill the disk, and does not take the place of another one. The counters still see
 	// every line; what is dropped is counted (loki_process_dropped_lines_by_label_total).
 	stage.template {
