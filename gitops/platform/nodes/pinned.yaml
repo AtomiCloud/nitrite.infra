@@ -50,7 +50,6 @@ metadata:
     durian.cloud/landscape: raichu
     durian.cloud/cluster: raichu-emerald
 spec:
-  weight: 10 # filled first, before own-address.yaml (temporary, goes with that file)
   template:
     metadata:
       labels:
