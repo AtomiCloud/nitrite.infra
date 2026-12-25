@@ -1,0 +1,23 @@
+# STAGING: the reserver in Rust beside tin-reserver. OFF: 0 pods.
+#
+# To let it call KTMB, in this order (RUNBOOK "Two reservers"):
+#   1. tin-reserver must read the key: tin values reserver.engineKey "reserver:engine" (it is there)
+#   2. enabled: true here; it starts, takes the accounts and only watches
+#   3. on STATE: SET reserver:engine off, every tin-reserver pod must log it, then SET reserver:engine rust. Stop: SET reserver:engine off
+enabled: false
+image:
+  tag: v1.32.0 # a helium release; v1.31.1 and older have no reserver
+ktmbUrl: "" # which KTMB it calls. The chart refuses `enabled` without it
+# loginKeys in the order of tin: ktmb.loginKey, then ktmb.moreAccounts (a Secret: RUNBOOK "Two reservers" compares them).
+# The place in the list decides where a login is read: the first one uses the plain keys ktmb:userData and ktmb:store.
+# In another order a pod holds the lease of one account and calls with the login of another. So add at the end only, never
+# change the order, and never start a second rollout before the first one is through. No mail, no password.
+accounts:
+  - { loginKey: login-session, number: "1" }
+# This reserver works only with stopAfterWin, with one account and one pod too, and that needs buyer.reportHolds: true in
+# values/tin.yaml. false only in a test whose ktmbUrl is not the real KTMB. More pods: maxPods, at most the number of accounts.
+several:
+  stopAfterWin: true
+  maxPods: 1
+settings:
+  ATOMI_RESERVER__STOP_ON_BLOCK: "false" # on only in tests, races and first tries somebody watches, until the owner says yes

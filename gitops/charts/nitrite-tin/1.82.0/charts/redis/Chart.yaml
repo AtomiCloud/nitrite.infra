@@ -12,7 +12,7 @@ annotations:
       name: redis
   licenses: Apache-2.0
 apiVersion: v2
-appVersion: a3481d-v1-81-0
+appVersion: b30c7f-main
 dependencies:
 - name: common
   repository: oci://registry-1.docker.io/bitnamicharts

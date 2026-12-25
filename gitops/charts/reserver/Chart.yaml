@@ -1,0 +1,8 @@
+apiVersion: v2
+name: nitrite-reserver
+description: >-
+  The reserver in Rust (nitrite.helium, poller/reserver): sees a free seat, holds it at KTMB, hands it to tin-buyer.
+  STAGING ONLY for now (gitops/clusters/raichu-emerald/staging/apps.yaml). One release per line (the Shuttle; ETS later).
+type: application
+version: 0.1.0
+appVersion: "0.0.0"

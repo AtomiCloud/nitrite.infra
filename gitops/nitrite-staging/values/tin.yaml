@@ -15,7 +15,7 @@
 ktmbLoginReplicas: &ktmbLogin 0
 
 image: &image
-  tag: 1.81.0 # image-tag:tin (scripts/set-image-tags --env staging)
+  tag: 1.82.0 # image-tag:tin (scripts/set-image-tags --env staging)
 
 appSettings: &appSettings
   auth:
@@ -46,6 +46,9 @@ appSettings: &appSettings
     callsAtOnce: 3
     callPauseMs: 250
     callSeconds: 10
+    # Which reserver calls KTMB: STATE reserver:engine = off (nobody), go or no key (tin-reserver), rust (helium-reserver).
+    # Set the key to off BEFORE the sync that brings this, RUNBOOK "Two reservers".
+    engineKey: reserver:engine
   poller:
     # Owner, 2026-12-24: poller -> pollee, and the pollee is helium's Rust poller. Every minute tin starts one Job that
     # lives 125 s, so two always overlap; each watches every date of tin's list in LIVE Redis: near dates with one open

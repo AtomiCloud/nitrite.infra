@@ -1,0 +1,45 @@
+serviceTree:
+  landscape: raichu
+  platform: nitrite
+  service: helium
+  module: reserver
+fullname: helium-reserver
+# The line of this release: config/<line>/config.yaml in the image has its keys, queues and tempo.
+line: shuttle
+image:
+  repository: ghcr.io/atomicloud/nitrite.helium/helium-reserver
+  tag: ""
+  pullSecret: "" # only if the servers cannot read the image by themselves: the name of a Secret of type kubernetes.io/dockerconfigjson
+# false = 0 pods and no HPA. true = the HPA decides how many. Two switches, both needed for a call to KTMB: this one, and
+# the key "<own>engine" on STATE ("rust" = this reserver calls, no key or "go" = tin-reserver, "off" = nobody).
+enabled: false
+# The KTMB accounts by loginKey, in the order of tin (account 1 first). Never a mail or a password: it does not log in.
+# Each account belongs to one pod at a time, by a lease on STATE.
+accounts: []
+# Everything that several accounts or several pods need, in one place. The chart refuses a mix: more than one account or
+# pod only with stopAfterWin, and that only while tin-buyer reports its holds (tin values buyer.reportHolds).
+several:
+  stopAfterWin: false
+  maxPods: 1 # at most the number of accounts: a pod more would have nothing to do. Also the most the HPA may start
+autoscaling:
+  minReplicas: 1
+  # One pod serves all accounts with about 1 % of a CPU, so this hardly ever starts a second one. A second pod is for a
+  # server that dies: minReplicas 2.
+  targetCPUUtilizationPercentage: 70
+settings: {} # ATOMI_* variables beside those of the template and of `several`
+caches: # host:port on this namespace
+  main: zinc-maincache:6379
+  state: tin-statecache:6379
+  stream: zinc-streamcache:6379
+  live: tin-livecache:6379
+# No default: with `enabled` the chart refuses to render without it, so a forgotten setting stops and never calls the real
+# KTMB. The real one: https://shuttleonline-api.ktmb.com.my
+ktmbUrl: ""
+# tin's Secret; only the keys the template names reach the pod (no KTMB login)
+secret: tin
+# After a stop: no new call, the accounts go to the other pods at once, and an open call may still get its answer (30 s).
+terminationGracePeriodSeconds: 40
+resources:
+  requests: { cpu: 25m, memory: 32Mi }
+  # one thread, so one whole CPU never slows it down
+  limits: { cpu: "1", memory: 128Mi }

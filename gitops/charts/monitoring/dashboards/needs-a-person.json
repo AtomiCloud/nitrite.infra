@@ -685,12 +685,161 @@
   },
   {
    "id": 8,
+   "type": "table",
+   "title": "Set aside: a route tin does not know",
+   "description": "Must be 0. Ticket not cancelled = a customer has a ticket that is not cancelled yet. Paid, waits = a paid booking waits. Held seat = a held seat of an unknown route came; that list ends by itself after 24 hours, so it can stay red for a day. A list that is missing could not be read: that is not 0.",
+   "gridPos": {
+    "x": 0,
+    "y": 24,
+    "w": 24,
+    "h": 6
+   },
+   "datasource": {
+    "type": "prometheus",
+    "uid": "numbers"
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "numbers"
+     },
+     "expr": "max(snatcherseal_other_route_waiting{namespace=\"$namespace\"}) by (queue)",
+     "legendFormat": "{{queue}}",
+     "instant": true,
+     "range": false,
+     "format": "table"
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "suffix: cases",
+     "noValue": "no number yet",
+     "color": {
+      "mode": "thresholds"
+     },
+     "thresholds": {
+      "mode": "absolute",
+      "steps": [
+       {
+        "color": "text",
+        "value": null
+       },
+       {
+        "color": "red",
+        "value": 1
+       }
+      ]
+     },
+     "min": 0,
+     "mappings": [
+      {
+       "type": "value",
+       "options": {
+        "1": {
+         "text": "1 case"
+        }
+       }
+      }
+     ],
+     "custom": {
+      "align": "left",
+      "filterable": false
+     }
+    },
+    "overrides": [
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "Value"
+      },
+      "properties": [
+       {
+        "id": "custom.cellOptions",
+        "value": {
+         "type": "gauge",
+         "mode": "basic",
+         "valueDisplayMode": "text"
+        }
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "queue"
+      },
+      "properties": [
+       {
+        "id": "unit",
+        "value": "string"
+       },
+       {
+        "id": "color",
+        "value": {
+         "mode": "fixed",
+         "fixedColor": "text"
+        }
+       },
+       {
+        "id": "custom.width",
+        "value": 210
+       },
+       {
+        "id": "mappings",
+        "value": [
+         {
+          "type": "value",
+          "options": {
+           "terminator": {
+            "text": "ticket not cancelled",
+            "index": 0
+           },
+           "recover": {
+            "text": "paid, waits",
+            "index": 1
+           },
+           "reserver": {
+            "text": "held seat",
+            "index": 2
+           }
+          }
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   },
+   "options": {
+    "showHeader": false,
+    "cellHeight": "sm"
+   },
+   "transformations": [
+    {
+     "id": "organize",
+     "options": {
+      "excludeByName": {
+       "Time": true
+      },
+      "indexByName": {
+       "queue": 0,
+       "Value": 1
+      },
+      "renameByName": {}
+     }
+    }
+   ]
+  },
+  {
+   "id": 9,
    "type": "timeseries",
    "title": "Over time",
    "description": "Only kinds that were not 0. Each kind has its own colour.",
    "gridPos": {
     "x": 0,
-    "y": 24,
+    "y": 30,
     "w": 24,
     "h": 8
    },

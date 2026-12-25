@@ -7,6 +7,7 @@
 #     scripts/set-image-tags --env staging (default) | --env prod.
 #   - tin stays MANUAL sync, as in prod.
 #   - nitrite-staging-quote (the internal quote service): STAGING ONLY, no prod twin yet.
+#   - nitrite-staging-reserver (the reserver in Rust, 0 pods until values/reserver.yaml says enabled): STAGING ONLY, manual sync as tin.
 # environments.test.ts keeps this file in step with prod.
 ---
 apiVersion: argoproj.io/v1alpha1
@@ -98,7 +99,7 @@ spec:
     # nitrite.zinc restarted staging's zinc-api by itself, with new settings and the old image. set-image-tags moves it
     # together with the image. Never older than the image.
     - repoURL: git@github.com:AtomiCloud/nitrite.zinc.git
-      targetRevision: v1.129.0 # chart-ref:zinc (a release tag of nitrite.zinc, with "v")
+      targetRevision: v1.130.0 # chart-ref:zinc (a release tag of nitrite.zinc, with "v")
       path: infra/root_chart
       helm:
         releaseName: zinc
@@ -177,7 +178,7 @@ spec:
     # The chart is a checked copy in this repo (scripts/vendor-chart tin <version>, dependencies built clean, checksums): the service repo is private and Argo CD never reads it for the chart. set-image-tags moves it with the image tag.
     - repoURL: git@github.com:AtomiCloud/nitrite.infra.git
       targetRevision: main
-      path: gitops/charts/nitrite-tin/1.81.0
+      path: gitops/charts/nitrite-tin/1.82.0
       helm:
         releaseName: tin
         valueFiles: [$values/gitops/nitrite/values/tin.yaml, $values/gitops/nitrite-staging/values/tin.yaml]
@@ -335,3 +336,36 @@ spec:
   syncPolicy:
     automated: { prune: true, selfHeal: true }
     syncOptions: [RespectIgnoreDifferences=true]
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: nitrite-staging-reserver
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "3"
+  labels:
+    durian.cloud/landscape: raichu
+    durian.cloud/platform: nitrite
+    durian.cloud/environment: staging
+    durian.cloud/service: helium
+spec:
+  project: default
+  sources:
+    - repoURL: git@github.com:AtomiCloud/nitrite.infra.git
+      targetRevision: main
+      path: gitops/charts/reserver
+      helm:
+        releaseName: helium-reserver
+        valueFiles: [$values/gitops/nitrite-staging/values/reserver.yaml]
+    - repoURL: git@github.com:AtomiCloud/nitrite.infra.git
+      targetRevision: main
+      ref: values
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: nitrite-staging
+  # It drives real KTMB holds as tin does: NO automated sync, no selfHeal. A person presses Sync after reading the diff, and
+  # what a person sets on the Deployment stays (a test sets another address for KTMB: Argo CD must not put the real one back).
+  # Nothing restarts the pods when Secret tin changes (it has no label durian.cloud/reload): RUNBOOK "Two reservers".
+  syncPolicy:
+    syncOptions: [CreateNamespace=false]

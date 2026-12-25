@@ -193,6 +193,9 @@ reserver:
   callSeconds: 10
   # how long a held seat counts when the buyer never finishes it
   openHoldSeconds: 60
+  # the key on the STATE cache that says which reserver calls KTMB: go (or no key) = this one, rust = the one of
+  # nitrite.helium, off = nobody. '' = the key is never read, this one calls
+  engineKey: ''
 
 enricher:
   group: enricher

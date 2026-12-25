@@ -40,6 +40,9 @@ appSettings: &settings
       Enabled: true
       BookingsEnabled: true
       AutoRefundEnabled: true
+      # The staff switch "how a PayNow refund goes out" is shown and obeyed (zinc >= 1.130.0 on EVERY pod). DefaultRefundWay stays
+      # unset = transfer, as before, until staff presses it (settled 25 Dec 2026).
+      RefundWaySwitch: true
   # The cart (several trips, ONE checkout) ON in staging only; prod renders nothing here (zinc default: off). zinc also needs
   # Payment:Card:BookingsEnabled (true above), else the cart answers 404 and argon hides it.
   Booking:
@@ -143,7 +146,7 @@ api:
   resources:
     requests: { memory: 512Mi }
   image:
-    tag: 1.128.2 # image-tag:zinc (scripts/set-image-tags --env staging)
+    tag: 1.130.0 # image-tag:zinc (scripts/set-image-tags --env staging)
   ingress:
     annotations:
       # A dead server leaves the load balancer after ~20 s (2 failures x 10 s), not ~30 s (15 s x 2) as before (owner 2026-12-24, two pods).
@@ -159,4 +162,4 @@ api:
 migration:
   appSettings: *settings
   image:
-    tag: 1.128.2 # image-tag:zinc (scripts/set-image-tags --env staging)
+    tag: 1.130.0 # image-tag:zinc (scripts/set-image-tags --env staging)
