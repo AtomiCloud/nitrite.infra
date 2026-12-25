@@ -364,14 +364,163 @@ describe('zinc PII config (PR 36): reference key + trusted proxies', () => {
     }
   });
 });
+// THE ONE EXCEPTION to "the buyer stays off on staging": the days of the real-ticket test (a few small tickets, bought and
+// cancelled through a guard that stands in front of KTMB). Dates in Pacific time, 'YYYY-MM-DD'. Empty = never allowed.
+// Outside these days this check goes red by itself, and it stays red until the test's settings are reverted.
+// What stops money is the guard + the GO file; may-pay is set by hand on the pod. So "payEnabled false" below is NOT what
+// keeps money safe. This check only makes sure that nothing can go to KTMB except through the guard, and only on those days.
+const REAL_TICKET_TEST_DAYS: readonly string[] = [];
+const GUARD = { apiUrl: 'http://e2e-ktmb-guard:8081', appUrl: 'http://e2e-ktmb-guard:8082' };
+const BUN_POLLER = 'ghcr.io/atomicloud/nitrite.helium/nitrite-helium'; // on the test days: one Job of the Rust poller makes more than a thousand calls a second, the guard is made for this one
+const isMap = (x: any) => x !== null && typeof x === 'object' && !Array.isArray(x);
+const layered = (a: any, b: any): any =>
+  b === undefined ? a : isMap(a) && isMap(b) ? Object.fromEntries([...new Set([...Object.keys(a), ...Object.keys(b)])].map((k) => [k, layered(a[k], b[k])])) : b; // like helm: base, then staging
+/** tin's parts in these settings: whatever has a command or settings of its own. The check and its tests take them from here. */
+const tinParts = (all: any) => Object.keys(all).filter((k) => k !== 'common' && isMap(all[k]) && (all[k].command || all[k].appSettings)); // common = a YAML anchor, no part
+/** Why staging's buyer may not be enabled now. Empty = it may. */
+function buyerOnStaging(x: { base: any; stg: any; heliumBase: any; helium: any; days: readonly string[]; now: number }): string[] {
+  const no: string[] = [];
+  const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Los_Angeles', year: 'numeric', month: '2-digit', day: '2-digit' }).format(x.now);
+  if (!x.days.includes(today)) no.push(`${today} is not a named test day`);
+  if (JSON.stringify(x.stg).includes('payEnabled')) no.push('the staging file names payEnabled');
+  const all = layered(x.base, x.stg);
+  const parts = tinParts(all);
+  for (const need of ['cdc', 'enricher', 'loginer', 'poller', 'reserver', 'buyer', 'terminator', 'recoverer']) if (!parts.includes(need)) no.push(`${need} is not in the files`);
+  for (const p of parts) {
+    const s = all[p].appSettings;
+    for (const k of ['apiUrl', 'appUrl'] as const) if (s?.ktmb?.[k] !== GUARD[k]) no.push(`${p}: ktmb.${k} is not the guard`);
+    // the poller's Jobs have their address in that copy, not in this file. Only the name can be checked here
+    if (s?.poller?.pollee?.configRef !== 'e2e-helium-config') no.push(`${p}: poller.pollee.configRef is not e2e-helium-config`);
+    if ((s?.poller?.engine ?? 'jobs') !== 'jobs' || s?.poller?.pollee?.image !== BUN_POLLER) no.push(`${p}: not the Bun poller`);
+    if (s?.buyer?.payEnabled !== false) no.push(`${p}: payEnabled is not false`);
+    if (JSON.stringify(all[p].command) !== JSON.stringify(x.base[p]?.command) || all[p].args) no.push(`${p}: another command than in the base file`);
+    if (p !== 'cdc' && all[p].enabled !== false && all[p].replicaCount !== 0) no.push(`${p}: replicaCount is not 0`);
+  }
+  const h = layered(x.heliumBase, x.helium);
+  if (h.scheduler?.enabled !== false) no.push('the helium scheduler is on');
+  if (h.refunder?.enabled !== false) no.push('the helium refunder is on'); // never asks KTMB, but the one who watches the test stops it at every pod of helium that is not the test's own
+  if ((h.poller?.enabled ?? false) !== false) no.push('the Rust poller is on'); // not there = off, the chart's own default; the rendered check below would see it
+  return no;
+}
+/** What the RENDERED staging tin would really do. tin reads its settings without regard to capitals, and its environment (Secret `tin`, which has a check of its own below)
+ *  beats every settings file, so the files alone do not say it. guarded = the days of the real-ticket test. Empty = fine. */
+const TIN_POD_ENV = [
+  'ATOMI_RESERVER__GROUP', 'BASE_CONFIG', 'LANDSCAPE', 'NITRITE_READY_FILE', 'OTEL_RESOURCE_ATTRIBUTES', 'POD_NAME', 'POD_NAMESPACE', 'POD_UID',
+  'NITRITE_AUTH__CLIENT_ID', 'NITRITE_AUTH__CLIENT_SECRET', 'NITRITE_AUTH__RESOURCE', 'NITRITE_AUTH__SCOPES', 'NITRITE_AUTH__TIMEOUT_SECONDS', 'NITRITE_AUTH__TOKEN_ENDPOINT',
+];
+function renderedTinFaults(all: any[], guarded: boolean): string[] {
+  const no: string[] = [];
+  /** All keys in small letters; the same key twice is a fault, because nobody can say which one tin takes. */
+  const small = (x: any, at: string): any => {
+    if (Array.isArray(x)) return x.map((v, i) => small(v, `${at}[${i}]`));
+    if (!isMap(x)) return x;
+    const out: Record<string, any> = {};
+    for (const [k, v] of Object.entries(x)) {
+      const l = k.toLowerCase();
+      if (l in out) no.push(`${at}: "${l}" is there twice, in other capitals`);
+      if (l.includes('.')) no.push(`${at}: "${l}" has a dot: tin reads it as a path, and it beats the same setting written as a block`);
+      out[l] = small(v, `${at}.${l}`);
+    }
+    return out;
+  };
+  for (const cm of all.filter((d) => d.kind === 'ConfigMap')) {
+    const name = cm.metadata.name;
+    let s: any = {};
+    for (const f of ['settings.yaml', 'settings.raichu.yaml']) s = layered(s, small(Bun.YAML.parse(cm.data[f] ?? '{}'), `${name}/${f}`));
+    if (Object.keys(cm.data).sort().join() !== 'settings.raichu.yaml,settings.yaml') no.push(`${name}: other settings files`);
+    if (s.buyer?.payenabled !== false) no.push(`${name}: payEnabled is not false`);
+    if (!guarded) continue;
+    if (/ktmb\.com\.my/i.test(JSON.stringify(cm))) no.push(`${name}: KTMB's own name is in it`);
+    if (s.ktmb?.apiurl !== GUARD.apiUrl || s.ktmb?.appurl !== GUARD.appUrl) no.push(`${name}: its KTMB address is not the guard`);
+    if (s.ktmb?.spoofip === false) no.push(`${name}: it would show our own address`);
+    if (s.poller?.pollee?.configref !== 'e2e-helium-config') no.push(`${name}: the poller's Jobs do not use e2e-helium-config`);
+    if (s.poller?.engine !== 'jobs' || s.poller?.pollee?.image !== BUN_POLLER) no.push(`${name}: not the Bun poller`);
+  }
+  const work = all.filter((d) => d.spec?.template?.spec || d.spec?.jobTemplate);
+  for (const w of work) {
+    const name = w.metadata.name;
+    if (!['Deployment', 'StatefulSet'].includes(w.kind)) { no.push(`${w.kind} ${name} is new`); continue; }
+    const p = w.spec.template.spec;
+    if (p.containers.length !== 1 || p.initContainers) no.push(`${name}: more than its one container`);
+    for (const c of p.containers) {
+      if (c.args || JSON.stringify(c.command) !== JSON.stringify(['/app/nitrite-tin', name.replace(/^tin-/, '')])) no.push(`${name}: another command`);
+      if (JSON.stringify(c.envFrom) !== '[{"secretRef":{"name":"tin"}}]') no.push(`${name}: its environment is not just the Secret tin`);
+      for (const e of c.env ?? []) if (!TIN_POD_ENV.includes(e.name)) no.push(`${name}: ${e.name} is new in its environment`);
+    }
+  }
+  return no;
+}
+/** The files as they are, today. The rendered checks below use the same answer: one exception, one place. */
+const realTicketDay = () => {
+  const y = (rel: string) => Bun.YAML.parse(read(rel)) as any;
+  const stg = y('gitops/nitrite-staging/values/tin.yaml');
+  if (stg.buyer.enabled !== true) return false;
+  return buyerOnStaging({ base: y('gitops/nitrite/values/tin.yaml'), stg, heliumBase: y('gitops/nitrite/values/helium.yaml'), helium: y('gitops/nitrite-staging/values/helium.yaml'), days: REAL_TICKET_TEST_DAYS, now: Date.now() }).length === 0;
+};
 describe('staging tin', () => {
   const v = Bun.YAML.parse(read('gitops/nitrite-staging/values/tin.yaml')) as any;
   const base = Bun.YAML.parse(read('gitops/nitrite/values/tin.yaml')) as any;
   test('money fences come from the base and are not overridden', () => {
     expect(base.buyer.enabled).toBe(false);
     expect(base.appSettings.buyer.payEnabled).toBe(false);
-    expect(v.buyer.enabled).toBeUndefined();
+    if (v.buyer.enabled !== undefined) expect(buyerOnStaging({ base, stg: v, heliumBase, helium, days: REAL_TICKET_TEST_DAYS, now: Date.now() })).toEqual([]);
     expect(JSON.stringify(v)).not.toContain('payEnabled');
+  });
+
+  // The exception itself, on settings made here, so these tests stay true after the revert and need no real day.
+  const heliumBase = Bun.YAML.parse(read('gitops/nitrite/values/helium.yaml')) as any;
+  const helium = Bun.YAML.parse(read('gitops/nitrite-staging/values/helium.yaml')) as any;
+  const PARTS = tinParts(layered(base, v));
+  const forTheTest = () => {
+    const x = { base: structuredClone(base), stg: structuredClone(v), heliumBase: structuredClone(heliumBase), helium: structuredClone(helium), days: ['2030-03-10'], now: Date.parse('2030-03-10T12:00:00-07:00') };
+    const set = { ktmb: { ...GUARD }, poller: { engine: 'jobs', pollee: { configRef: 'e2e-helium-config', image: BUN_POLLER } } };
+    for (const p of PARTS) x.stg[p] = layered(x.stg[p] ?? {}, { appSettings: set, ...(p === 'cdc' ? {} : { replicaCount: 0 }) });
+    for (const p of ['buyer', 'terminator', 'recoverer']) x.stg[p].enabled = true;
+    x.helium.scheduler = { ...x.helium.scheduler, enabled: false };
+    x.helium.refunder = { ...x.helium.refunder, enabled: false };
+    x.helium.poller = { ...x.helium.poller, enabled: false };
+    return x;
+  };
+  type Case = ReturnType<typeof forTheTest>;
+  test('real-ticket test: with every condition met the buyer may be enabled on the named day', () => {
+    expect(buyerOnStaging(forTheTest())).toEqual([]);
+  });
+  test('real-ticket test: only on the named day in Pacific time, and never while no day is named', () => {
+    const at = (iso: string, days?: string[]) => buyerOnStaging({ ...forTheTest(), now: Date.parse(iso), ...(days ? { days } : {}) });
+    expect(at('2030-03-09T23:59:59-08:00')).toEqual(['2030-03-09 is not a named test day']); // the day before
+    expect(at('2030-03-10T00:00:00-08:00')).toEqual([]);
+    expect(at('2030-03-10T23:59:59-07:00')).toEqual([]); // the clocks change on this day
+    expect(at('2030-03-11T00:00:00-07:00')).toEqual(['2030-03-11 is not a named test day']); // the day after
+    expect(at('2030-03-10T12:00:00-07:00', [])).toEqual(['2030-03-10 is not a named test day']);
+  });
+  for (const p of PARTS) {
+    const broken: [string, (x: Case) => void, string][] = [
+      ['apiUrl is KTMB', (x) => (x.stg[p].appSettings.ktmb.apiUrl = 'https://online-api.ktmb.com.my'), 'ktmb.apiUrl is not the guard'],
+      ['appUrl is not said', (x) => delete x.stg[p].appSettings.ktmb.appUrl, 'ktmb.appUrl is not the guard'],
+      ['configRef is staging\'s own', (x) => (x.stg[p].appSettings.poller.pollee.configRef = 'helium-pollee-config'), 'poller.pollee.configRef is not e2e-helium-config'],
+      ['the Rust engine', (x) => (x.stg[p].appSettings.poller.engine = 'pollee'), 'not the Bun poller'],
+      ['the Rust image', (x) => (x.stg[p].appSettings.poller.pollee.image = 'ghcr.io/atomicloud/nitrite.helium/helium-poller'), 'not the Bun poller'],
+      ['payEnabled is true in the base', (x) => (x.base[p].appSettings = layered(x.base[p].appSettings, { buyer: { payEnabled: true } })), 'payEnabled is not false'],
+    ];
+    broken.push(['the buyer\'s command', (x) => (x.stg[p].command = ['/app/nitrite-tin', 'nobody']), 'another command than in the base file']);
+    if (p !== 'cdc') broken.push(['one pod', (x) => Object.assign(x.stg[p], { enabled: true, replicaCount: 1 }), 'replicaCount is not 0']);
+    if (p !== 'cdc') broken.push(['pods not said', (x) => (Object.assign(x.stg[p], { enabled: true }), delete x.stg[p].replicaCount, delete x.base[p].replicaCount), 'replicaCount is not 0']);
+    for (const [what, breakIt, why] of broken)
+      test(`real-ticket test: ${p}: ${what} = refused`, () => {
+        const x = forTheTest();
+        breakIt(x);
+        expect(buyerOnStaging(x)).toEqual([`${p}: ${why}`]);
+      });
+  }
+  test('real-ticket test: payEnabled in the staging file, the scheduler, the refunder or the Rust poller on = refused', () => {
+    const one = (f: (x: Case) => void) => (((x) => (f(x), buyerOnStaging(x)))(forTheTest()));
+    expect(one((x) => (x.stg.note = { payEnabled: false }))).toEqual(['the staging file names payEnabled']);
+    expect(one((x) => (x.helium.scheduler.enabled = true))).toEqual(['the helium scheduler is on']);
+    expect(one((x) => delete x.helium.scheduler.enabled)).toEqual(['the helium scheduler is on']); // the base has it on
+    expect(one((x) => (x.helium.refunder.enabled = true))).toEqual(['the helium refunder is on']);
+    expect(one((x) => (x.helium.poller.enabled = true))).toEqual(['the Rust poller is on']);
+    expect(one((x) => delete x.helium.poller)).toEqual([]); // the chart has it off
+    expect(one((x) => (x.helium.poller.enabled = 'yes'))).toEqual(['the Rust poller is on']); // helm takes it for on
   });
 });
 
@@ -379,7 +528,8 @@ describe.skipIf(!process.env.RENDER_DIR)('refund job: on in staging, off in prod
   const cronJobs = (env: 'prod' | 'staging') =>
     rendered(env).flatMap(({ text }) => docsOf(text).filter((d) => d.kind === 'CronJob' && /^helium-/.test(d.metadata?.name)));
 
-  test('staging: right after every departure, never two at once, with a time limit', () => {
+  test('staging: right after every departure, never two at once, with a time limit (off on a named day of the real-ticket test)', () => {
+    if (realTicketDay()) return expect(cronJobs('staging')).toEqual([]);
     const job = cronJobs('staging').find((d) => d.metadata.name === 'helium-refunder');
     expect(job.spec).toMatchObject({ schedule: '*/5 * * * *', concurrencyPolicy: 'Forbid' });
     expect(job.spec.suspend ?? false).toBe(false);
@@ -388,7 +538,7 @@ describe.skipIf(!process.env.RENDER_DIR)('refund job: on in staging, off in prod
 
   test('prod has no refund job, and nobody has the reverter (it could sell a paid seat twice)', () => {
     expect(cronJobs('prod').map((d) => d.metadata.name)).toEqual(['helium-scheduler']);
-    expect(cronJobs('staging').map((d) => d.metadata.name).sort()).toEqual(['helium-refunder', 'helium-scheduler']);
+    expect(cronJobs('staging').map((d) => d.metadata.name).sort()).toEqual(realTicketDay() ? [] : ['helium-refunder', 'helium-scheduler']);
   });
 });
 
@@ -402,7 +552,8 @@ describe('Rust pollee: only on staging, with a fuse', () => {
     expect(prod.pollee.image).toBe('ghcr.io/atomicloud/nitrite.helium/nitrite-helium');
   });
 
-  test('staging: the engine, its image and the fuse go together', () => {
+  test('staging: the engine, its image and the fuse go together (on a named day of the real-ticket test: the Bun poller)', () => {
+    if (realTicketDay()) return expect([staging.engine, staging.pollee.image]).toEqual(['jobs', BUN_POLLER]);
     expect(staging.engine).toBe('pollee');
     expect(staging.pollee.image).toBe('ghcr.io/atomicloud/nitrite.helium/helium-poller');
     expect(staging.pollee.callsPerSecond).toBeGreaterThan(0);
@@ -1188,10 +1339,9 @@ describe.skipIf(!R || !existsSync(join(R ?? '', 'staging')))('rendered envs', ()
     // silicon: the backoffice (staff site) and its sign-in app Job + ConfigMap, staging only
     expect([...s].filter((x) => !p.has(x)).sort()).toEqual([
       'Cluster/quote-store',
-      'ConfigMap/helium-refunder-config',
       'ConfigMap/lithium-silicon-app',
+      ...(realTicketDay() ? [] : ['ConfigMap/helium-refunder-config', 'CronJob/helium-refunder']),
       'ConfigMap/quote-known-hosts',
-      'CronJob/helium-refunder',
       'CronJob/quote-retrain-nightly',
       'CronJob/quote-retrain-requests',
       'Deployment/nitrite-silicon',
@@ -1211,8 +1361,11 @@ describe.skipIf(!R || !existsSync(join(R ?? '', 'staging')))('rendered envs', ()
       'PodDisruptionBudget/zinc-api',
       'Service/nitrite-silicon',
       'Service/quote',
-    ]);
+      // 'Deployment/tin' is tin-terminator: the rule above takes its 10 letters for a hash
+      ...(realTicketDay() ? ['buyer', 'recoverer', 'terminator'].map((m) => `ConfigMap/tin-${m}-config`).concat('Deployment/tin', 'Deployment/tin-buyer', 'Deployment/tin-recoverer') : []),
+    ].sort());
     expect([...p].filter((x) => !s.has(x)).sort()).toEqual([
+      ...(realTicketDay() ? ['ConfigMap/helium-scheduler-config', 'CronJob/helium-scheduler'] : []),
       'Ingress/nitrite-argon-redirect',
     ]);
   });
@@ -1226,18 +1379,21 @@ describe.skipIf(!R || !existsSync(join(R ?? '', 'staging')))('rendered envs', ()
       );
     for (const [env, rel] of [['prod', 'gitops/nitrite/values/tin.yaml'], ['staging', 'gitops/nitrite-staging/values/tin.yaml']] as const) {
       const { ktmbLoginReplicas: sw, poller } = Bun.YAML.parse(read(rel)) as any;
-      expect({ env, reps: reps(env) }).toEqual({ env, reps: { 'tin-cdc': 1, 'tin-enricher': sw, 'tin-loginer': sw, 'tin-poller': poller.replicaCount, 'tin-reserver': sw } });
+      const extra = env === 'staging' && realTicketDay() ? { 'tin-buyer': 0, 'tin-recoverer': 0, 'tin-terminator': 0 } : {};
+      expect({ env, reps: reps(env) }).toEqual({ env, reps: { 'tin-cdc': 1, 'tin-enricher': sw, 'tin-loginer': sw, 'tin-poller': poller.replicaCount, 'tin-reserver': sw, ...extra } });
     }
   });
 
-  test('staging tin: no buyer, the same worker modules as prod', () => {
+  test('staging tin: no buyer, the same worker modules as prod (but on a named day of the real-ticket test)', () => {
     const names = (env: 'prod' | 'staging') =>
       rendered(env)
         .filter(({ app }) => app.endsWith('tin.yaml'))
         .flatMap(({ text }) => docsOf(text).filter((d) => ['Deployment', 'StatefulSet'].includes(d.kind)).map((d) => d.metadata.name))
         .sort();
-    expect(names('staging')).toEqual(names('prod'));
-    expect(names('staging').some((n) => n.includes('buyer'))).toBe(false);
+    const extra = realTicketDay() ? ['tin-buyer', 'tin-recoverer', 'tin-terminator'] : [];
+    expect(names('staging')).toEqual([...names('prod'), ...extra].sort());
+    expect(names('staging').some((n) => n.includes('buyer'))).toBe(realTicketDay());
+    expect(names('prod').some((n) => n.includes('buyer'))).toBe(false);
   });
 
   // tin reads Secret 'tin' as its environment, and that beats every settings file: "payEnabled: false" in the values is worth
@@ -1258,6 +1414,48 @@ describe.skipIf(!R || !existsSync(join(R ?? '', 'staging')))('rendered envs', ()
     expect([...Object.keys(target.template.data), ...data.map((d: any) => d.secretKey)].sort()).toEqual([...KNOWN].sort());
     expect({ dataFrom: !!dataFrom, templateFrom: !!target.template.templateFrom }).toEqual({ dataFrom: false, templateFrom: false });
     expect({ namesKtmb: /ktmb\.com/i.test(JSON.stringify(secrets)) }).toEqual({ namesKtmb: false });
+  });
+
+  const tinDocs = () => docsOf(rendered('staging').find(({ app }) => app.endsWith('tin.yaml'))!.text);
+  test('staging tin as it really runs: no setting twice in other capitals, Pay off in the files, no other command or environment', () => {
+    expect(renderedTinFaults(tinDocs(), (Bun.YAML.parse(read('gitops/nitrite-staging/values/tin.yaml')) as any).buyer.enabled === true)).toEqual([]);
+  });
+  test('...and that check goes red for each way round it', () => {
+    const guard = { ktmb: { ...GUARD, spoofIp: true }, poller: { engine: 'jobs', pollee: { configRef: 'e2e-helium-config', image: BUN_POLLER } }, buyer: { payEnabled: false } };
+    const good = () => {
+      const d = structuredClone(tinDocs());
+      for (const c of d.filter((x) => x.kind === 'ConfigMap')) c.data = { 'settings.yaml': JSON.stringify(guard), 'settings.raichu.yaml': '{}' };
+      return d;
+    };
+    expect(renderedTinFaults(good(), true)).toEqual([]);
+    const real = 'https://online-api.ktmb.com.my';
+    const set = (d: any[], more: any, file = 'settings.raichu.yaml') => (d.find((x) => x.metadata.name === 'tin-cdc-config').data[file] = JSON.stringify(file === 'settings.yaml' ? { ...guard, ...more } : more));
+    const cdc = (d: any[]) => d.find((x) => x.metadata.name === 'tin-cdc' && x.kind === 'Deployment').spec.template.spec.containers[0];
+    const ways: [string, (d: any[]) => void][] = [
+      ['"ktmb" is there twice', (d) => set(d, { KTMB: { apiUrl: real } }, 'settings.yaml')],
+      ['"ktmb.apiurl" has a dot', (d) => set(d, { 'ktmb.apiUrl': 'http://x' })],
+      ['"poller.pollee.configref" has a dot', (d) => set(d, { 'poller.pollee.configRef': 'helium-pollee-config' })],
+      ['"apiurl" is there twice', (d) => set(d, { ktmb: { apiUrl: GUARD.apiUrl, APIURL: 'http://x' } })],
+      ["KTMB's own name is in it", (d) => set(d, { note: 'https://ONLINE-API.KTMB.COM.MY' })],
+      ['its KTMB address is not the guard', (d) => set(d, { KTMB: { APPURL: 'http://x' } })], // alone in its file, so not twice there, and it wins
+      ['it would show our own address', (d) => set(d, { ktmb: { SpoofIP: false } })],
+      ["the poller's Jobs do not use", (d) => set(d, { poller: { pollee: { configref: 'helium-pollee-config' } } })],
+      ['not the Bun poller', (d) => set(d, { Poller: { Engine: 'pollee' } })],
+      ['not the Bun poller', (d) => set(d, { poller: { pollee: { image: 'ghcr.io/atomicloud/nitrite.helium/helium-poller' } } })],
+      ['payEnabled is not false', (d) => set(d, { Buyer: { PayEnabled: true } })],
+      ['other settings files', (d) => (d.find((x) => x.metadata.name === 'tin-cdc-config').data['settings.x.yaml'] = '{}')],
+      ['another command', (d) => (cdc(d).command = ['/app/nitrite-tin', 'buyer'])],
+      ['ATOMI_KTMB__APIURL is new in its environment', (d) => cdc(d).env.push({ name: 'ATOMI_KTMB__APIURL', value: real })],
+      ['not just the Secret tin', (d) => cdc(d).envFrom.push({ configMapRef: { name: 'x' } })],
+      ['more than its one container', (d) => (d.find((x) => x.metadata.name === 'tin-cdc' && x.kind === 'Deployment').spec.template.spec.initContainers = [{}])],
+      ['CronJob x is new', (d) => d.push({ kind: 'CronJob', metadata: { name: 'x' }, spec: { jobTemplate: {} } })],
+    ];
+    for (const [why, breakIt] of ways) {
+      const d = good();
+      breakIt(d);
+      const f = renderedTinFaults(d, true);
+      expect({ why, found: f.some((x) => x.includes(why)), f }).toEqual({ why, found: true, f });
+    }
   });
 
   // Needs nitrite.zinc main to carry api.configChecksum (zinc chart PR merged first).
