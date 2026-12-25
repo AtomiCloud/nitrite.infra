@@ -95,6 +95,16 @@ variable "backoffice_staging_hostname" {
   }
 }
 
+variable "grafana_hostname" {
+  description = "Public name of Grafana (monitoring), relative to brand_domain. On its OWN ACM certificate (acm.tf). The DNS record comes from external-dns (its Ingress host)."
+  type        = string
+  default     = "grafana"
+  validation {
+    condition     = can(regex("^[a-z0-9-]+$", var.grafana_hostname)) && !contains(concat(values(var.brand_hostnames), values(var.staging_hostnames), ["www"]), var.grafana_hostname)
+    error_message = "grafana_hostname must be one plain name that no site uses (never the apex, www, auth or api)."
+  }
+}
+
 variable "staging_hostnames" {
   description = "STAGING public names (namespace nitrite-staging), relative to brand_domain. On their OWN ACM certificate (acm.tf), so the prod certificate never changes. DNS records come from external-dns (Ingress hosts)."
   type        = map(string)
