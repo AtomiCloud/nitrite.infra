@@ -9,7 +9,7 @@
 # from your checkout: VENDOR_TIN_CHECKOUT=<dir> / VENDOR_HELIUM_CHECKOUT=<dir> / VENDOR_LITHIUM_CHECKOUT=<dir>), points this env's
 # Application at it, and removes every copy no Application names any more.
 #
-#   scripts/set-image-tags [--env staging|prod] zinc=<tag> tin=<tag> helium=<tag> argon=<tag> lithium=<vX.Y.Z>
+#   scripts/set-image-tags [--env staging|prod] zinc=<tag> tin=<tag> helium=<tag> argon=<tag> lithium=<vX.Y.Z> silicon=<tag>
 #   (a release X.Y.Z gives the chart version X.Y.Z; any other tag <t> (sha6-branch) gives 0.0.0-<t>)
 #
 # --env defaults to STAGING. The flow is: pin staging -> sync + verify staging
@@ -29,42 +29,65 @@ case "$env_name" in
 esac
 [[ $# -gt 0 ]] || { echo "usage: $0 [--env staging|prod] svc=tag ..." >&2; exit 1; }
 
-# a chart is a git tag "v<X.Y.Z>" of its repo: check that before anything is written (a branch build has no such tag; pin it by hand)
-for kv in "$@"; do
-  if grep -q "# chart-ref:${kv%%=*}\b" "$APPS" && ! [[ "${kv#*=}" =~ ^v?[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-    echo "${kv} is not a release (X.Y.Z): $env_name also takes the chart of ${kv%%=*} from that release tag; set both by hand" >&2; exit 1
+# ALL OR NOTHING: 1. check every name and tag, 2. fetch every chart, 3. only then write the values. A refusal at any point
+# leaves the tree as it was (a chart fetched in step 2 is removed again when a later step fails).
+specs=("$@")
+chart_of() { case "$1" in tin) echo nitrite-tin ;; helium) echo nitrite-helium ;; lithium) echo aldehyde-lithium ;; esac; }
+chart_version() { # <svc> <tag>
+  local tag="$2"; tag="${tag//_/-}"
+  if [[ "$1" == lithium ]]; then echo "v${tag#v}"
+  elif [[ "${tag#v}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then echo "${tag#v}"; else echo "0.0.0-$tag"; fi
+}
+
+# 1. names, tags, releases
+for kv in "${specs[@]}"; do
+  svc="${kv%%=*}"; tag="${kv#*=}"
+  [[ "$kv" == *=* ]] || { echo "bad argument $kv (service=tag)" >&2; exit 1; }
+  case "$svc" in zinc|tin|helium|argon|lithium|silicon) ;; *) echo "unknown service $svc (zinc|tin|helium|argon|lithium|silicon)" >&2; exit 1 ;; esac
+  [[ "$tag" =~ ^[A-Za-z0-9_.-]+$ ]] || { echo "bad tag for $svc: $tag" >&2; exit 1; }
+  if grep -q "# chart-ref:$svc\b" "$APPS" && ! [[ "$tag" =~ ^v?[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+    echo "${kv} is not a release (X.Y.Z): $env_name also takes the chart of $svc from that release tag; set both by hand" >&2; exit 1
   fi
+  case "$svc" in tin|helium|lithium)
+    cdir="$(chart_of "$svc")"
+    grep -qE "path: ['\"]?gitops/charts/$cdir/[^ '\"]+" "$APPS" || { echo "$APPS has no Application reading gitops/charts/$cdir" >&2; exit 1; } ;;
+  esac
 done
 
-for kv in "$@"; do
-  svc="${kv%%=*}"
-  tag="${kv#*=}"
-  case "$svc" in zinc|tin|helium|argon|lithium) ;; *) echo "unknown service $svc (zinc|tin|helium|argon|lithium)" >&2; exit 1 ;; esac
-  [[ "$tag" =~ ^[A-Za-z0-9_.-]+$ ]] || { echo "bad tag for $svc: $tag" >&2; exit 1; }
-  # helium's tag also appears in tin.yaml (poller.pollee.version).
-  sed -i -E "s~^([[:space:]]*(tag|version): )[^ ]+( # image-tag:$svc\b.*)$~\1$tag\3~" "$V"/*.yaml
-  # prod's zinc reads its chart from the git tag "v<version>" of nitrite.zinc: bump it too.
-  sed -i -E "s~^([[:space:]]*targetRevision: )[^ ]+( # chart-ref:$svc\b.*)$~\1v${tag#v}\2~" "$APPS"
-  # tin / helium / lithium: the chart is a copy in this repo; vendor this version, point this env's Application at it
+# 2. charts (tin / helium / lithium: a copy in this repo; vendor the version, or build it from your checkout)
+fetched=()
+undo() { for f in ${fetched[@]+"${fetched[@]}"}; do "$REPO_ROOT/scripts/vendor-chart" "${f%% *}" --remove "${f#* }" >/dev/null 2>&1 || true; done; }
+for kv in "${specs[@]}"; do
+  svc="${kv%%=*}"; tag="${kv#*=}"
   case "$svc" in tin|helium|lithium)
-    if [[ "$svc" == lithium ]]; then cv="v${tag#v}"
-    elif [[ "${tag#v}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then cv="${tag#v}"; else cv="0.0.0-$tag"; fi
-    case "$svc" in tin) cdir=nitrite-tin ;; helium) cdir=nitrite-helium ;; lithium) cdir=aldehyde-lithium ;; esac
+    cv="$(chart_version "$svc" "$tag")"; cdir="$(chart_of "$svc")"
     if [[ ! -f "$REPO_ROOT/gitops/charts/$cdir/$cv/Chart.yaml" ]]; then
       co_var="VENDOR_$(echo "$svc" | tr a-z A-Z)_CHECKOUT"; co="${!co_var:-}"
       if [[ -n "$co" ]]; then
         if [[ "${tag#v}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then ref="v${tag#v}"; else ref="${tag%%-*}"; fi
-        "$REPO_ROOT/scripts/vendor-chart" "$svc" "$cv" --from-git "$co" "$ref"
+        "$REPO_ROOT/scripts/vendor-chart" "$svc" "$cv" --from-git "$co" "$ref" --app-version "$tag" || { undo; exit 1; }
       else
-        "$REPO_ROOT/scripts/vendor-chart" "$svc" "$cv" || { echo "no published chart $cv: set $co_var=<checkout of the service repo> to build it from the commit" >&2; exit 1; }
+        "$REPO_ROOT/scripts/vendor-chart" "$svc" "$cv" || { undo; echo "no published chart $cv: set $co_var=<checkout of the service repo> to build it from the commit" >&2; exit 1; }
       fi
-    fi
-    grep -qE "path: gitops/charts/$cdir/[^ ]+" "$APPS" || { echo "$APPS has no Application reading gitops/charts/$cdir" >&2; exit 1; }
-    sed -i -E "s~(path: gitops/charts/$cdir/)[^ ]+~\1$cv~" "$APPS"
+      fetched+=("$svc $cv")
+    fi ;;
+  esac
+done
+
+# 3. write
+for kv in "${specs[@]}"; do
+  svc="${kv%%=*}"; tag="${kv#*=}"
+  # helium's tag also appears in tin.yaml (poller.pollee.version).
+  sed -i -E "s~^([[:space:]]*(tag|version): )[^ ]+( # image-tag:$svc\b.*)$~\1$tag\3~" "$V"/*.yaml
+  # prod's zinc reads its chart from the git tag "v<version>" of nitrite.zinc: bump it too.
+  sed -i -E "s~^([[:space:]]*targetRevision: )[^ ]+( # chart-ref:$svc\b.*)$~\1v${tag#v}\2~" "$APPS"
+  case "$svc" in tin|helium|lithium)
+    cv="$(chart_version "$svc" "$tag")"; cdir="$(chart_of "$svc")"
+    sed -i -E "s~(path: ['\"]?gitops/charts/$cdir/)[^ '\"]+~\1$cv~" "$APPS"
     echo "[$env_name] chart of $svc -> gitops/charts/$cdir/$cv" ;;
   esac
   echo "[$env_name] pinned $svc -> $tag:"
-  grep -n "# image-tag:$svc" "$V"/*.yaml | sed "s|^$REPO_ROOT/||; s|^|  |" || true
+  grep -n "# image-tag:$svc" "$V"/*.yaml | sed "s|^$REPO_ROOT/||; s|^|  |" || echo "  (no # image-tag:$svc line in $env_name yet: nothing written for $svc; this service is not in the gitops yet)"
   grep -nE "# chart-ref:$svc\b" "$APPS" | sed "s|^|  ${APPS#$REPO_ROOT/}:|" || true
 done
 # a copy no Application names any more (an older pin of any environment) goes away
