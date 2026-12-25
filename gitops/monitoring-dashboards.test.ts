@@ -30,7 +30,7 @@ test('every number has a unit, a title and a sentence that explains it; no panel
   for (const p of panels) {
     if (p.type === 'text') continue;
     expect([p.where, Boolean(p.title), (p.description ?? '').length > 5]).toEqual([p.where, true, true]);
-    if (!['logs', 'alertlist'].includes(p.type)) expect([p.where, /\S/.test(p.fieldConfig.defaults.unit ?? ''), /^(no number yet|not collected here)$/.test(p.fieldConfig.defaults.noValue)]).toEqual([p.where, true, true]);
+    if (!['logs', 'alertlist'].includes(p.type)) expect([p.where, /\S/.test(p.fieldConfig.defaults.unit ?? ''), /^(no number yet|not collected here|none waiting)$/.test(p.fieldConfig.defaults.noValue)]).toEqual([p.where, true, true]);
   }
   // a number of the database that is missing is not 0: this namespace does not have it
   for (const p of panels.filter((x) => /needs_person|card_holds|card_held/.test(JSON.stringify(x.targets ?? [])) && x.fieldConfig)) {
@@ -77,6 +77,25 @@ test('KTMB wallets: an account is a name, not money, and each of the five has it
   const colours = panels.find((p) => p.title === 'Wallets').fieldConfig.overrides.map((o: any) => [o.matcher.options, o.properties[0].value.fixedColor]);
   expect(colours.map(([name]: string[]) => name)).toEqual([1, 2, 3, 4, 5].map((n) => `account ${n}`));
   expect(new Set(colours.map(([, c]: string[]) => c)).size).toBe(5);
+});
+
+test('the board texts: "none waiting" where nothing waits, a colour of its own for each kind, and what two counts mean', () => {
+  const panel = (uid: string, title: string) => panels.find((p: any) => p.where === `${uid} / ${title}`);
+  const by = dashboards.find((d) => d.panels.some((p: any) => p.title === 'Waiting, next 14 days'))!.uid;
+  const waiting = panel(by, 'Waiting, next 14 days');
+  expect(waiting.fieldConfig.defaults.noValue).toBe('none waiting');
+  // the other bars keep their word: a number of the database that is missing is not 0
+  expect(panels.filter((p: any) => p.fieldConfig?.defaults?.noValue === 'none waiting').map((p: any) => p.title)).toEqual(['Waiting, next 14 days']);
+  const over = panels.find((p: any) => p.title === 'Over time' && p.type === 'timeseries' && /needs_person/.test(JSON.stringify(p.targets)));
+  const colours = over.fieldConfig.overrides.filter((o: any) => o.properties.some((x: any) => x.id === 'color')).map((o: any) => o.properties.find((x: any) => x.id === 'color').value.fixedColor);
+  expect(colours.length).toBe(15);
+  expect(new Set(colours).size).toBe(15);
+  const bought = panels.find((p: any) => p.title === 'Got a ticket');
+  const status = panels.find((p: any) => p.title === 'Bookings by status');
+  expect(bought.description).toContain('last 7 full days');
+  expect(bought.description).toContain('bought (Completed)');
+  expect(status.description).toContain('every booking that has a ticket');
+  expect(status.description).toContain('Got a ticket');
 });
 
 test('plain words: the names of our parts, never "robot" or "program"', () => {

@@ -53,6 +53,8 @@ interface Options {
   max?: number;
   /** the axis goes at least up to here, so that a small number does not look like a big one */
   softMax?: number;
+  /** what a bar panel says when the question has no answer, and that means "none" (not "not collected here") */
+  none?: string;
 }
 const renamed = (names: Record<string, string> = {}) =>
   Object.entries(names).map(([id, value]) => ({ matcher: { id: 'byName', options: id }, properties: [{ id: 'displayName', value }] }));
@@ -100,7 +102,7 @@ const bars = (title: string, unit: string, [[expr, name]]: [Query], about: strin
     type: 'table', title, unit, about, w: o.w ?? 12, h: o.h ?? 8, queries: [[expr, name]], instant: true,
     more: {
       fieldConfig: {
-        defaults: { color: o.redFrom === undefined ? { mode: 'fixed', fixedColor: 'blue' } : { mode: 'thresholds' }, thresholds: steps(o.redFrom), min: 0, max: o.max, decimals: o.decimals, mappings: one(unit, o.mappings), custom: { align: 'left', filterable: false } },
+        defaults: { color: o.redFrom === undefined ? { mode: 'fixed', fixedColor: 'blue' } : { mode: 'thresholds' }, thresholds: steps(o.redFrom), min: 0, max: o.max, decimals: o.decimals, mappings: one(unit, o.mappings), custom: { align: 'left', filterable: false }, ...(o.none && { noValue: o.none }) },
         overrides: [
           { matcher: { id: 'byName', options: 'Value' }, properties: [{ id: 'custom.cellOptions', value: { type: 'gauge', mode: 'basic', valueDisplayMode: 'text' } }] },
           ...labels.map((label) => ({
@@ -159,6 +161,9 @@ const KIND = {
   card_refund_failed: 'card refund failed', card_refund_unknown_owner: 'card refund, no owner', card_hold_problem: 'card hold problem', paynow_order_manual: 'PayNow, wrong amount',
   paynow_refund_manual: 'PayNow refund by hand', withdrawal_manual: 'withdrawal by hand', group_blocked: 'group needs a decision',
 };
+/** the 15 kinds that wait for a person: each has its own colour (the automatic one gave two of them the same yellow) */
+const KIND_COLOURS = ['#257de0', '#e76624', '#00a888', '#b87a00', '#e24d8b', '#7e57c2', '#8bc34a', '#00acc1', '#ef5350', '#6d4c41', '#90a4ae', '#ffd54f', '#1a237e', '#ad1457', '#9e9d24'];
+export const KIND_COLOUR_OVERRIDES = Object.keys(KIND).map((kind, i) => ({ matcher: { id: 'byName', options: kind }, properties: [{ id: 'color', value: { mode: 'fixed', fixedColor: KIND_COLOURS[i] } }] }));
 const jobs = stat('Jobs: last good run', AGO, [[`max(${n('job_last_good_run_seconds')}) by (job) * 1000`, '{{job}}']], 'When each job that runs by the clock last worked.', { w: 24, h: 5 });
 
 export const DASHBOARDS: Record<string, { title: string; about: string; panels: Panel[] }> = {
@@ -205,8 +210,8 @@ export const DASHBOARDS: Record<string, { title: string; about: string; panels: 
       stat('Tickets, 7 days', 'suffix: tickets', `sum(${n('tickets_last_7_days')})`, 'Tickets bought in the last 7 days, from the database, also those that were given back later.'),
       stat('Boosted, waiting', 'suffix: bookings', `sum(${n('bookings_boosted', 'state="waiting"')})`, 'Boosted bookings that still wait.'),
       stat('Boosted, ever', 'suffix: bookings', `sum(${n('bookings_boosted', 'state="ever"')})`, 'All bookings that were ever boosted.'),
-      bars('Bookings by status', 'suffix: bookings', [[`sum(${n('bookings')}) by (status)`, '{{status}}']], 'All bookings of the database, by their status now.', { h: 13, names: STATUS }),
-      bars('Waiting, next 14 days', 'suffix: bookings', [[`label_map(sort_by_label(sum(${n('queue_bookings')}) by (date, direction), "date", "direction"), "direction", "JToW", "Woodlands", "WToJ", "Johor")`, '{{date}} {{direction}}']], 'Travel date, and where the train goes. Bookings for later dates are only in "Waiting" above. A booking with several times counts once.', { h: 13 }),
+      bars('Bookings by status', 'suffix: bookings', [[`sum(${n('bookings')}) by (status)`, '{{status}}']], 'All bookings of the database, by their status now. "bought (Completed)" counts every booking that has a ticket, of every travel date: that is more than "Got a ticket" on board 7, which counts only the last 7 full travel days and only bookings that really had their chance.', { h: 13, names: STATUS }),
+      bars('Waiting, next 14 days', 'suffix: bookings', [[`label_map(sort_by_label(sum(${n('queue_bookings')}) by (date, direction), "date", "direction"), "direction", "JToW", "Woodlands", "WToJ", "Johor")`, '{{date}} {{direction}}']], 'Travel date, and where the train goes. Bookings for later dates are only in "Waiting" above. A booking with several times counts once.', { h: 13, none: 'none waiting' }),
       lines('Waiting and in buying', 'suffix: bookings', [[`sum(${n('bookings', 'status="pending"')})`, 'waiting'], [`sum(${n('bookings', 'status="buying"')})`, 'in buying']], 'Over time.'),
       lines('Tickets bought', 'suffix: tickets/hour', [[change('tickets_bought_total', '1h'), '']], 'In the hour before each point.'),
       bars('Guaranteed groups', 'suffix: groups', [[`sum(${n('guaranteed_groups')}) by (status)`, '{{status}}']], 'All groups with a guarantee, by status.', { h: 9, names: { open: 'PayNow not paid (open)', active: 'running (active)', held: 'being decided (held)', parked: 'for a person (parked)', completed: 'complete', cut: 'FAILED, paid back (cut)', cancelled: 'cancelled', ended: 'ended' } }),
@@ -223,7 +228,7 @@ export const DASHBOARDS: Record<string, { title: string; about: string; panels: 
       stat('Not collected here', 'suffix: kinds', `15 - count(sum(${n('needs_person')}) by (kind))`, 'Of the 15 kinds below, so many are not known to the zinc-api of this namespace. They are missing in the list: that does not mean 0.', { w: 12 }),
       bars('What waits, by kind', 'suffix: cases', [[`sum(${n('needs_person')}) by (kind)`, '{{kind}}']], 'One line for each kind. A kind that is not listed is not known to this version of zinc-api: that is not the same as 0.', { h: 16, redFrom: 1, names: KIND }),
       { type: 'alertlist', title: 'Alarms that are on, both namespaces', about: 'This list does not follow the dropdown: it shows production and staging. The text of each one says what to do.', w: 12, h: 16, more: { options: { viewMode: 'list', groupMode: 'default', maxItems: 30, sortOrder: 1, folder: { uid: 'snatcherseal', title: 'SnatcherSeal' }, alertInstanceLabelFilter: '{alertname!="sign-of-life"}', stateFilter: { firing: true, pending: true, error: true, noData: true, normal: false, recovering: true } } } },
-      lines('Over time', 'suffix: cases', [[`sum(${n('needs_person')}) by (kind) > 0`, '{{kind}}']], 'Only kinds that were not 0.', { w: 24, names: KIND }),
+      lines('Over time', 'suffix: cases', [[`sum(${n('needs_person')}) by (kind) > 0`, '{{kind}}']], 'Only kinds that were not 0. Each kind has its own colour.', { w: 24, names: KIND, colours: KIND_COLOUR_OVERRIDES as any }),
     ],
   },
   money: {
@@ -268,7 +273,7 @@ export const DASHBOARDS: Record<string, { title: string; about: string; panels: 
     panels: [
       note('**Success rate = tickets bought / bookings that really had their chance**, travel days of the last 7 full days (Singapore time). Left out: a customer who cancelled before a ticket, PayNow never paid or paid late, duplicates, and guaranteed groups whose card said no or whose unpaid seat never got a ticket. Admin counts differently, so the two are not the same.', 6),
       stat('Success rate', 'percentunit', `sum(${n('success_bought')}) / (sum(${n('success_counted')}) > 0)`, 'Travel dates of the last 7 full days.', { w: 8, h: 6, decimals: 0 }),
-      stat('Got a ticket', 'suffix: bookings', `sum(${n('success_bought')})`, 'Of the bookings that had their chance.', { w: 8, h: 6 }),
+      stat('Got a ticket', 'suffix: bookings', `sum(${n('success_bought')})`, 'Counts the bookings that got a ticket, travel dates of the last 7 full days, only those that really had their chance. That is less than "bought (Completed)" on board 3, which counts every booking with a ticket, of every date.', { w: 8, h: 6 }),
       stat('Had their chance', 'suffix: bookings', `sum(${n('success_counted')})`, 'With few bookings the percentage says little.', { w: 8, h: 6 }),
       lines('Success rate over time', 'percentunit', [[`sum(${n('success_bought')}) / (sum(${n('success_counted')}) > 0)`, '']], 'Each point looks at the 7 full days before it.', { w: 24, h: 9, decimals: 0, max: 1 }),
     ],
