@@ -22,8 +22,9 @@ const helm = (...set: string[]) => {
 const idOf = (d: any) => `${d.kind}/${d.metadata.namespace}/${d.metadata.name}`;
 /** what Argo CD applies today */
 const today = on ? docsOf(readFileSync(file, 'utf8')) : [];
-/** the same with Grafana and the tunnel switched on: everything below looks at the whole set */
-const docs = on ? [...today, ...helm('tunnel.enabled=true').filter((d) => !today.some((x) => idOf(x) === idOf(d)))] : [];
+/** the same with Grafana switched on: everything below looks at the whole set */
+const switched = on ? helm('grafana.enabled=true') : [];
+const docs = on ? [...today.filter((d) => !switched.some((x) => idOf(x) === idOf(d))), ...switched] : [];
 const nsOf = (d: any) => d.metadata.namespace ?? NS;
 const get = (kind: string, name: string, from = docs) => from.find((d) => d.kind === kind && d.metadata.name === name)!;
 
@@ -41,27 +42,36 @@ test('production is OFF, and its list of logs is tin and helium only', () => {
   expect(values.collect.nitrite.logs).toEqual(['tin', 'helium']);
 });
 
-test('the app: last wave of root and no later wave inside, so a part that waits (Cloudflare\'s values) holds up nothing', () => {
+test('the app is the last wave of root; inside, what collects comes first and Grafana last: a broken sign-in holds up nothing', () => {
   const others = ['dev.yaml', 'dev-ingress.yaml', 'nitrite-staging.yaml'].flatMap((f) => docsOf(read(`gitops/clusters/raichu-emerald/${f}`)));
   const wave = (d: any) => Number(d.metadata.annotations?.['argocd.argoproj.io/sync-wave'] ?? 0);
   expect(wave(app)).toBe(Math.max(...others.filter((d) => d.kind === 'Application').map(wave)));
   expect(app.spec.destination.namespace).toBe(NS);
-  for (const d of docs) expect(wave(d)).toBeLessThanOrEqual(0);
+  for (const d of today) expect([idOf(d), wave(d) <= 0]).toEqual([idOf(d), true]);
+  for (const d of docs.filter((x) => !today.some((y) => idOf(y) === idOf(x)) && !['Service', 'ConfigMap'].includes(x.kind))) expect([idOf(d), wave(d) >= 4]).toEqual([idOf(d), true]);
+  // a disk waits for its pod: in an earlier wave it would wait for ever
+  for (const d of docs.filter((x) => (x.kind === 'PersistentVolumeClaim' && x.metadata.name === 'grafana') || /^grafana\.integreatly/.test(x.apiVersion) || idOf(x) === 'ExternalSecret/monitoring/grafana-login')) expect([idOf(d), wave(d)]).toEqual([idOf(d), 6]);
 });
 
 describe.skipIf(!on)('rendered', () => {
   const pods = podsOf(docs);
 
-  test('Grafana and the tunnel are switched off until Cloudflare\'s values exist: nothing waits, nothing turns root red', () => {
-    expect(values.tunnel.enabled).toBe(false);
+  test('Grafana is switched off in git: no Grafana, nothing public, nothing that waits', () => {
+    expect(values.grafana.enabled).toBe(false);
     expect(podsOf(today).map((p) => p.name).sort()).toEqual(['alloy', 'grafana-operator', 'kube-state-metrics', 'victoria-logs', 'victoria-metrics']);
-    expect(today.filter((d) => String(d.apiVersion).startsWith('grafana.integreatly.org'))).toEqual([]);
-    expect(JSON.stringify(today)).not.toMatch(/CLOUDFLARED_TOKEN|CF_ACCESS|aws-ssm/);
+    expect(today.filter((d) => String(d.apiVersion).startsWith('grafana.integreatly.org') || d.kind === 'Ingress')).toEqual([]);
+    expect(JSON.stringify(today)).not.toMatch(/grafana-logto-app|aws-ssm/);
     expect(today.filter((d) => d.kind === 'PersistentVolumeClaim').map((d) => d.metadata.name)).not.toContain('grafana'); // it would wait for its pod
   });
 
+  test('a change of the front door or of the sign-in never restarts Alloy: its fingerprint is made of its own files', () => {
+    expect(read('gitops/charts/monitoring/templates/alloy.yaml')).toContain('.Files.Glob "files/{alloy,queries,database}/**"');
+    const sum = (list: any[]) => get('StatefulSet', 'alloy', list).spec.template.metadata.annotations['checksum/config'];
+    expect(sum(helm('grafana.enabled=true', 'grafana.host=other.example.com'))).toBe(sum(today));
+  });
+
   test('seven pods, one of each', () => {
-    expect(pods.map((p) => p.name).sort()).toEqual(['alloy', 'cloudflared', 'grafana', 'grafana-operator', 'kube-state-metrics', 'victoria-logs', 'victoria-metrics']);
+    expect(pods.map((p) => p.name).sort()).toEqual(['alloy', 'grafana', 'grafana-front', 'grafana-operator', 'kube-state-metrics', 'victoria-logs', 'victoria-metrics']);
     for (const d of docs.filter((x) => ['Deployment', 'StatefulSet'].includes(x.kind))) expect([d.metadata.name, d.spec.replicas]).toEqual([d.metadata.name, 1]);
     expect(get('Grafana', 'grafana').spec.deployment.spec.replicas).toBe(1);
   });
@@ -92,14 +102,14 @@ describe.skipIf(!on)('rendered', () => {
         expect([what, Boolean(c.resources.requests.cpu && c.resources.requests.memory && c.resources.limits.memory)]).toEqual([what, true]);
         if (p.kind === 'Grafana') continue; // image and security context: the operator's
         // by digest too: Alloy holds the caches' passwords and sees every log line (the operator's image: its chart)
-        expect([what, /^[a-z][\w./-]*:v?\d+\.\d+\.\d+(@sha256:[0-9a-f]{64})?$/.test(c.image)]).toEqual([what, true]);
+        expect([what, /^[a-z][\w./-]*:v?\d+\.\d+\.\d+(-[a-z-]+)?(@sha256:[0-9a-f]{64})?$/.test(c.image)]).toEqual([what, true]);
         if (p.name !== 'grafana-operator') expect(c.image).toContain('@sha256:');
         expect([what, c.securityContext.readOnlyRootFilesystem, c.securityContext.allowPrivilegeEscalation]).toEqual([what, true, false]);
       }
     }
     expect(get('Grafana', 'grafana').spec.version).toMatch(/^\d+\.\d+\.\d+$/);
     const mem = pods.reduce((s, p) => s + p.spec.containers.reduce((x: number, c: any) => x + parseInt(c.resources.requests.memory), 0), 0);
-    expect(mem).toBeLessThanOrEqual(912); // the plan's 880 Mi + the tunnel's 32
+    expect(mem).toBeLessThanOrEqual(896); // the plan's 880 Mi + the front door's 16
   });
 
   test('the stores and Grafana are not moved to save money; nothing with a disk ever runs twice', () => {
@@ -125,14 +135,19 @@ describe.skipIf(!on)('rendered', () => {
       expect(c.env.map((e: any) => [e.name, e.value, e.valueFrom.secretKeyRef.name])).toEqual([['PASSWORD', undefined, 'monitoring-logins']]);
     }
     // a password never stands in a pod in plain text
-    for (const p of pods) for (const c of p.spec.containers) for (const e of c.env ?? []) if (/PASSWORD|TOKEN|SECRET|ADMIN|^CACHE_|^CF_/.test(e.name)) expect([p.name, e.name, e.value, Boolean(e.valueFrom?.secretKeyRef)]).toEqual([p.name, e.name, undefined, true]);
+    for (const p of pods) for (const c of p.spec.containers) for (const e of c.env ?? []) if (/PASSWORD|TOKEN|SECRET|ADMIN|^CACHE_|CLIENT_ID/.test(e.name)) expect([p.name, e.name, e.value, Boolean(e.valueFrom?.secretKeyRef)]).toEqual([p.name, e.name, undefined, true]);
     const env = Object.fromEntries(get('Grafana', 'grafana').spec.deployment.spec.template.spec.containers[0].env.map((e: any) => [e.name, e.valueFrom?.secretKeyRef?.key]));
     expect([env.GF_SECURITY_ADMIN_USER, env.GF_SECURITY_ADMIN_PASSWORD]).toEqual(['GRAFANA_ADMIN_USER', 'GRAFANA_ADMIN_PASSWORD']);
     const cfg = get('ConfigMap', 'alloy').data['collect.tpl.alloy'];
     expect(cfg).toMatch(/auth \{\s+basic \{\s+username = "monitoring"\s+password = sys\.env\("ALLOY_PASSWORD"\)/);
-    expect(docs.filter((d) => d.kind === 'Secret')).toEqual([]);
+    // the one Secret in the chart is empty: the sign-in Job fills it (monitoring-front.test.ts)
+    expect(docs.filter((d) => d.kind === 'Secret').map((d) => [d.metadata.name, d.data, d.stringData])).toEqual([['grafana-logto-app', undefined, undefined]]);
     expect(get('ExternalSecret', 'monitoring-logins').spec.refreshPolicy).toBe('CreatedOnce');
-    expect(get('ExternalSecret', 'cloudflared').spec.data).toEqual([{ secretKey: 'TUNNEL_TOKEN', remoteRef: { key: 'CLOUDFLARED_TOKEN' } }]);
+    expect([get('ExternalSecret', 'grafana-login').spec.secretStoreRef.name, get('ExternalSecret', 'grafana-login').spec.data]).toEqual(['nitrite-staging', [
+      { secretKey: 'GRAFANA_APP_ID', remoteRef: { key: 'grafana-logto-app', property: 'GRAFANA_APP_ID' } },
+      { secretKey: 'GRAFANA_APP_SECRET', remoteRef: { key: 'grafana-logto-app', property: 'GRAFANA_APP_SECRET' } },
+    ]]);
+    expect(docs.filter((d) => d.metadata.name === 'aws-ssm')).toEqual([]); // SSM is asked only for the alarms' three values
   });
 
   // ---- the way of a line and of a number
@@ -200,16 +215,19 @@ describe.skipIf(!on)('rendered', () => {
     expect(get('Deployment', 'kube-state-metrics').spec.template.spec.containers[0].args).toContain('--namespaces=nitrite-staging,monitoring');
   });
 
-  test('rights in staging: Alloy reads pods and their logs, kube-state-metrics lists objects, external-secrets two named Secrets', () => {
+  test('rights in staging: Alloy reads pods and their logs, kube-state-metrics lists objects, external-secrets four named Secrets, the sign-in Job one', () => {
     expect(rules(docs, 'nitrite-staging')).toEqual([
       { role: 'monitoring-alloy', apiGroups: [''], resources: ['pods'], verbs: ['get', 'list', 'watch'] },
       { role: 'monitoring-alloy', apiGroups: [''], resources: ['pods/log'], verbs: ['get'] },
       { role: 'monitoring-kube-state-metrics', apiGroups: [''], resources: ['pods', 'persistentvolumeclaims'], verbs: ['list', 'watch'] },
       { role: 'monitoring-kube-state-metrics', apiGroups: ['batch'], resources: ['jobs', 'cronjobs'], verbs: ['list', 'watch'] },
       { role: 'monitoring-kube-state-metrics', apiGroups: ['apps'], resources: ['deployments', 'statefulsets'], verbs: ['list', 'watch'] },
-      { role: 'monitoring-eso-reader', apiGroups: [''], resources: ['secrets'], resourceNames: ['nitrite-cache-passwords', 'nitrite-statecache-password', 'monitoring-maindb-role'], verbs: ['get'] },
+      { role: 'monitoring-eso-reader', apiGroups: [''], resources: ['secrets'], resourceNames: ['nitrite-cache-passwords', 'nitrite-statecache-password', 'monitoring-maindb-role', 'grafana-logto-app'], verbs: ['get'] },
       { role: 'monitoring-eso-reader', apiGroups: ['authorization.k8s.io'], resources: ['selfsubjectrulesreviews'], verbs: ['create'] },
+      { role: 'grafana-sign-in-app', apiGroups: [''], resources: ['secrets'], resourceNames: ['grafana-logto-app'], verbs: ['get', 'patch'] },
     ]);
+    // switched off, nobody reads the sign-in's Secret
+    expect(JSON.stringify(rules(today, 'nitrite-staging'))).not.toContain('grafana-logto-app');
     // no pod runs with the account that may read those Secrets
     expect(pods.map((p) => p.spec.serviceAccountName)).not.toContain('eso-reader');
   });
@@ -224,6 +242,7 @@ describe.skipIf(!on)('rendered', () => {
       ['ClusterRoleBinding', 'monitoring', 'ClusterRole', 'monitoring-alloy-disks', 'alloy'],
       ['RoleBinding', 'monitoring', 'Role', 'grafana-operator', 'grafana-operator'],
       ['RoleBinding', 'monitoring', 'Role', 'monitoring-kube-state-metrics', 'kube-state-metrics'],
+      ['RoleBinding', 'nitrite-staging', 'Role', 'grafana-sign-in-app', 'grafana-sign-in-app'],
       ['RoleBinding', 'nitrite-staging', 'Role', 'monitoring-alloy', 'alloy'],
       ['RoleBinding', 'nitrite-staging', 'Role', 'monitoring-eso-reader', 'eso-reader'],
       ['RoleBinding', 'nitrite-staging', 'Role', 'monitoring-kube-state-metrics', 'kube-state-metrics'],
@@ -233,39 +252,32 @@ describe.skipIf(!on)('rendered', () => {
   });
 
   // ---- the way in
-  test('no Ingress and no open Service: Grafana is reached through the tunnel only', () => {
-    expect(docs.filter((d) => d.kind === 'Ingress')).toEqual([]);
+  test('one public address, and it leads to the front door only (monitoring-front.test.ts)', () => {
+    expect(docs.filter((d) => d.kind === 'Ingress').map((d) => d.spec.rules.map((r: any) => [r.host, r.http.paths.map((p: any) => p.backend.service.name)]))).toEqual([[['grafana.snatcherseal.com', ['grafana-front']]]]);
     for (const s of docs.filter((d) => d.kind === 'Service')) expect([s.metadata.name, s.spec.type ?? 'ClusterIP']).toEqual([s.metadata.name, 'ClusterIP']);
-    expect(docs.filter((d) => d.kind === 'Service').map((d) => d.metadata.name)).not.toContain('cloudflared');
-    expect(get('Deployment', 'cloudflared').spec.template.spec.containers[0].args).toContain('--no-autoupdate');
+    // the front door finds Grafana by these labels
+    expect(get('Grafana', 'grafana').spec.deployment.spec.template.metadata.labels).toMatchObject(get('Service', 'grafana-behind-front').spec.selector);
+    expect(JSON.stringify(docs)).not.toMatch(/cloudflared/i);
   });
 
-  test('Grafana checks the token of Cloudflare itself: key, issuer, audience; role Editor; no other way in for people', () => {
+  test('people: our own sign-in and nothing else (who gets in is tried in the real Grafana: monitoring-login.test.ts)', () => {
     const g = get('Grafana', 'grafana').spec;
-    const jwt = g.config['auth.jwt'];
-    expect(jwt.enabled).toBe('true');
-    expect(jwt.header_name).toBe('Cf-Access-Jwt-Assertion');
-    expect(jwt.jwk_set_url).toBe('$__env{CF_ACCESS_TEAM_URL}/cdn-cgi/access/certs');
-    expect(JSON.parse(jwt.expect_claims)).toEqual({ iss: '$__env{CF_ACCESS_TEAM_URL}', aud: ['$__env{CF_ACCESS_AUD}'] });
-    expect([jwt.role_attribute_path, jwt.role_attribute_strict, jwt.allow_assign_grafana_admin, jwt.url_login]).toEqual(["email && 'Editor'", 'true', 'false', 'false']);
+    expect(Object.keys(g.config).filter((s) => s.startsWith('auth.')).sort()).toEqual(['auth.anonymous', 'auth.basic', 'auth.generic_oauth']);
+    const o = g.config['auth.generic_oauth'];
+    expect([o.auth_url, o.token_url, o.api_url].map((u: string) => u.replace(`https://${values.grafana.signIn.host}`, ''))).toEqual(['/oidc/auth', '/oidc/token', '/oidc/me']);
+    expect(o.tls_skip_verify_insecure).toBeUndefined();
     // both values from the Secret and NOT optional: without them the pod does not start
     const env = Object.fromEntries(g.deployment.spec.template.spec.containers[0].env.map((e: any) => [e.name, e.valueFrom?.secretKeyRef]));
-    for (const key of ['CF_ACCESS_TEAM_URL', 'CF_ACCESS_AUD']) expect(env[key]).toEqual({ name: 'grafana-login', key });
-    expect(Object.keys(g.config).filter((s) => s.startsWith('auth.')).sort()).toEqual(['auth.anonymous', 'auth.basic', 'auth.jwt']);
-    expect(g.config['auth.anonymous'].enabled).toBe('false');
-    expect(g.config.users.allow_sign_up).toBe('false');
-    expect(g.config.auth.disable_login_form).toBe('true');
+    expect([env.GF_AUTH_GENERIC_OAUTH_CLIENT_ID, env.GF_AUTH_GENERIC_OAUTH_CLIENT_SECRET]).toEqual([{ name: 'grafana-login', key: 'GRAFANA_APP_ID' }, { name: 'grafana-login', key: 'GRAFANA_APP_SECRET' }]);
     expect(g.config.security.disable_brute_force_login_protection).toBe('false');
     expect(g.config.unified_alerting.enabled).toBe('true');
-    expect(g.config.metrics.enabled).toBe('false');
-    expect(g.config.public_dashboards.enabled).toBe('false');
   });
 
   test('Grafana loads no plugin without a fixed version and starts only our two data sources', () => {
     const g = get('Grafana', 'grafana').spec;
     expect(g.config.plugins.preinstall_auto_update).toBe('false');
     const off = g.config.plugins.disable_plugins.split(',');
-    for (const p of ['grafana-lokiexplore-app', 'grafana-metricsdrilldown-app', 'grafana-postgresql-datasource', 'elasticsearch', 'stackdriver']) expect(off).toContain(p);
+    for (const p of ['grafana-assistantonboarding-app', 'grafana-lokiexplore-app', 'grafana-metricsdrilldown-app', 'grafana-postgresql-datasource', 'elasticsearch', 'stackdriver']) expect(off).toContain(p);
     for (const p of ['prometheus', 'victoriametrics-logs-datasource']) expect(off).not.toContain(p);
     const env = g.deployment.spec.template.spec.containers[0].env.find((e: any) => e.name === 'GF_PLUGINS_PREINSTALL_SYNC');
     expect(env.value).toMatch(/^victoriametrics-logs-datasource@\d+\.\d+\.\d+$/);

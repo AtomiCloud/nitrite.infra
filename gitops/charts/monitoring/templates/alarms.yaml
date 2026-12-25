@@ -1,5 +1,5 @@
 {{- /* alarms/alarms.yaml -> Grafana rules. Grafana shows them as soon as it runs; they are SENT only with `alarms.send`. */}}
-{{- if .Values.tunnel.enabled }}
+{{- if .Values.grafana.enabled }}
 {{- $on := include "monitoring.namespaces" . | fromJsonArray }}
 {{- $every := list }}
 {{- range $on }}{{ $every = append $every (printf "label_set(vector(1), \"namespace\", %q)" .) }}{{ end }}
@@ -32,6 +32,8 @@ kind: GrafanaAlertRuleGroup
 metadata:
   name: alarms
   namespace: {{ .Release.Namespace }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "6"
 spec:
   instanceSelector: {{ toJson $selector }}
   folderRef: snatcherseal
@@ -41,12 +43,29 @@ spec:
   rules: {{- toYaml $rules | nindent 4 }}
 {{- if .Values.alarms.send }}
 ---
-# from berta's terraform, SSM path `tunnel.ssmPath`. The on-call tool is changed HERE and nowhere else
+apiVersion: external-secrets.io/v1
+kind: SecretStore
+metadata:
+  name: aws-ssm
+  namespace: {{ .Release.Namespace }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-5"
+spec:
+  provider:
+    aws:
+      service: ParameterStore
+      region: ap-southeast-1
+      prefix: {{ .Values.alarms.ssmPath }}
+      # No auth block: ESO uses its EKS Pod Identity role. This store reads only the path above
+---
+# from terraform. The on-call tool is changed HERE and nowhere else
 apiVersion: external-secrets.io/v1
 kind: ExternalSecret
 metadata:
   name: alarms
   namespace: {{ .Release.Namespace }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "6"
 spec:
   refreshInterval: 1h
   secretStoreRef: { kind: SecretStore, name: aws-ssm }
@@ -64,6 +83,8 @@ kind: GrafanaContactPoint
 metadata:
   name: {{ $name }}
   namespace: {{ $.Release.Namespace }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "6"
 spec:
   instanceSelector: {{ toJson $selector }}
   name: {{ $name }}
@@ -88,6 +109,8 @@ kind: GrafanaNotificationPolicy
 metadata:
   name: alarms
   namespace: {{ .Release.Namespace }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "6"
 spec:
   instanceSelector: {{ toJson $selector }}
   route:
@@ -104,6 +127,8 @@ kind: GrafanaAlertRuleGroup
 metadata:
   name: sign-of-life
   namespace: {{ .Release.Namespace }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "6"
 spec:
   instanceSelector: {{ toJson $selector }}
   folderRef: snatcherseal

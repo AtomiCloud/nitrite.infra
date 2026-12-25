@@ -9,7 +9,7 @@ One set for staging and production, namespace `monitoring`, on staging's spot se
 | VictoriaLogs | log lines, 14 days and never more than 18 GB |
 | kube-state-metrics | state of pods, jobs and disks |
 | Grafana + its operator | dashboards and alarms, all from git |
-| cloudflared | the only way in from the internet |
+| nginx (`front.yaml`) | the only way in from the internet, in front of Grafana |
 
 **`namespace`** is on every number and every log line: `nitrite` = production, `nitrite-staging` = staging,
 `monitoring` = this set itself. A number without it is not stored. Every dashboard has it as its dropdown.
@@ -18,7 +18,14 @@ One set for staging and production, namespace `monitoring`, on staging's spot se
 not even its website is asked. In the first minutes after it is switched on, the counters also count the old lines that
 the servers still hold: ignore production's counters of that hour.
 
-**Grafana's switch:** `tunnel.enabled`. Off = no Grafana and no cloudflared, until Cloudflare's three values are in SSM.
+**Grafana's switch:** `grafana.enabled`. Off = no Grafana, nothing public. Turn it on when the certificate of its host is
+issued.
+
+**Who gets into Grafana:** people sign in with our own sign-in (`grafana.signIn`), and only the roles `owner` and `admin`
+get in, as Editors (enough to mute an alarm). Everybody else is refused before an account is made. Grafana reads the roles
+at the login: who loses the role is out after 8 hours at most, or 1 hour without use. To put somebody out at once: Grafana's
+emergency login (below), Administration, Users, "Force logout". `gitops/monitoring-login.test.ts` tries all of it in the
+real Grafana with a made-up sign-in.
 
 **The alarms' switch:** `alarms.send`. Off = alarms are only seen in Grafana. On needs three values in SSM (see
 `values.yaml`). `alarms.pages` lists the namespaces that may call a person: production only.
@@ -95,10 +102,9 @@ After a zinc release that changes one of these tables: make the schema file agai
 - `monitoring-logins` is new when the app is deleted and made again, but Grafana's disk still has the old login: then
   `grafana cli admin reset-admin-password` in its pod, or a new disk.
 - `monitoring-logins` is made once. A login that is added later needs a Secret of its own.
-- Emergency login (when Cloudflare is down): `kubectl -n monitoring port-forward svc/grafana-service 3000`, then open
-  `http://<name>:<password>@localhost:3000`. Name and password: keys `GRAFANA_ADMIN_USER` and `GRAFANA_ADMIN_PASSWORD` of
-  the Secret `monitoring-logins`. There is no password form.
-- A new value in SSM reaches Grafana's and cloudflared's Secret within an hour. Grafana then restarts by itself,
-  cloudflared must be restarted by hand.
+- Emergency login (when the sign-in is down). It works only from inside the cluster, the front door never lets it through:
+  `kubectl -n monitoring port-forward svc/grafana-service 3000`, then open `http://<name>:<password>@localhost:3000`. Name and
+  password: keys `GRAFANA_ADMIN_USER` and `GRAFANA_ADMIN_PASSWORD` of the Secret `monitoring-logins`. There is no password form.
+- A new secret of the sign-in app reaches `grafana-login` within an hour; Grafana reads it only when it starts.
 - Argo CD never deletes a disk, but deleting the namespace `monitoring` still does.
 - Alloy may use one CPU at most, so that it never slows down its neighbours. Then it is late, but it loses no line.

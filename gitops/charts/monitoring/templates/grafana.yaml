@@ -1,6 +1,7 @@
-{{- if .Values.tunnel.enabled }}
+{{- if .Values.grafana.enabled }}
+# Everything of Grafana is wave 6, after our sign-in (sign-in-app.yaml): when one of them is broken, logs and numbers go on.
 # Grafana, run by the Grafana operator. The operator looks at this namespace only (gitops/monitoring/values/operator.yaml).
-{{ include "monitoring.disk" (list . "grafana" .Values.grafana.disk) }}
+{{ include "monitoring.disk" (list . "grafana" .Values.grafana.disk 6) }}
 ---
 apiVersion: grafana.integreatly.org/v1beta1
 kind: Grafana
@@ -10,6 +11,8 @@ metadata:
   labels:
     grafana: snatcherseal # what every dashboard, data source and alarm points at (instanceSelector)
     {{- include "monitoring.labels" "grafana" | nindent 4 }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "6"
 spec:
   version: {{ .Values.grafana.version | quote }}
   disableDefaultAdminSecret: true # ours: monitoring-logins, random name and password
@@ -20,32 +23,44 @@ spec:
       # five wrong tries lock a login for five minutes (pods in the cluster can reach the page directly)
       disable_brute_force_login_protection: "false"
       cookie_secure: "true"
+      cookie_samesite: lax # "strict" would lose the way back from the sign-in
+      allow_embedding: "false"
+      disable_gravatar: "true" # it would send a fingerprint of everybody's e-mail address to gravatar.com
       strict_transport_security: "true"
     users:
       allow_sign_up: "false"
       allow_org_create: "false"
     auth:
       disable_login_form: "true"
+      oauth_allow_insecure_email_lookup: "false" # an account belongs to one login, never to whoever has the same e-mail
+      # roles are read at the login only: who loses the role is out after 8 hours, or 1 hour without use
+      login_maximum_lifetime_duration: 8h
+      login_maximum_inactive_lifetime_duration: 1h
     auth.anonymous:
       enabled: "false"
+      hide_version: "true" # not shown to strangers (the source of the login page still has it)
     auth.basic:
       enabled: "true" # only for the operator and a port-forward: the one login there is has a random name and password
-    # People: ONE sign-in, at Cloudflare, in front of the tunnel. Cloudflare adds a signed token to every request and
-    # Grafana checks it itself: Cloudflare's keys, who signed it (iss) and that it was made for THIS application (aud;
-    # without that any other Cloudflare login of the account would pass). The header alone opens nothing.
-    auth.jwt:
+    # People: ONE way in, our own sign-in (Logto), and only with the role owner or admin. A customer has neither.
+    auth.generic_oauth:
       enabled: "true"
-      header_name: Cf-Access-Jwt-Assertion
-      jwk_set_url: $__env{CF_ACCESS_TEAM_URL}/cdn-cgi/access/certs
-      cache_ttl: 60m
-      expect_claims: '{"iss": "$__env{CF_ACCESS_TEAM_URL}", "aud": ["$__env{CF_ACCESS_AUD}"]}'
-      username_claim: email
-      email_claim: email
-      auto_sign_up: "true" # the list of people is Cloudflare's
-      role_attribute_path: "email && 'Editor'" # enough to mute an alarm; nobody is Admin by token; no e-mail = refused
-      role_attribute_strict: "true"
+      name: SnatcherSeal
+      auto_login: "true"
+      auth_url: https://{{ .Values.grafana.signIn.host }}/oidc/auth
+      token_url: https://{{ .Values.grafana.signIn.host }}/oidc/token
+      api_url: https://{{ .Values.grafana.signIn.host }}/oidc/me
+      signout_redirect_url: https://{{ .Values.grafana.signIn.host }}/oidc/session/end?post_logout_redirect_uri={{ printf "https://%s" .Values.grafana.host | urlquery }}
+      scopes: openid profile email roles
+      auth_style: InHeader
+      use_pkce: "true"
+      use_refresh_token: "false"
+      allow_sign_up: "true" # the account is made at the first login; the rule below refuses everybody else BEFORE that
+      # `roles` is a list of names, and [*] makes sure of it: in a plain text 'owner' would also be found in "superowner".
+      # Editor is enough to mute an alarm; nobody is Admin by this login
+      role_attribute_path: "contains(roles[*], 'owner') && 'Editor' || contains(roles[*], 'admin') && 'Editor'"
+      role_attribute_strict: "true" # no answer = refused (else everybody would be a Viewer)
       allow_assign_grafana_admin: "false"
-      url_login: "false"
+      skip_org_role_sync: "false"
     unified_alerting:
       enabled: "true"
     public_dashboards:
@@ -85,9 +100,9 @@ spec:
               env:
                 - { name: GF_SECURITY_ADMIN_USER, valueFrom: { secretKeyRef: { name: monitoring-logins, key: GRAFANA_ADMIN_USER } } }
                 - { name: GF_SECURITY_ADMIN_PASSWORD, valueFrom: { secretKeyRef: { name: monitoring-logins, key: GRAFANA_ADMIN_PASSWORD } } }
-                # not optional: without them Grafana must not start (an empty audience would check nothing)
-                - { name: CF_ACCESS_TEAM_URL, valueFrom: { secretKeyRef: { name: grafana-login, key: CF_ACCESS_TEAM_URL } } }
-                - { name: CF_ACCESS_AUD, valueFrom: { secretKeyRef: { name: grafana-login, key: CF_ACCESS_AUD } } }
+                # not optional: without them Grafana does not start
+                - { name: GF_AUTH_GENERIC_OAUTH_CLIENT_ID, valueFrom: { secretKeyRef: { name: grafana-login, key: GRAFANA_APP_ID } } }
+                - { name: GF_AUTH_GENERIC_OAUTH_CLIENT_SECRET, valueFrom: { secretKeyRef: { name: grafana-login, key: GRAFANA_APP_SECRET } } }
                 # loaded from grafana.com at the first start, then on the disk
                 - { name: GF_PLUGINS_PREINSTALL_SYNC, value: {{ .Values.grafana.logsPlugin | quote }} }
               resources: {{- toYaml .Values.grafana.resources | nindent 16 }}
@@ -96,6 +111,24 @@ spec:
           volumes:
             - name: disk
               persistentVolumeClaim: { claimName: grafana }
+---
+# Grafana as an app of our sign-in: made inside the cluster, never in git and never in SSM
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: grafana-login
+  namespace: {{ .Release.Namespace }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "6"
+spec:
+  refreshInterval: 1h
+  secretStoreRef: { kind: SecretStore, name: {{ .Values.grafana.signIn.namespace }} }
+  target:
+    name: grafana-login
+    creationPolicy: Owner
+  data:
+    - { secretKey: GRAFANA_APP_ID, remoteRef: { key: grafana-logto-app, property: GRAFANA_APP_ID } }
+    - { secretKey: GRAFANA_APP_SECRET, remoteRef: { key: grafana-logto-app, property: GRAFANA_APP_SECRET } }
 {{- range $s := list
   (dict "name" "numbers" "title" "Numbers" "type" "prometheus" "url" "victoria-metrics" "port" 8428 "key" "VICTORIA_METRICS_PASSWORD" "default" true)
   (dict "name" "logs" "title" "Logs" "type" "victoriametrics-logs-datasource" "url" "victoria-logs" "port" 9428 "key" "VICTORIA_LOGS_PASSWORD" "default" false) }}
@@ -105,6 +138,8 @@ kind: GrafanaDatasource
 metadata:
   name: {{ $s.name }}
   namespace: {{ $.Release.Namespace }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "6"
 spec:
   instanceSelector: { matchLabels: { grafana: snatcherseal } }
   valuesFrom:

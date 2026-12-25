@@ -24,7 +24,8 @@ capabilities: { drop: [ALL] }
 {{- toJson $on }}
 {{- end }}
 
-{{/* a disk that Argo CD never deletes: (list $ "<name>" "<size>") */}}
+{{/* a disk that Argo CD never deletes: (list $ "<name>" "<size>"), and its wave when it is not 0: a disk waits for its pod,
+so the two must be in the same wave */}}
 {{- define "monitoring.disk" -}}
 apiVersion: v1
 kind: PersistentVolumeClaim
@@ -35,6 +36,9 @@ metadata:
   annotations:
     # gp3 deletes the disk together with the claim
     argocd.argoproj.io/sync-options: Prune=false,Delete=false
+    {{- if gt (len .) 3 }}
+    argocd.argoproj.io/sync-wave: {{ index . 3 | quote }}
+    {{- end }}
 spec:
   accessModes: [ReadWriteOnce]
   storageClassName: {{ (index . 0).Values.storageClass }}

@@ -86,12 +86,13 @@ kubeStateMetrics:
     limits: { memory: 96Mi }
 
 grafana:
-  version: 13.3.3
+  version: 13.4.1
   logsPlugin: victoriametrics-logs-datasource@0.36.1
-  # everything Grafana 13.3.3 would load or start by itself. After a new Grafana version look again:
+  # everything Grafana 13.4.1 would load or start by itself. After a new Grafana version look again:
   # its log line "Installing plugins" must name nothing but the plugin above and prometheus (that one is in the image)
   pluginsOff:
     - grafana-advisor-app
+    - grafana-assistantonboarding-app
     - grafana-exploretraces-app
     - grafana-lokiexplore-app
     - grafana-metricsdrilldown-app
@@ -136,27 +137,12 @@ grafana:
       requests: { cpu: 10m, memory: 16Mi }
       limits: { memory: 64Mi }
 
-# The only way in from the internet: Cloudflare -> cloudflared -> Grafana (never the shared load balancer). berta's
-# terraform makes the tunnel (ONE route: grafana.snatcherseal.com -> http://grafana-service.monitoring.svc:3000), the
-# list of people who may enter (their addresses are never in this repo) and the three values in SSM:
-#   CLOUDFLARED_TOKEN    the tunnel's token
-#   CF_ACCESS_TEAM_URL   https://<team>.cloudflareaccess.com, no slash at the end: who signs the login
-#   CF_ACCESS_AUD        which application the login is for
-# THE SWITCH: false = no Grafana, no cloudflared and nothing that waits for those values (it would turn root red in Argo
-# CD). Logs and numbers are collected all the same. Turn it on when the three values are in SSM.
-tunnel:
-  enabled: false
-  image: cloudflare/cloudflared:2026.12.2@sha256:1984c699f48667554b8249e4f4953bf3d217ec20a9f6974a3770fb79712087e4
-  ssmPath: /nitrite-staging/raichu/monitoring/
-  resources:
-    requests: { cpu: 10m, memory: 32Mi }
-    limits: { memory: 128Mi }
-
 # The alarms themselves: alarms/alarms.yaml. A PAGE calls a person day and night, a MESSAGE does not (label `level`).
 alarms:
   pages: [nitrite] # production only. While we prove the alarms on staging: add nitrite-staging
-  # false = the alarms are only seen in Grafana. true needs three more values in SSM, same path as the tunnel's:
+  # false = the alarms are only seen in Grafana. true needs three values in SSM, under `ssmPath`:
   #   ALARM_WEBHOOK_URL       where alarms go (a plain webhook: any on-call tool)
   #   ALARM_SIGN_OF_LIFE_URL  gets a sign of life every 5 minutes; that tool must call when none came for 10 minutes
   #   KTMB_WALLET_LIMIT       ringgit, a plain number
   send: false
+  ssmPath: /nitrite-staging/raichu/monitoring/

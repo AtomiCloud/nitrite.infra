@@ -1,10 +1,12 @@
 {{- /* dashboards/<name>.json = one dashboard. They are MADE by scripts/monitoring-dashboards.ts: change that file. */}}
-{{- if .Values.tunnel.enabled }}
+{{- if .Values.grafana.enabled }}
 apiVersion: grafana.integreatly.org/v1beta1
 kind: GrafanaFolder
 metadata:
   name: snatcherseal
   namespace: {{ .Release.Namespace }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "6"
 spec:
   instanceSelector: { matchLabels: { grafana: snatcherseal } }
   title: SnatcherSeal
@@ -16,6 +18,8 @@ kind: GrafanaDashboard
 metadata:
   name: {{ base $path | trimSuffix ".json" }}
   namespace: {{ $.Release.Namespace }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "6"
 spec:
   instanceSelector: { matchLabels: { grafana: snatcherseal } }
   folderRef: snatcherseal
