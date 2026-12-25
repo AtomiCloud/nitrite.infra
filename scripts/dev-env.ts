@@ -20,12 +20,15 @@ const SWITCH_FILES = [
   'gitops/nitrite-dev/switch/values.yaml',
   'gitops/nitrite-dev/switch/component/kustomization.yaml',
   'gitops/nitrite-dev/switch/hooks/kustomization.yaml',
+  'gitops/nitrite-dev/switch/hooks-silicon/kustomization.yaml',
   'gitops/nitrite-dev/secrets/zinc/kustomization.yaml',
   'gitops/nitrite-dev/secrets/zinc/dev-switch.yaml',
   'gitops/nitrite-dev/secrets/argon/kustomization.yaml',
   'gitops/nitrite-dev/secrets/argon/dev-switch.yaml',
+  'gitops/nitrite-dev/secrets/silicon/kustomization.yaml',
+  'gitops/nitrite-dev/secrets/silicon/dev-switch.yaml',
 ];
-export const DEV_APPS = ['nitrite-dev-data', 'nitrite-dev-lithium', 'nitrite-dev-zinc', 'nitrite-dev-argon'];
+export const DEV_APPS = ['nitrite-dev-data', 'nitrite-dev-lithium', 'nitrite-dev-zinc', 'nitrite-dev-argon', 'nitrite-dev-silicon'];
 
 export class Refused extends Error {}
 
@@ -173,7 +176,7 @@ export async function main(argv: string[], io: IO) {
       io.kubectl(['annotate', 'externalsecret', 'zinc', `force-sync=${now}`, '--overwrite']);
       // 3. press Sync only when no operation runs (a press while Argo CD heals the deleted Jobs is dropped), PROVE it was taken
       //    (the operation's start time changed), and wait until it is over: the hooks (connect-grant, provisioner, test user) are part of it.
-      for (const app of ['nitrite-dev-lithium', 'nitrite-dev-zinc']) {
+      for (const app of ['nitrite-dev-lithium', 'nitrite-dev-zinc', 'nitrite-dev-silicon']) { // silicon last: its sign-in step makes its Logto app in the NEW Logto
         await poll(`no running operation on ${app}`, () => get(app, '{.operation}').trim() === '' && get(app, '{.status.operationState.phase}').trim() !== 'Running', 180);
         const before = get(app, '{.status.operationState.startedAt}').trim();
         argo(app);
@@ -184,9 +187,9 @@ export async function main(argv: string[], io: IO) {
       }
       // 4. the NEW Jobs ran on the new database (the old ones were deleted above): then argon and zinc start again with the new ids
       for (const job of ['lithium-provisioner']) await poll(`Job ${job} to succeed`, () => kube(['get', 'job', job, '-o', 'jsonpath={.status.succeeded}']).trim() === '1', 120);
-      io.kubectl(['rollout', 'restart', 'deployment/zinc-api', 'deployment/nitrite-argon']); // Reloader does not watch nitrite-dev
-      for (const d of ['zinc-api', 'nitrite-argon']) io.kubectl(['rollout', 'status', `deployment/${d}`, '--timeout=300s']);
-      io.out('Wiped and back: new Postgres, Sync of nitrite-dev-lithium and nitrite-dev-zinc taken and finished, provisioner Job done, zinc and argon restarted. Check: scripts/dev-env status --cluster');
+      io.kubectl(['rollout', 'restart', 'deployment/zinc-api', 'deployment/nitrite-argon', 'deployment/nitrite-silicon']); // Reloader does not watch nitrite-dev
+      for (const d of ['zinc-api', 'nitrite-argon', 'nitrite-silicon']) io.kubectl(['rollout', 'status', `deployment/${d}`, '--timeout=300s']);
+      io.out('Wiped and back: new Postgres, Sync of nitrite-dev-lithium, nitrite-dev-zinc and nitrite-dev-silicon taken and finished, provisioner Job done, zinc, argon and silicon restarted. Check: scripts/dev-env status --cluster');
       return;
     }
     case 'seed': {

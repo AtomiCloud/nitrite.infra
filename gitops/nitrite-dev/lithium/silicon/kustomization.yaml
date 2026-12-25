@@ -1,0 +1,41 @@
+# DEV silicon's sign-in step: makes the Logto app "nitrite-silicon" in dev's own Logto and writes SILICON_APP_ID / _SECRET into Secret nitrite-logto-apps.
+# It REUSES staging's folder by reference (a kustomize base; the script silicon-app.ts and the Job are NOT copied) and changes only what is dev's:
+# namespace, Logto and back-office address, the 900 s deadline, the hook (Skip while dev is OFF). Staging's own ExternalSecret next to it is dropped:
+# dev's is in ../../secrets/silicon (its Secret and store are dev's).
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: nitrite-dev
+resources:
+  - ../../../nitrite-staging/lithium/silicon
+components:
+  - ../../switch/hooks-silicon # off = the step is skipped
+labels:
+  - pairs: { durian.cloud/environment: dev }
+    includeSelectors: false
+patches:
+  # staging's ExternalSecret (store aws-ssm-staging, SSM) is not dev's: dev has its own, no AWS
+  - target: { kind: ExternalSecret, name: silicon }
+    patch: |-
+      $patch: delete
+      apiVersion: external-secrets.io/v1
+      kind: ExternalSecret
+      metadata: { name: silicon }
+  # OFF must win: every Job of dev ends within 15 minutes whatever it waits for
+  - target: { kind: Job, name: lithium-silicon-app }
+    patch: |-
+      - op: replace
+        path: /spec/activeDeadlineSeconds
+        value: 900
+  - target: { kind: Job, name: lithium-silicon-app }
+    patch: |-
+      apiVersion: batch/v1
+      kind: Job
+      metadata: { name: lithium-silicon-app }
+      spec:
+        template:
+          spec:
+            containers:
+              - name: silicon-app
+                env:
+                  - { name: LOGTO_ENDPOINT, value: http://lithium.nitrite-dev.svc }
+                  - { name: BACKOFFICE_URL, value: https://backoffice.dev.snatcherseal.com }

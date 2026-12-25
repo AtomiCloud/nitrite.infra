@@ -1,0 +1,10 @@
+# DEV ON/OFF, part 4: the sign-in step of silicon (kustomize dir lithium/silicon). Off = `Skip` (Argo CD does not run or apply it),
+# so while dev sleeps (no Logto) nothing fails and nothing shows an error. On = a Sync hook. `scripts/dev-env on|off` sets the value.
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+patches:
+  - target: { kind: Job, name: lithium-silicon-app }
+    patch: |-
+      - op: replace
+        path: /metadata/annotations/argocd.argoproj.io~1hook
+        value: Sync # switch-v on=Sync off=Skip

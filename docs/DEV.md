@@ -98,3 +98,24 @@ then restarts zinc and argon. Every command carries `-n nitrite-dev`; any other 
 Proven (rehearsal in k3s with Argo CD, earlier plan): chart pods accepted, OFF green with 0 pods, OFF during a failing migration ends in ~13 min, ON again, reset-db to a working zinc + Logto,
 SecretStore / RoleBinding / privileged / hostPath refused. **Not tried for the public setup:** the Ingress and the load balancer, the ACM validation, the SES key and the sign-in mail, the fixed-code
 test account behind the load balancer, `ZINC_APP=on`, the Service-guard policy on a real API server. They run for the first time on apply.
+
+## The back office of dev (silicon): backoffice.dev.snatcherseal.com
+Dev's own copy of the staff site, like staging's (PR 343). Same chart as argon (`gitops/charts/argon`, `name: silicon`), its OWN values (`gitops/nitrite-dev/values/silicon.yaml`: dev's Logto
+`auth.dev.snatcherseal.com`, API resource `https://api.dev.snatcherseal.com`, zinc inside nitrite-dev, image `nitrite-silicon:<sha6>-ets`), its own Secret `silicon` (`secrets/silicon`: its **own cookie secret**
+`silicon-generated`, never argon's; Logto app id and secret from `nitrite-logto-apps` `SILICON_APP_ID/_SECRET`), and its own sign-in step (`lithium/silicon`: staging's folder `gitops/nitrite-staging/lithium/silicon`
+used as a kustomize base, so the script is not copied; dev changes only the namespace, Logto and back-office address, the 900 s deadline and the hook). The dev switch covers it: `scripts/dev-env on|off` sets its
+replicas, its Secret and its hook (`Skip` while OFF). `reset-db` also syncs and restarts it. Apps, Ingress, rights and quota are on MAIN (`nitrite-dev-silicon`, `gitops/nitrite-dev-ingress/silicon.yaml`).
+- **What silicon does not have:** no `noindex` header switch or test banner (its pages are always `noindex, nofollow` by a meta tag, so dev's back office is out of search anyway), and no `ETS_PAGES` setting in its code today
+  (the value is set so the one place exists). A banner would be a change in silicon.
+- **zinc's buyers:** `ATOMI_Ets__Buying__UserIds__0/1` come from the Secret `ets-buyers` (keys `OWNER`, `STAFF_TEST`; made by hand, never in git) through zinc's ExternalSecret. Without that Secret zinc's env Secret waits.
+- **Taken along from main:** `gitops/charts/argon` (the `name:` option, #343) and the silicon sign-in files under `gitops/nitrite-staging/` are copied here byte for byte (commit "take along"), so merging main
+  later adds nothing there; if #343 changed those files after that commit, take main's version of them (`git checkout origin/main -- <path>`).
+
+### Friday order (dev back office, 25 Dec)
+1. Certificate: `scripts/tf dev apply` (the back office has a certificate of its own in `terraform/dev`, like staging's); wait for `terraform output backoffice_certificate_status` = ISSUED.
+2. Push `ets` (branch `feat/dev-backoffice` merged into it): values, secrets, sign-in step, switch. Dev is OFF or ON as committed; nothing public yet.
+3. Main PR 1 (`feat/dev-backoffice-main`, first commit): app `nitrite-dev-silicon`, the two Secrets it may read, quota 12 pods / 3Gi. Merge; Argo CD makes the app.
+4. Check: `scripts/dev-env on` (if OFF), then the pod `nitrite-silicon` is Running, the sign-in Job `lithium-silicon-app` succeeded, Secret `silicon` has the app id.
+5. Main PR 2 (second commit): the Ingress. Only when 1 and 4 are true. Then `https://backoffice.dev.snatcherseal.com` answers (sign-in works for a staff account of dev's Logto).
+6. Checks: the owner opens it; zinc has the two buyers (`kubectl -n nitrite-dev get secret zinc` key exists, value not printed).
+7. **Way back:** revert PR 2 (wait until the name is gone from the load balancer), then `scripts/dev-env off` or revert PR 1; the certificate may stay (it only costs the DNS validation record); remove it with `scripts/tf dev destroy -target` only after the name is gone from the load balancer.

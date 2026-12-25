@@ -40,14 +40,14 @@ describe.if(there)('rendered dev', () => {
     expect([...rendered].filter((k) => !listed.has(k))).toEqual([]);
     // and the whitelist holds nothing dev does not use (a smaller door)
     expect([...listed].filter((k) => !rendered.has(k as string))).toEqual(['external-secrets.io/ExternalSecret'].filter((k) => !rendered.has(k)));
-    for (const sub of ['zinc', 'argon']) for (const d of docsOf(readFileSync(join(root, DEV_DIR, 'secrets', sub, 'externalsecret.yaml'), 'utf8'))) {
+    for (const sub of ['zinc', 'argon', 'silicon']) for (const d of docsOf(readFileSync(join(root, DEV_DIR, 'secrets', sub, 'externalsecret.yaml'), 'utf8'))) {
       expect(d.spec.secretStoreRef).toEqual({ kind: 'SecretStore', name: 'local' });
       for (const e of d.spec.data ?? []) expect(e.sourceRef?.storeRef?.kind ?? 'SecretStore').toBe('SecretStore');
     }
   });
 
-  test('the four apps render, in namespace nitrite-dev only', () => {
-    expect(files().map((f) => f.app).sort()).toEqual(['nitrite-dev-argon', 'nitrite-dev-data', 'nitrite-dev-lithium', 'nitrite-dev-zinc']);
+  test('the five apps render, in namespace nitrite-dev only', () => {
+    expect(files().map((f) => f.app).sort()).toEqual(['nitrite-dev-argon', 'nitrite-dev-data', 'nitrite-dev-lithium', 'nitrite-dev-silicon', 'nitrite-dev-zinc']);
     for (const { app, d } of all()) {
       // namespaced objects either name the namespace or (Helm) leave it to the Application's destination
       if (d.metadata?.namespace !== undefined) expect({ app, kind: d.kind, ns: d.metadata.namespace }).toEqual({ app, kind: d.kind, ns: 'nitrite-dev' });
@@ -58,7 +58,7 @@ describe.if(there)('rendered dev', () => {
 
   test('the pods are exactly the planned ones (and the quota has room for them)', () => {
     const deployments = all().filter((x) => x.d.kind === 'Deployment').map((x) => x.d.metadata.name).sort();
-    expect(deployments).toEqual(['lithium', 'lithium-maincache', 'nitrite-argon', 'zinc-api']);
+    expect(deployments).toEqual(['lithium', 'lithium-maincache', 'nitrite-argon', 'nitrite-silicon', 'zinc-api']);
     expect(all().filter((x) => x.d.kind === 'Cluster').map((x) => x.d.metadata.name)).toEqual(['dev-maindb']);
     expect(all().filter((x) => x.d.kind === 'Dragonfly').map((x) => x.d.metadata.name)).toEqual(['dev-cache']);
     // none of: tin, helium, quote, oracle, pinned pools, telemetry
@@ -69,8 +69,8 @@ describe.if(there)('rendered dev', () => {
       .map((v: string) => (v.endsWith('Mi') ? Number(v.slice(0, -2)) : v.endsWith('m') ? Number(v.slice(0, -1)) : Number(v) * 1000));
     const cpu = requests('', false).reduce((a, b) => a + b, 0);
     const mem = requests('', true).reduce((a, b) => a + b, 0);
-    expect(cpu).toBeLessThanOrEqual(400); // the quota is 1200m: room for a rolling update + hook Jobs
-    expect(mem).toBeLessThanOrEqual(1500); // the quota is 2560Mi
+    expect(cpu).toBeLessThanOrEqual(450); // the quota is 1200m: room for a rolling update + hook Jobs
+    expect(mem).toBeLessThanOrEqual(1650); // the quota is 3072Mi
   });
 
   test('no prod, no staging: no host, namespace, store, bucket or in-cluster URL of the other two', () => {
@@ -82,7 +82,7 @@ describe.if(there)('rendered dev', () => {
     expect(t).not.toMatch(/snatcherseal-nitrite|nitrite-raichu-(store|staging|backup)|zinc-maindb|lithium-maindb-rw|zinc-maincache|zinc-streamcache|tin-|helium-/);
     // the only snatcherseal.com names are dev's (the sender noreply@snatcherseal.com and the test account are shared with staging)
     const names = new Set([...t.matchAll(/[\w.-]*snatcherseal\.com/g)].map((m) => m[0]));
-    expect([...names].filter((n) => !['dev.snatcherseal.com', 'auth.dev.snatcherseal.com', 'api.dev.snatcherseal.com'].includes(n))).toEqual([]);
+    expect([...names].filter((n) => !['dev.snatcherseal.com', 'auth.dev.snatcherseal.com', 'api.dev.snatcherseal.com', 'backoffice.dev.snatcherseal.com'].includes(n))).toEqual([]);
   });
 
   test('no KTMB (address, account, login), no Airwallex key, no zinc mail, no S3 bucket, no AWS key in git', () => {
@@ -129,6 +129,7 @@ describe.if(there)('rendered dev', () => {
     const svc = (n: string) => all().find((x) => x.d.kind === 'Service' && x.d.metadata.name === n)?.d;
     expect(svc('nitrite-argon')!.spec.ports.some((p: any) => p.name === 'http')).toBe(true);
     expect(svc('lithium')!.spec.ports.some((p: any) => p.port === 80)).toBe(true);
+    expect(svc('nitrite-silicon')!.spec.ports.some((p: any) => p.name === 'http')).toBe(true); // the back office's Ingress (main) names this Service
     expect(svc('zinc-api')).toBeDefined(); // reached inside the cluster only: no Ingress names it
   });
 
@@ -312,5 +313,49 @@ describe.if(there)('dev: orders for real ETS tickets (docs/DEV.md)', () => {
     const tpl = es.spec.target.template.data;
     for (const n of ['0', '1']) expect(tpl['ATOMI_Ets__Buying__UserIds__' + n]).toMatch(/^\{\{ \.\w+ \}\}$/); // a template, never a literal id
     expect(es.spec.data.filter((e: any) => e.remoteRef.key === 'ets-buyers').map((e: any) => e.remoteRef.property).sort()).toEqual(['OWNER', 'STAFF_TEST']);
+  });
+});
+
+// silicon = dev's own back office (docs/DEV.md): own values, own cookie secret, no customer or money key, reuses staging's sign-in step by reference.
+describe.if(there)('dev silicon (the back office)', () => {
+  const dep = () => all().find((x) => x.d.kind === 'Deployment' && x.d.metadata.name === 'nitrite-silicon')!.d;
+  test('the pod: its own Secret, dev addresses only, no customer / money / ETS key, one replica when ON', () => {
+    const c = dep().spec.template.spec.containers[0];
+    expect(c.name).toBe('silicon');
+    expect(c.envFrom).toEqual([{ secretRef: { name: 'silicon' } }]);
+    const env = Object.fromEntries((c.env ?? []).map((e: any) => [e.name, e.value]));
+    expect(env.APP_BASE_URL).toBe('https://backoffice.dev.snatcherseal.com');
+    expect(env.CUSTOMER_SITE_URL).toBe('https://dev.snatcherseal.com');
+    expect(env.LOGTO_ENDPOINT).toBe('https://auth.dev.snatcherseal.com');
+    expect(env.LOGTO_API_RESOURCE).toBe('https://api.dev.snatcherseal.com');
+    expect(env.ZINC_API_URL).toBe('http://zinc-api.nitrite-dev.svc.cluster.local');
+    for (const bad of ['AIRWALLEX_ENV', 'AUTO_ONBOARDING', 'GUARANTEE_FAQ_PREVIEW', 'ETS_ENABLED', 'ARGON_NOINDEX', 'ARGON_TEST_SITE']) expect(Object.keys(env)).not.toContain(bad);
+    expect(dep().spec.replicas).toBe(on ? 1 : 0);
+    expect(c.image).toMatch(/^ghcr\.io\/atomicloud\/nitrite\.silicon\/nitrite-silicon:[0-9a-f]{6}-ets$/);
+  });
+  test('its cookie secret is its own (silicon-generated), never argon\'s PII key', () => {
+    const es = docsOf(readFileSync(join(root, DEV_DIR, 'secrets/silicon/externalsecret.yaml'), 'utf8'))[0];
+    const cookie = es.spec.data.find((e: any) => e.secretKey === 'cookie').remoteRef;
+    expect(cookie).toEqual({ key: 'silicon-generated', property: 'LOGTO_COOKIE_SECRET' });
+    const gen = docsOf(readFileSync(join(root, DEV_DIR, 'data/secrets.yaml'), 'utf8')).find((d) => d.kind === 'ExternalSecret' && d.metadata.name === 'silicon-generated')!;
+    expect(gen.spec.refreshPolicy).toBe('CreatedOnce');
+    const argon = docsOf(readFileSync(join(root, DEV_DIR, 'secrets/argon/externalsecret.yaml'), 'utf8'))[0];
+    expect(JSON.stringify(es)).not.toContain('PII_REFERENCE_KEY');
+    expect(JSON.stringify(argon)).not.toContain('silicon-generated');
+  });
+  test('the sign-in step reuses staging\'s folder as a base (no copy), runs in dev\'s Logto, ends in 900 s and is skipped while OFF', () => {
+    const k = readFileSync(join(root, DEV_DIR, 'lithium/silicon/kustomization.yaml'), 'utf8');
+    expect(k).toContain('../../../nitrite-staging/lithium/silicon');
+    expect(existsSync(join(root, DEV_DIR, 'lithium/silicon/silicon-app.ts'))).toBe(false); // not a copy
+    const job = all().find((x) => x.app === 'nitrite-dev-silicon' && x.d.kind === 'Job')!.d;
+    expect(job.metadata.name).toBe('lithium-silicon-app');
+    expect(job.metadata.namespace).toBe('nitrite-dev');
+    expect(job.spec.activeDeadlineSeconds).toBe(900);
+    expect(job.metadata.annotations['argocd.argoproj.io/hook']).toBe(on ? 'Sync' : 'Skip');
+    const env = Object.fromEntries(job.spec.template.spec.containers[0].env.map((e: any) => [e.name, e.value]));
+    expect(env.LOGTO_ENDPOINT).toBe('http://lithium.nitrite-dev.svc');
+    expect(env.BACKOFFICE_URL).toBe('https://backoffice.dev.snatcherseal.com');
+    // staging's own ExternalSecret (SSM) is dropped: nothing of staging is in dev's render
+    expect(all().filter((x) => x.app === 'nitrite-dev-silicon' && x.d.kind === 'ExternalSecret' && x.d.spec.secretStoreRef?.name !== 'local')).toEqual([]);
   });
 });

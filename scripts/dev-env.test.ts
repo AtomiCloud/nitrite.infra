@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { argoGetArgs, argoSyncArgs, checkArgs, DEV_APPS, kubectlArgs, main, NS, readSwitch, Refused, root, setSwitch, stateOf, wipePlan } from './dev-env.ts';
 
-const FILES = ['switch/values.yaml', 'switch/component/kustomization.yaml', 'switch/hooks/kustomization.yaml', 'secrets/zinc/kustomization.yaml', 'secrets/zinc/dev-switch.yaml', 'secrets/argon/kustomization.yaml', 'secrets/argon/dev-switch.yaml'];
+const FILES = ['switch/values.yaml', 'switch/component/kustomization.yaml', 'switch/hooks/kustomization.yaml', 'secrets/zinc/kustomization.yaml', 'secrets/zinc/dev-switch.yaml', 'secrets/argon/kustomization.yaml', 'secrets/argon/dev-switch.yaml', 'switch/hooks-silicon/kustomization.yaml', 'secrets/silicon/kustomization.yaml', 'secrets/silicon/dev-switch.yaml'];
 const copy = (to?: 'on' | 'off') => {
   const d = mkdtempSync(join(tmpdir(), 'dev-env-'));
   for (const f of FILES) {
@@ -68,7 +68,7 @@ describe('refusals', () => {
     const calls: string[] = [];
     const order: string[] = [];
     const started: Record<string, number> = {};
-    const busy: Record<string, number> = { 'nitrite-dev-lithium': opts.busyFor ?? 0, 'nitrite-dev-zinc': 0 };
+    const busy: Record<string, number> = { 'nitrite-dev-lithium': opts.busyFor ?? 0, 'nitrite-dev-zinc': 0, 'nitrite-dev-silicon': 0 };
     let pvcGone = false;
     const kubectl = (a: string[]) => {
       const s = a.join(' ');
@@ -95,10 +95,10 @@ describe('refusals', () => {
     expect(c.calls.some((x) => x.includes('durian.cloud/service=lithium'))).toBe(true);
     expect(i('delete cluster')).toBeLessThan(i('wait --for=condition=Ready'));
     expect(i('wait --for=condition=Ready')).toBeLessThan(i('annotate externalsecret zinc force-sync=T0'));
-    expect(i('get job lithium-provisioner')).toBeLessThan(i('rollout restart deployment/zinc-api deployment/nitrite-argon'));
+    expect(i('get job lithium-provisioner')).toBeLessThan(i('rollout restart deployment/zinc-api deployment/nitrite-argon deployment/nitrite-silicon'));
     expect(c.calls.some((x) => x.includes('lithium-test-user'))).toBe(false); // the password test user is gone: the test account is the fork's fixed code
-    expect(c.order).toEqual(['nitrite-dev-lithium', 'nitrite-dev-zinc']);
-    expect(c.calls.filter((x) => x.startsWith('rollout status')).length).toBe(2);
+    expect(c.order).toEqual(['nitrite-dev-lithium', 'nitrite-dev-zinc', 'nitrite-dev-silicon']);
+    expect(c.calls.filter((x) => x.startsWith('rollout status')).length).toBe(3);
   });
   test('reset-db deletes an old disk by name + uid, and never the new Cluster\'s disk of the same name', async () => {
     const same = cluster({ pvc: 'dev-maindb-1 uid-old\n', pvcAfter: 'dev-maindb-1 uid-old\n' });
