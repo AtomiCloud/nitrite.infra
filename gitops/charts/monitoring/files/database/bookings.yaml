@@ -29,9 +29,14 @@ snatcherseal_sql_boosted:
 
 snatcherseal_sql_tickets:
   query: |
-    SELECT count(*) FILTER (WHERE "TicketCompletedAt" IS NOT NULL OR "Status" IN (2,5,10,11))::float8 AS tickets_bought_total FROM "Bookings"
+    SELECT count(*) FILTER (WHERE "TicketCompletedAt" IS NOT NULL OR "Status" IN (2,5,10,11))::float8 AS tickets_bought_total,
+      count(*) FILTER (WHERE "TicketCompletedAt" > now() - interval '24 hours')::float8 AS tickets_last_24_hours,
+      count(*) FILTER (WHERE "TicketCompletedAt" > now() - interval '7 days')::float8 AS tickets_last_7_days
+    FROM "Bookings"
   metrics:
     - tickets_bought_total: { usage: GAUGE, description: "Tickets ever delivered, also when given back later (same rule as the success rate). Can fall a little (a hard delete): use delta_prometheus(), not increase()" }
+    - tickets_last_24_hours: { usage: GAUGE, description: "Tickets bought in the last 24 hours, by the time of the purchase" }
+    - tickets_last_7_days: { usage: GAUGE, description: "The same for the last 7 days" }
 
 # the 7 full travel days before today (Singapore); the same rule for the success rate and together_groups
 snatcherseal_sql_success:

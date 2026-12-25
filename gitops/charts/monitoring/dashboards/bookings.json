@@ -9,7 +9,7 @@
  "editable": false,
  "graphTooltip": 1,
  "refresh": "1m",
- "timezone": "browser",
+ "timezone": "America/Los_Angeles",
  "time": {
   "from": "now-24h",
   "to": "now"
@@ -213,7 +213,7 @@
    "id": 3,
    "type": "stat",
    "title": "Tickets, 24 hours",
-   "description": "Tickets bought in the last 24 hours, from the database, also those that a person entered. Right only when monitoring runs for 24 hours.",
+   "description": "Tickets bought in the last 24 hours, from the database, also those that were given back later.",
    "gridPos": {
     "x": 16,
     "y": 0,
@@ -231,7 +231,7 @@
       "type": "prometheus",
       "uid": "numbers"
      },
-     "expr": "sum(delta_prometheus(snatcherseal_tickets_bought_total{namespace=\"$namespace\"}[24h]))",
+     "expr": "sum(snatcherseal_tickets_last_24_hours{namespace=\"$namespace\"})",
      "legendFormat": "Tickets, 24 hours",
      "instant": true,
      "range": false
@@ -290,7 +290,7 @@
    "id": 4,
    "type": "stat",
    "title": "Tickets, 7 days",
-   "description": "Tickets bought in the last 7 days. Right only when monitoring runs for 7 days.",
+   "description": "Tickets bought in the last 7 days, from the database, also those that were given back later.",
    "gridPos": {
     "x": 0,
     "y": 4,
@@ -308,7 +308,7 @@
       "type": "prometheus",
       "uid": "numbers"
      },
-     "expr": "sum(delta_prometheus(snatcherseal_tickets_bought_total{namespace=\"$namespace\"}[7d]))",
+     "expr": "sum(snatcherseal_tickets_last_7_days{namespace=\"$namespace\"})",
      "legendFormat": "Tickets, 7 days",
      "instant": true,
      "range": false
@@ -519,14 +519,14 @@
   },
   {
    "id": 7,
-   "type": "bargauge",
+   "type": "table",
    "title": "Bookings by status",
    "description": "All bookings of the database, by their status now.",
    "gridPos": {
     "x": 0,
     "y": 8,
     "w": 12,
-    "h": 11
+    "h": 13
    },
    "datasource": {
     "type": "prometheus",
@@ -542,7 +542,8 @@
      "expr": "sum(snatcherseal_bookings{namespace=\"$namespace\"}) by (status)",
      "legendFormat": "{{status}}",
      "instant": true,
-     "range": false
+     "range": false,
+     "format": "table"
     }
    ],
    "fieldConfig": {
@@ -572,187 +573,142 @@
         }
        }
       }
-     ]
+     ],
+     "custom": {
+      "align": "left",
+      "filterable": false
+     }
     },
     "overrides": [
      {
       "matcher": {
        "id": "byName",
-       "options": "pending"
+       "options": "Value"
       },
       "properties": [
        {
-        "id": "displayName",
-        "value": "waiting (Pending)"
+        "id": "custom.cellOptions",
+        "value": {
+         "type": "gauge",
+         "mode": "basic",
+         "valueDisplayMode": "text"
+        }
        }
       ]
      },
      {
       "matcher": {
        "id": "byName",
-       "options": "buying"
+       "options": "status"
       },
       "properties": [
        {
-        "id": "displayName",
-        "value": "in buying (Buying)"
-       }
-      ]
-     },
-     {
-      "matcher": {
-       "id": "byName",
-       "options": "completed"
-      },
-      "properties": [
+        "id": "unit",
+        "value": "string"
+       },
        {
-        "id": "displayName",
-        "value": "bought (Completed)"
-       }
-      ]
-     },
-     {
-      "matcher": {
-       "id": "byName",
-       "options": "cancelled"
-      },
-      "properties": [
+        "id": "color",
+        "value": {
+         "mode": "fixed",
+         "fixedColor": "text"
+        }
+       },
        {
-        "id": "displayName",
-        "value": "cancelled"
-       }
-      ]
-     },
-     {
-      "matcher": {
-       "id": "byName",
-       "options": "refunded"
-      },
-      "properties": [
+        "id": "custom.width",
+        "value": 210
+       },
        {
-        "id": "displayName",
-        "value": "no ticket (Refunded)"
-       }
-      ]
-     },
-     {
-      "matcher": {
-       "id": "byName",
-       "options": "terminated"
-      },
-      "properties": [
-       {
-        "id": "displayName",
-        "value": "given back (Terminated)"
-       }
-      ]
-     },
-     {
-      "matcher": {
-       "id": "byName",
-       "options": "recovering"
-      },
-      "properties": [
-       {
-        "id": "displayName",
-        "value": "checked (Recovering)"
-       }
-      ]
-     },
-     {
-      "matcher": {
-       "id": "byName",
-       "options": "duplicate"
-      },
-      "properties": [
-       {
-        "id": "displayName",
-        "value": "duplicate"
-       }
-      ]
-     },
-     {
-      "matcher": {
-       "id": "byName",
-       "options": "manual_intervention"
-      },
-      "properties": [
-       {
-        "id": "displayName",
-        "value": "booking by hand"
-       }
-      ]
-     },
-     {
-      "matcher": {
-       "id": "byName",
-       "options": "awaiting_payment"
-      },
-      "properties": [
-       {
-        "id": "displayName",
-        "value": "PayNow not paid yet"
-       }
-      ]
-     },
-     {
-      "matcher": {
-       "id": "byName",
-       "options": "payment_needed"
-      },
-      "properties": [
-       {
-        "id": "displayName",
-        "value": "bought, card not paid"
-       }
-      ]
-     },
-     {
-      "matcher": {
-       "id": "byName",
-       "options": "payment_expired"
-      },
-      "properties": [
-       {
-        "id": "displayName",
-        "value": "card never paid"
+        "id": "mappings",
+        "value": [
+         {
+          "type": "value",
+          "options": {
+           "pending": {
+            "text": "waiting (Pending)",
+            "index": 0
+           },
+           "buying": {
+            "text": "in buying (Buying)",
+            "index": 1
+           },
+           "completed": {
+            "text": "bought (Completed)",
+            "index": 2
+           },
+           "cancelled": {
+            "text": "cancelled",
+            "index": 3
+           },
+           "refunded": {
+            "text": "no ticket (Refunded)",
+            "index": 4
+           },
+           "terminated": {
+            "text": "given back (Terminated)",
+            "index": 5
+           },
+           "recovering": {
+            "text": "checked (Recovering)",
+            "index": 6
+           },
+           "duplicate": {
+            "text": "duplicate",
+            "index": 7
+           },
+           "manual_intervention": {
+            "text": "booking by hand",
+            "index": 8
+           },
+           "awaiting_payment": {
+            "text": "PayNow not paid yet",
+            "index": 9
+           },
+           "payment_needed": {
+            "text": "bought, card not paid",
+            "index": 10
+           },
+           "payment_expired": {
+            "text": "card never paid",
+            "index": 11
+           }
+          }
+         }
+        ]
        }
       ]
      }
     ]
    },
    "options": {
-    "text": {
-     "titleSize": 13,
-     "valueSize": 14
-    },
-    "orientation": "horizontal",
-    "sizing": "manual",
-    "displayMode": "basic",
-    "showUnfilled": false,
-    "valueMode": "text",
-    "namePlacement": "left",
-    "minVizHeight": 14,
-    "maxVizHeight": 24,
-    "reduceOptions": {
-     "calcs": [
-      "lastNotNull"
-     ],
-     "fields": "",
-     "values": false
+    "showHeader": false,
+    "cellHeight": "sm"
+   },
+   "transformations": [
+    {
+     "id": "organize",
+     "options": {
+      "excludeByName": {
+       "Time": true
+      },
+      "indexByName": {
+       "status": 0,
+       "Value": 1
+      },
+      "renameByName": {}
+     }
     }
-   }
+   ]
   },
   {
    "id": 8,
-   "type": "bargauge",
+   "type": "table",
    "title": "Waiting, next 14 days",
-   "description": "Month-day, and where the train goes. Bookings for later dates are only in \"Waiting\" above. A booking with several times counts once.",
+   "description": "Travel date, and where the train goes. Bookings for later dates are only in \"Waiting\" above. A booking with several times counts once.",
    "gridPos": {
     "x": 12,
     "y": 8,
     "w": 12,
-    "h": 11
+    "h": 13
    },
    "datasource": {
     "type": "prometheus",
@@ -765,10 +721,11 @@
       "type": "prometheus",
       "uid": "numbers"
      },
-     "expr": "label_replace(label_map(sort_by_label(sum(snatcherseal_queue_bookings{namespace=\"$namespace\"}) by (date, direction), \"date\", \"direction\"), \"direction\", \"JToW\", \"Woodlands\", \"WToJ\", \"Johor\"), \"date\", \"$1\", \"date\", \"[0-9]+-(.*)\")",
+     "expr": "label_map(sort_by_label(sum(snatcherseal_queue_bookings{namespace=\"$namespace\"}) by (date, direction), \"date\", \"direction\"), \"direction\", \"JToW\", \"Woodlands\", \"WToJ\", \"Johor\")",
      "legendFormat": "{{date}} {{direction}}",
      "instant": true,
-     "range": false
+     "range": false,
+     "format": "table"
     }
    ],
    "fieldConfig": {
@@ -798,31 +755,111 @@
         }
        }
       }
-     ]
+     ],
+     "custom": {
+      "align": "left",
+      "filterable": false
+     }
     },
-    "overrides": []
+    "overrides": [
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "Value"
+      },
+      "properties": [
+       {
+        "id": "custom.cellOptions",
+        "value": {
+         "type": "gauge",
+         "mode": "basic",
+         "valueDisplayMode": "text"
+        }
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "date"
+      },
+      "properties": [
+       {
+        "id": "unit",
+        "value": "string"
+       },
+       {
+        "id": "color",
+        "value": {
+         "mode": "fixed",
+         "fixedColor": "text"
+        }
+       },
+       {
+        "id": "custom.width",
+        "value": 110
+       },
+       {
+        "id": "mappings",
+        "value": []
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "direction"
+      },
+      "properties": [
+       {
+        "id": "unit",
+        "value": "string"
+       },
+       {
+        "id": "color",
+        "value": {
+         "mode": "fixed",
+         "fixedColor": "text"
+        }
+       },
+       {
+        "id": "custom.width",
+        "value": 110
+       },
+       {
+        "id": "mappings",
+        "value": []
+       }
+      ]
+     }
+    ]
    },
    "options": {
-    "text": {
-     "titleSize": 13,
-     "valueSize": 14
-    },
-    "orientation": "horizontal",
-    "sizing": "manual",
-    "displayMode": "basic",
-    "showUnfilled": false,
-    "valueMode": "text",
-    "namePlacement": "left",
-    "minVizHeight": 14,
-    "maxVizHeight": 24,
-    "reduceOptions": {
-     "calcs": [
-      "lastNotNull"
-     ],
-     "fields": "",
-     "values": false
+    "showHeader": false,
+    "cellHeight": "sm",
+    "sortBy": [
+     {
+      "displayName": "date",
+      "desc": false
+     }
+    ]
+   },
+   "transformations": [
+    {
+     "id": "organize",
+     "options": {
+      "excludeByName": {
+       "Time": true
+      },
+      "indexByName": {
+       "date": 0,
+       "direction": 1,
+       "Value": 2
+      },
+      "renameByName": {}
+     }
     }
-   }
+   ]
   },
   {
    "id": 9,
@@ -831,7 +868,7 @@
    "description": "Over time.",
    "gridPos": {
     "x": 0,
-    "y": 19,
+    "y": 21,
     "w": 12,
     "h": 8
    },
@@ -902,7 +939,7 @@
    "description": "In the hour before each point.",
    "gridPos": {
     "x": 12,
-    "y": 19,
+    "y": 21,
     "w": 12,
     "h": 8
    },
@@ -956,14 +993,14 @@
   },
   {
    "id": 11,
-   "type": "bargauge",
+   "type": "table",
    "title": "Guaranteed groups",
    "description": "All groups with a guarantee, by status.",
    "gridPos": {
     "x": 0,
-    "y": 27,
+    "y": 29,
     "w": 12,
-    "h": 8
+    "h": 9
    },
    "datasource": {
     "type": "prometheus",
@@ -979,7 +1016,8 @@
      "expr": "sum(snatcherseal_guaranteed_groups{namespace=\"$namespace\"}) by (status)",
      "legendFormat": "{{status}}",
      "instant": true,
-     "range": false
+     "range": false,
+     "format": "table"
     }
    ],
    "fieldConfig": {
@@ -1009,139 +1047,126 @@
         }
        }
       }
-     ]
+     ],
+     "custom": {
+      "align": "left",
+      "filterable": false
+     }
     },
     "overrides": [
      {
       "matcher": {
        "id": "byName",
-       "options": "open"
+       "options": "Value"
       },
       "properties": [
        {
-        "id": "displayName",
-        "value": "PayNow not paid (open)"
+        "id": "custom.cellOptions",
+        "value": {
+         "type": "gauge",
+         "mode": "basic",
+         "valueDisplayMode": "text"
+        }
        }
       ]
      },
      {
       "matcher": {
        "id": "byName",
-       "options": "active"
+       "options": "status"
       },
       "properties": [
        {
-        "id": "displayName",
-        "value": "running (active)"
-       }
-      ]
-     },
-     {
-      "matcher": {
-       "id": "byName",
-       "options": "held"
-      },
-      "properties": [
+        "id": "unit",
+        "value": "string"
+       },
        {
-        "id": "displayName",
-        "value": "being decided (held)"
-       }
-      ]
-     },
-     {
-      "matcher": {
-       "id": "byName",
-       "options": "parked"
-      },
-      "properties": [
+        "id": "color",
+        "value": {
+         "mode": "fixed",
+         "fixedColor": "text"
+        }
+       },
        {
-        "id": "displayName",
-        "value": "for a person (parked)"
-       }
-      ]
-     },
-     {
-      "matcher": {
-       "id": "byName",
-       "options": "completed"
-      },
-      "properties": [
+        "id": "custom.width",
+        "value": 210
+       },
        {
-        "id": "displayName",
-        "value": "complete"
-       }
-      ]
-     },
-     {
-      "matcher": {
-       "id": "byName",
-       "options": "cut"
-      },
-      "properties": [
-       {
-        "id": "displayName",
-        "value": "FAILED, paid back (cut)"
-       }
-      ]
-     },
-     {
-      "matcher": {
-       "id": "byName",
-       "options": "cancelled"
-      },
-      "properties": [
-       {
-        "id": "displayName",
-        "value": "cancelled"
-       }
-      ]
-     },
-     {
-      "matcher": {
-       "id": "byName",
-       "options": "ended"
-      },
-      "properties": [
-       {
-        "id": "displayName",
-        "value": "ended"
+        "id": "mappings",
+        "value": [
+         {
+          "type": "value",
+          "options": {
+           "open": {
+            "text": "PayNow not paid (open)",
+            "index": 0
+           },
+           "active": {
+            "text": "running (active)",
+            "index": 1
+           },
+           "held": {
+            "text": "being decided (held)",
+            "index": 2
+           },
+           "parked": {
+            "text": "for a person (parked)",
+            "index": 3
+           },
+           "completed": {
+            "text": "complete",
+            "index": 4
+           },
+           "cut": {
+            "text": "FAILED, paid back (cut)",
+            "index": 5
+           },
+           "cancelled": {
+            "text": "cancelled",
+            "index": 6
+           },
+           "ended": {
+            "text": "ended",
+            "index": 7
+           }
+          }
+         }
+        ]
        }
       ]
      }
     ]
    },
    "options": {
-    "text": {
-     "titleSize": 13,
-     "valueSize": 14
-    },
-    "orientation": "horizontal",
-    "sizing": "manual",
-    "displayMode": "basic",
-    "showUnfilled": false,
-    "valueMode": "text",
-    "namePlacement": "left",
-    "minVizHeight": 14,
-    "maxVizHeight": 24,
-    "reduceOptions": {
-     "calcs": [
-      "lastNotNull"
-     ],
-     "fields": "",
-     "values": false
+    "showHeader": false,
+    "cellHeight": "sm"
+   },
+   "transformations": [
+    {
+     "id": "organize",
+     "options": {
+      "excludeByName": {
+       "Time": true
+      },
+      "indexByName": {
+       "status": 0,
+       "Value": 1
+      },
+      "renameByName": {}
+     }
     }
-   }
+   ]
   },
   {
    "id": 12,
-   "type": "bargauge",
+   "type": "table",
    "title": "Groups without a guarantee",
    "description": "Groups that travel together, travel dates of the last 7 full days: who got a ticket.",
    "gridPos": {
     "x": 12,
-    "y": 27,
+    "y": 29,
     "w": 12,
-    "h": 8
+    "h": 9
    },
    "datasource": {
     "type": "prometheus",
@@ -1157,7 +1182,8 @@
      "expr": "sum(snatcherseal_together_groups{namespace=\"$namespace\"}) by (result)",
      "legendFormat": "{{result}}",
      "instant": true,
-     "range": false
+     "range": false,
+     "format": "table"
     }
    ],
    "fieldConfig": {
@@ -1187,68 +1213,95 @@
         }
        }
       }
-     ]
+     ],
+     "custom": {
+      "align": "left",
+      "filterable": false
+     }
     },
     "overrides": [
      {
       "matcher": {
        "id": "byName",
-       "options": "all"
+       "options": "Value"
       },
       "properties": [
        {
-        "id": "displayName",
-        "value": "everybody got a ticket"
+        "id": "custom.cellOptions",
+        "value": {
+         "type": "gauge",
+         "mode": "basic",
+         "valueDisplayMode": "text"
+        }
        }
       ]
      },
      {
       "matcher": {
        "id": "byName",
-       "options": "some"
+       "options": "result"
       },
       "properties": [
        {
-        "id": "displayName",
-        "value": "some got a ticket"
-       }
-      ]
-     },
-     {
-      "matcher": {
-       "id": "byName",
-       "options": "none"
-      },
-      "properties": [
+        "id": "unit",
+        "value": "string"
+       },
        {
-        "id": "displayName",
-        "value": "nobody got a ticket"
+        "id": "color",
+        "value": {
+         "mode": "fixed",
+         "fixedColor": "text"
+        }
+       },
+       {
+        "id": "custom.width",
+        "value": 210
+       },
+       {
+        "id": "mappings",
+        "value": [
+         {
+          "type": "value",
+          "options": {
+           "all": {
+            "text": "everybody got a ticket",
+            "index": 0
+           },
+           "some": {
+            "text": "some got a ticket",
+            "index": 1
+           },
+           "none": {
+            "text": "nobody got a ticket",
+            "index": 2
+           }
+          }
+         }
+        ]
        }
       ]
      }
     ]
    },
    "options": {
-    "text": {
-     "titleSize": 13,
-     "valueSize": 14
-    },
-    "orientation": "horizontal",
-    "sizing": "manual",
-    "displayMode": "basic",
-    "showUnfilled": false,
-    "valueMode": "text",
-    "namePlacement": "left",
-    "minVizHeight": 14,
-    "maxVizHeight": 24,
-    "reduceOptions": {
-     "calcs": [
-      "lastNotNull"
-     ],
-     "fields": "",
-     "values": false
+    "showHeader": false,
+    "cellHeight": "sm"
+   },
+   "transformations": [
+    {
+     "id": "organize",
+     "options": {
+      "excludeByName": {
+       "Time": true
+      },
+      "indexByName": {
+       "result": 0,
+       "Value": 1
+      },
+      "renameByName": {}
+     }
     }
-   }
+   ]
   }
  ]
 }

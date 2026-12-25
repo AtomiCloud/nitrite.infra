@@ -9,7 +9,7 @@
  "editable": false,
  "graphTooltip": 1,
  "refresh": "1m",
- "timezone": "browser",
+ "timezone": "America/Los_Angeles",
  "time": {
   "from": "now-24h",
   "to": "now"
@@ -789,14 +789,14 @@
   },
   {
    "id": 11,
-   "type": "bargauge",
+   "type": "table",
    "title": "Disks",
    "description": "How full. An alarm comes at 85%.",
    "gridPos": {
     "x": 0,
     "y": 25,
     "w": 12,
-    "h": 7
+    "h": 9
    },
    "datasource": {
     "type": "prometheus",
@@ -812,7 +812,8 @@
      "expr": "1 - min(snatcherseal_disk_free_bytes{namespace=\"$namespace\"}) by (disk) / max(snatcherseal_disk_size_bytes{namespace=\"$namespace\"}) by (disk)",
      "legendFormat": "{{disk}}",
      "instant": true,
-     "range": false
+     "range": false,
+     "format": "table"
     }
    ],
    "fieldConfig": {
@@ -838,42 +839,88 @@
      "min": 0,
      "max": 1,
      "decimals": 0,
-     "mappings": []
+     "mappings": [],
+     "custom": {
+      "align": "left",
+      "filterable": false
+     }
     },
-    "overrides": []
+    "overrides": [
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "Value"
+      },
+      "properties": [
+       {
+        "id": "custom.cellOptions",
+        "value": {
+         "type": "gauge",
+         "mode": "basic",
+         "valueDisplayMode": "text"
+        }
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "disk"
+      },
+      "properties": [
+       {
+        "id": "unit",
+        "value": "string"
+       },
+       {
+        "id": "color",
+        "value": {
+         "mode": "fixed",
+         "fixedColor": "text"
+        }
+       },
+       {
+        "id": "custom.width",
+        "value": 210
+       },
+       {
+        "id": "mappings",
+        "value": []
+       }
+      ]
+     }
+    ]
    },
    "options": {
-    "text": {
-     "titleSize": 13,
-     "valueSize": 14
-    },
-    "orientation": "horizontal",
-    "sizing": "manual",
-    "displayMode": "basic",
-    "showUnfilled": false,
-    "valueMode": "text",
-    "namePlacement": "left",
-    "minVizHeight": 14,
-    "maxVizHeight": 24,
-    "reduceOptions": {
-     "calcs": [
-      "lastNotNull"
-     ],
-     "fields": "",
-     "values": false
+    "showHeader": false,
+    "cellHeight": "sm"
+   },
+   "transformations": [
+    {
+     "id": "organize",
+     "options": {
+      "excludeByName": {
+       "Time": true
+      },
+      "indexByName": {
+       "disk": 0,
+       "Value": 1
+      },
+      "renameByName": {}
+     }
     }
-   }
+   ]
   },
   {
    "id": 12,
-   "type": "bargauge",
+   "type": "table",
    "title": "Disks of the monitoring itself",
    "description": "The same for both namespaces.",
    "gridPos": {
     "x": 12,
     "y": 25,
     "w": 12,
-    "h": 7
+    "h": 9
    },
    "datasource": {
     "type": "prometheus",
@@ -889,7 +936,8 @@
      "expr": "1 - min(snatcherseal_disk_free_bytes{namespace=\"monitoring\"}) by (disk) / max(snatcherseal_disk_size_bytes{namespace=\"monitoring\"}) by (disk)",
      "legendFormat": "{{disk}}",
      "instant": true,
-     "range": false
+     "range": false,
+     "format": "table"
     }
    ],
    "fieldConfig": {
@@ -915,31 +963,77 @@
      "min": 0,
      "max": 1,
      "decimals": 0,
-     "mappings": []
+     "mappings": [],
+     "custom": {
+      "align": "left",
+      "filterable": false
+     }
     },
-    "overrides": []
+    "overrides": [
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "Value"
+      },
+      "properties": [
+       {
+        "id": "custom.cellOptions",
+        "value": {
+         "type": "gauge",
+         "mode": "basic",
+         "valueDisplayMode": "text"
+        }
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "disk"
+      },
+      "properties": [
+       {
+        "id": "unit",
+        "value": "string"
+       },
+       {
+        "id": "color",
+        "value": {
+         "mode": "fixed",
+         "fixedColor": "text"
+        }
+       },
+       {
+        "id": "custom.width",
+        "value": 210
+       },
+       {
+        "id": "mappings",
+        "value": []
+       }
+      ]
+     }
+    ]
    },
    "options": {
-    "text": {
-     "titleSize": 13,
-     "valueSize": 14
-    },
-    "orientation": "horizontal",
-    "sizing": "manual",
-    "displayMode": "basic",
-    "showUnfilled": false,
-    "valueMode": "text",
-    "namePlacement": "left",
-    "minVizHeight": 14,
-    "maxVizHeight": 24,
-    "reduceOptions": {
-     "calcs": [
-      "lastNotNull"
-     ],
-     "fields": "",
-     "values": false
+    "showHeader": false,
+    "cellHeight": "sm"
+   },
+   "transformations": [
+    {
+     "id": "organize",
+     "options": {
+      "excludeByName": {
+       "Time": true
+      },
+      "indexByName": {
+       "disk": 0,
+       "Value": 1
+      },
+      "renameByName": {}
+     }
     }
-   }
+   ]
   },
   {
    "id": 13,
@@ -948,7 +1042,7 @@
    "description": "Alloy reads all logs. It may use one CPU: at 100% it is late, and so are alarms from log lines. The same for both namespaces.",
    "gridPos": {
     "x": 0,
-    "y": 32,
+    "y": 34,
     "w": 12,
     "h": 7
    },
@@ -1008,7 +1102,7 @@
    "description": "A part that writes more than 100 lines a second loses the rest. Its counters still see every line.",
    "gridPos": {
     "x": 12,
-    "y": 32,
+    "y": 34,
     "w": 12,
     "h": 7
    },
@@ -1068,7 +1162,7 @@
    "description": "When each job that runs by the clock last worked.",
    "gridPos": {
     "x": 0,
-    "y": 39,
+    "y": 41,
     "w": 24,
     "h": 5
    },
@@ -1136,7 +1230,7 @@
    "description": "The newest lines first. Private data is taken out before a line is stored.",
    "gridPos": {
     "x": 0,
-    "y": 44,
+    "y": 46,
     "w": 24,
     "h": 12
    },

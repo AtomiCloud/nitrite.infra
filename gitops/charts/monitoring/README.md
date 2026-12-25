@@ -40,7 +40,9 @@ real Grafana with a made-up sign-in.
 - After the first install look at `kubectl -n monitoring get grafananotificationpolicy`: it can fail once, because the
   webhooks are written in the same moment. The operator tries again by itself. While it is not ready, Grafana sends nothing.
 - 14, monitoring-behind: Alloy uses its whole CPU or a part writes too many lines.
-- After a new webhook address: Grafana has it within an hour. After a new `KTMB_WALLET_LIMIT`: restart Alloy.
+- After a new webhook address: Grafana has it within an hour. After a new `KTMB_WALLET_LIMIT`: restart
+  Alloy; it holds for an account from its next purchase or login on, for a quiet one that can take days. Then look at the
+  column "limit" of the board KTMB wallets: a typing mistake switches a limit off. To stop a call at once: mute it in Grafana.
 
 ## Where the next files go
 

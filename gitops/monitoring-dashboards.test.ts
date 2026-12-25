@@ -57,8 +57,26 @@ test('totals that are read from the database can fall: delta_prometheus(), never
   expect(asked).not.toContain('or vector(0)');
 });
 
-test('names beside a bar are short: Grafana cuts them after about 25 characters', () => {
-  for (const p of panels.filter((x) => x.type === 'bargauge')) for (const o of p.fieldConfig.overrides) expect([o.properties[0].value, o.properties[0].value.length <= 24]).toEqual([o.properties[0].value, true]);
+test('everybody reads Pacific time: every dashboard, and what Grafana takes by itself (log view, pages of the alarms)', () => {
+  expect(dashboards.map((d) => [d.uid, d.timezone])).toEqual(dashboards.map((d) => [d.uid, 'America/Los_Angeles']));
+  expect(readFileSync(join(chart, 'templates/grafana.yaml'), 'utf8')).toMatch(/\n    date_formats:\n      default_timezone: America\/Los_Angeles /);
+});
+
+test('the names beside a bar have room: no panel of Grafana\'s own bars, it cuts the longest names', () => {
+  expect(panels.filter((p) => p.type === 'bargauge').map((p) => p.where)).toEqual([]);
+  const named = panels.filter((p) => p.type === 'table').flatMap((p) => p.fieldConfig.overrides.map((o: any) => ({ where: p.where, width: o.properties.find((x: any) => x.id === 'custom.width')?.value, names: o.properties.find((x: any) => x.id === 'mappings')?.value[0]?.options }))).filter((x) => x.width && x.names);
+  expect(named.length).toBeGreaterThanOrEqual(8);
+  for (const { where, width, names } of named) for (const { text } of Object.values(names) as { text: string }[]) expect([where, text, text.length * 8 <= width]).toEqual([where, text, true]); // about 7 pixels a letter
+});
+
+test('KTMB wallets: an account is a name, not money, and each of the five has its own colour', () => {
+  const [accounts, logins] = panels.filter((p) => p.type === 'table' && p.where.startsWith('ktmb-wallets / '));
+  expect(logins.targets.map((x: any) => [x.legendFormat, x.expr.match(/result="(\w+)"/)[1]])).toEqual([['worked', 'ok'], ['refused', 'refused'], ['no answer', 'failed'], ['SESSION LOST', 'lost']]);
+  expect(accounts.fieldConfig.defaults.unit).toBe('string'); // the column of the names has no unit of its own and takes this one
+  expect(accounts.fieldConfig.overrides.map((o: any) => o.properties.find((x: any) => x.id === 'unit').value)).toEqual(['prefix:RM ', 'dateTimeFromNow', 'prefix:RM ', 'dateTimeFromNow']);
+  const colours = panels.find((p) => p.title === 'Wallets').fieldConfig.overrides.map((o: any) => [o.matcher.options, o.properties[0].value.fixedColor]);
+  expect(colours.map(([name]: string[]) => name)).toEqual([1, 2, 3, 4, 5].map((n) => `account ${n}`));
+  expect(new Set(colours.map(([, c]: string[]) => c)).size).toBe(5);
 });
 
 test('plain words: the names of our parts, never "robot" or "program"', () => {
@@ -121,6 +139,15 @@ describe.skipIf(!run)('asked in the real stores', () => {
       return rows.reduce((n: number, x: any) => n + Number(x.value[1]), 0);
     };
     expect(await sum(a, onlyA)).toBeCloseTo(await sum(b, onlyB), 6);
+  });
+
+  test('polling: the 10 SOONEST dates, in their order', async () => {
+    const { expr } = panels.find((p) => p.where === 'polling / Polls of the 10 soonest dates')!.targets[0];
+    const end = Math.floor(Date.now() / 1000);
+    const r: any = await (await fetch(`${url.metrics}/api/v1/query_range`, { method: 'POST', body: new URLSearchParams({ query: expr.replaceAll('$namespace', 'nitrite-staging'), start: String(end - 7200), end: String(end), step: '60' }) })).json();
+    const all = samples('nitrite-staging').filter((x) => x.name === 'snatcherseal_polls_total').map((x) => x.labels.date!.split('-').reverse().join('-')).sort();
+    expect(all.length).toBeGreaterThan(10);
+    expect(r.data.result.map((x: any) => x.metric.day)).toEqual(all.slice(0, 10));
   });
 
   for (const namespace of ['nitrite', 'nitrite-staging']) {

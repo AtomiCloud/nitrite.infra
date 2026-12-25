@@ -7,6 +7,8 @@ export interface Sample { name: string; labels: Labels; at: (hoursAgo: number) =
 const STATUS = ['pending', 'buying', 'completed', 'cancelled', 'refunded', 'terminated', 'recovering', 'duplicate', 'manual_intervention', 'awaiting_payment', 'payment_needed', 'payment_expired'];
 const KIND = ['booking_manual', 'booking_buying_stuck', 'booking_recovering_overdue', 'ktmb_payment_unclear', 'ticket_file_missing', 'termination_unconfirmed', 'payment_recovery', 'card_charge_unknown', 'card_refund_failed', 'card_refund_unknown_owner', 'card_hold_problem', 'paynow_order_manual', 'paynow_refund_manual', 'withdrawal_manual', 'group_blocked'];
 const day = (n: number) => new Date(Date.now() + 8 * 3600_000 + n * 86_400_000).toISOString().slice(0, 10);
+/** as KTMB writes a date: 27-12-2026 */
+const ktmbDay = (n: number) => day(n).split('-').reverse().join('-');
 
 export function samples(namespace: string): Sample[] {
   const out: Sample[] = [];
@@ -21,7 +23,7 @@ export function samples(namespace: string): Sample[] {
     c(`${name}_bucket`, perHour, { le: '+Inf' });
   };
   // files/alloy/counters.alloy
-  for (let i = 0; i < 14; i++) { c('polls_total', 90_000 / (i + 1), { date: day(i) }); s('dates_watched', 1, { date: day(i) }); }
+  for (let i = 0; i < 14; i++) { c('polls_total', 90_000 / (i + 1), { date: ktmbDay(i) }); s('dates_watched', 1, { date: ktmbDay(i) }); }
   c('polls_failed_total', 900);
   for (const [status, n] of [['429', 0.2], ['403', 1.4]] as const) c('ktmb_refused_total', n, { status });
   c('new_days_found_total', 0.1);
@@ -32,13 +34,17 @@ export function samples(namespace: string): Sample[] {
   histogram('buy_seconds', 5, [1, 2, 3, 5, 7, 10, 15, 20, 30, 60, 120], 9);
   histogram('seat_age_at_buy_seconds', 5, [0.5, 1, 2, 5, 10, 20, 30, 60, 120, 300], 3);
   for (const [result, n] of [['bought', 4.5], ['sent_back', 0.4], ['duplicate_passenger', 0.1], ['ticket_missing', 0.05], ['failed_before_payment', 0.2], ['payment_unclear', 0.05], ['not_reported', 0.05], ['failed', 0.1]] as const) c('buy_result_total', n, { result });
-  c('ktmb_wallet_low', 0.05);
-  for (const [account, ringgit] of [['1', 412.5], ['2', 96.2]] as const) {
+  c('ktmb_wallet_low', 0.05, { account: '3' });
+  s('ktmb_wallet_refused_seconds', now - 26 * 3600, { account: '3' });
+  s('ktmb_wallet_bought_seconds', (h) => now - h * 3600 - 900, { account: '1' });
+  // 1 has its own limit, 2 and 4 only log in, 3 has no alarm, 5 has none of all this but buys
+  for (const [account, ringgit, limit, own] of [['1', 412.5, 500, 1], ['2', 96.2, 50, 0], ['3', 3.1, 0, 1], ['4', 61, 50, 0], ['5', 244, 50, 0]] as const) {
+    s('ktmb_wallet_limit_ringgit', limit, { account }); s('ktmb_wallet_limit_own', own, { account });
     s('ktmb_wallet_ringgit', (h) => ringgit + h * 9, { account });
     s('ktmb_wallet_read_seconds', (h) => now - h * 3600 - 900, { account });
-    c('ktmb_login', 0.2, { account, result: 'ok' }); c('ktmb_login', 0.03, { account, result: 'refused' });
+    c('ktmb_login', 0.2, { account, result: 'ok' }); if (account === '1') { c('ktmb_login', 0.03, { account, result: 'refused' }); c('ktmb_login', 0.01, { account, result: 'failed' }); c('ktmb_login', 0.01, { account, result: 'lost' }); }
   }
-  s('ktmb_wallet_limit_ringgit', 50);
+  s('ktmb_wallet_bought_seconds', now - 3 * 86400, { account: '5' });
   c('payment_message_failed_total', 0.1);
   for (const [part, ms] of [['middle', 320], ['slowest_tenth', 900]] as const) s(`ktmb_answer_${part}_ms`, (h) => wave(h, ms));
   // files/alloy/collect.tpl.alloy
@@ -66,6 +72,7 @@ export function samples(namespace: string): Sample[] {
   const waits = (kind: string) => (h: number) => (namespace === 'nitrite-staging' && h < 7 && ['booking_manual', 'booking_buying_stuck', 'paynow_refund_manual', 'group_blocked'].includes(kind) ? 1 : 0);
   STATUS.forEach((status, i) => s('bookings', (h) => (status === 'manual_intervention' ? waits('booking_manual')(h) : Math.round([wave(h, 38), 2, 1210, 85, 140, 12, 1, 6, 0, 3, 2, 1][i]!)), { status }));
   c('tickets_bought_total', 4.4);
+  s('tickets_last_24_hours', 105); s('tickets_last_7_days', 740);
   s('bookings_boosted', 7, { state: 'waiting' }); s('bookings_boosted', 96, { state: 'ever' });
   for (let i = 0; i < 9; i++) for (const direction of ['JToW', 'WToJ']) if ((i + direction.length) % 3) s('queue_bookings', Math.round((9 - i) / 2), { date: day(i), direction });
   s('queue_oldest_seconds', (h) => 90_000 - h * 3600);

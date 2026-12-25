@@ -28,6 +28,7 @@ const fromNumbers = rules.filter((r) => r.data[0].datasourceUid === 'numbers');
 // ------------------------------------------------------------------ the numbers
 type Series = Record<string, string>; // series -> values, one a minute
 const NS = ['nitrite', 'nitrite-staging'];
+const BEGIN = Date.UTC(2000, 0, 1) / 1000; // the clock of the tool begins here
 const BOOKING = ['booking_manual', 'booking_recovering_overdue', 'ktmb_payment_unclear', 'ticket_file_missing', 'termination_unconfirmed'];
 const MONEY = ['payment_recovery', 'card_charge_unknown', 'card_refund_failed', 'card_refund_unknown_owner', 'card_hold_problem', 'paynow_order_manual', 'paynow_refund_manual', 'withdrawal_manual'];
 const s = (name: string, ns: string, labels: Record<string, string> = {}) =>
@@ -50,7 +51,9 @@ const healthy = (min: number): Series => {
     out[S('polls_total', ns, { date: '2000-01-01' })] = `5000+700x${min}`;
     out[S('ktmb_login', ns, { account: 'one', result: 'ok' })] = flat(1);
     out[S('ktmb_wallet_ringgit', ns, { account: 'one' })] = flat(300);
-    out[S('ktmb_wallet_limit_ringgit', ns)] = flat(50);
+    out[S('ktmb_wallet_limit_ringgit', ns, { account: 'one' })] = flat(50);
+    out[S('ktmb_wallet_limit_own', ns, { account: 'one' })] = flat(0);
+    out[S('ktmb_wallet_bought_seconds', ns, { account: 'one' })] = flat(BEGIN);
     for (const site of ['website', 'api', 'sign-in']) out[S('site_up', ns, { site })] = flat(1);
     for (const deployment of ['tin-poller', 'tin-buyer']) out[s('kube_deployment_spec_replicas', ns, { deployment })] = flat(1);
     out[S('pod_ready', ns, { pod: 'zinc-api-1' })] = flat(1);
@@ -91,6 +94,14 @@ const KUBE = 'up{namespace="monitoring",job="kubernetes",instance="kube-state-me
 const SENT = 'loki_write_sent_entries_total{namespace="monitoring"}';
 const DROPPED = 'loki_process_dropped_lines_by_label_total{namespace="monitoring",label_value="nitrite-staging/tin"}';
 
+/** one account's wallet in production: every number that Alloy writes with one line of tin */
+const wallet = (account: string, w: { money: string; limit: number; own?: 1; bought?: true }): Series => ({
+  [S('ktmb_wallet_ringgit', 'nitrite', { account })]: w.money,
+  [S('ktmb_wallet_limit_ringgit', 'nitrite', { account })]: `${w.limit}+0x100`,
+  [S('ktmb_wallet_limit_own', 'nitrite', { account })]: `${w.own ?? 0}+0x100`,
+  ...(w.bought && { [S('ktmb_wallet_bought_seconds', 'nitrite', { account })]: `${BEGIN}+0x100` }),
+});
+
 const CASES: Case[] = [
   { name: 'all is well', at: 60, numbers: {}, fires: [] },
   { name: 'no number at all: 9 says so, in both namespaces', at: 60, numbers: {}, without: /./, fires: [P, T].map((l) => ({ alarm: 'booking-numbers-missing', labels: { ...l, why: 'no numbers at all' } })) },
@@ -111,7 +122,14 @@ const CASES: Case[] = [
   { name: '2: "stuck in buying" is alarm 1 only', at: 60, numbers: { [S('needs_person', 'nitrite', { kind: 'booking_buying_stuck' })]: '0x30 1x30' }, fires: [{ alarm: 'stuck-in-buying', labels: { ...P, case: '1' } }] },
   { name: '3: a kind this zinc does not have is no alarm', at: 60, numbers: {}, without: /card_/, fires: [] },
   // 2b, 4, 5: from log lines, further down
-  { name: '5b fires: the last number is under the limit, for that account', at: 35, numbers: { [S('ktmb_wallet_ringgit', 'nitrite', { account: 'two' })]: '_x30 12x30' }, fires: [{ alarm: 'ktmb-wallet-under-limit', labels: { ...P, account: 'two' } }] },
+  { name: '5b fires: under the limit for every account, for one that buys', at: 35, numbers: wallet('two', { money: '_x30 12x30', limit: 50, bought: true }), fires: [{ alarm: 'ktmb-wallet-under-limit', labels: { ...P, account: 'two' } }], value: { alarm: 'ktmb-wallet-under-limit', is: 1 } },
+  { name: '5b: that account only logs in and never bought: on the board, no call', at: 35, numbers: wallet('two', { money: '12x60', limit: 50 }), fires: [] },
+  { name: '5b fires: it never bought, but it has a limit of its own', at: 35, numbers: wallet('two', { money: '12x60', limit: 50, own: 1 }), fires: [{ alarm: 'ktmb-wallet-under-limit', labels: { ...P, account: 'two' } }] },
+  { name: '5b: switched off for that account, also when it is empty and buys', at: 35, numbers: wallet('two', { money: '0x60', limit: 0, own: 1, bought: true }), fires: [] },
+  { name: '5b fires: one account has a higher limit, the other one is fine', at: 35, numbers: wallet('two', { money: '900x60', limit: 1000, own: 1, bought: true }), fires: [{ alarm: 'ktmb-wallet-under-limit', labels: { ...P, account: 'two' } }] },
+  { name: '5b: it bought 8 days ago the last time, then it counts as one that only logs in', at: 35, numbers: { ...wallet('two', { money: '12x60', limit: 50 }), [S('ktmb_wallet_bought_seconds', 'nitrite', { account: 'two' })]: `${BEGIN - 8 * 86_400}+0x60` }, fires: [] },
+  { name: '5b: the limit was taken away', at: 60, numbers: { ...wallet('two', { money: '12x90', limit: 50, bought: true }), [S('ktmb_wallet_limit_ringgit', 'nitrite', { account: 'two' })]: '50x30 0x60' }, fires: [] },
+  { name: '5b: a new limit holds at once when the line comes, the old one is forgotten', at: 60, numbers: { ...wallet('two', { money: '40x90', limit: 50, bought: true }), [S('ktmb_wallet_limit_ringgit', 'nitrite', { account: 'two' })]: '50x30 30x60' }, fires: [] },
   { name: '5b fires: the wallet is at 0', at: 35, numbers: { [S('ktmb_wallet_ringgit', 'nitrite', { account: 'one' })]: '300x30 0x30' }, fires: [{ alarm: 'ktmb-wallet-under-limit', labels: { ...P, account: 'one' } }], value: { alarm: 'ktmb-wallet-under-limit', is: 1 } },
   { name: '5b stays on after a restart of Alloy, when the number is gone until the next purchase', at: 200, numbers: { [S('ktmb_wallet_ringgit', 'nitrite', { account: 'one' })]: '300x30 12x5 _x170' }, fires: [{ alarm: 'ktmb-wallet-under-limit', labels: { ...P, account: 'one' } }] },
   { name: '5b: tin has not bought yet, so there is no number: no alarm', at: 60, numbers: {}, without: /ktmb_wallet/, fires: [] },
@@ -172,7 +190,9 @@ const LOG_CASES: LogCase[] = [
   { name: '4 fires: a session is lost, once', alarm: 'ktmb-login-lost', lines: [[25, 'nitrite', LOST, 'two']], fires: [{ namespace: 'nitrite', account: 'two' }] },
   { name: '4 fires: the third refused login of one account', alarm: 'ktmb-login-lost', lines: [[14, 'nitrite', REFUSED, 'one'], [8, 'nitrite', REFUSED, 'one'], [2, 'nitrite', REFUSED, 'one']], fires: [{ namespace: 'nitrite', account: 'one' }] },
   { name: '4: two refused logins, one too old, one of another account, one in the other namespace', alarm: 'ktmb-login-lost', lines: [[35, 'nitrite', REFUSED, 'one'], [8, 'nitrite', REFUSED, 'one'], [2, 'nitrite', REFUSED, 'one'], [2, 'nitrite', REFUSED, 'two'], [2, 'nitrite-staging', REFUSED, 'one'], [1, 'nitrite', 'KTMB login', 'one']], fires: [] },
-  { name: '5 fires, and stays on until tin tries again after an hour', alarm: 'ktmb-wallet-low', lines: [[62, 'nitrite', LOW]], fires: [{ namespace: 'nitrite' }] },
+  { name: '5 fires, and stays on until tin tries again after an hour', alarm: 'ktmb-wallet-low', lines: [[62, 'nitrite', LOW, '1']], fires: [{ namespace: 'nitrite', account: '1' }] },
+  { name: '5 fires for each account on its own', alarm: 'ktmb-wallet-low', lines: [[62, 'nitrite', LOW, '1'], [2, 'nitrite', LOW, '3']], fires: [{ namespace: 'nitrite', account: '1' }, { namespace: 'nitrite', account: '3' }] },
+  { name: '5 fires also for the line of an older tin, that names no account', alarm: 'ktmb-wallet-low', lines: [[2, 'nitrite', LOW]], fires: [{ namespace: 'nitrite', account: '' }] },
   { name: '5: more than 70 minutes ago, and tin can pay again', alarm: 'ktmb-wallet-low', lines: [[75, 'nitrite', LOW], [1, 'nitrite', 'Successfully purchased Ticket']], fires: [] },
 ];
 
@@ -297,13 +317,18 @@ describe.skipIf(!run)('rendered', () => {
         expect([c.name, count.data.result[0]?.value[1]]).toEqual([c.name, String(c.lines.length)]); // the lines are there
         const query = rules.find((r) => r.title === c.alarm).data[0].model.expr;
         const got: any = await (await fetch(`${url}/select/logsql/stats_query`, { method: 'POST', headers: { AccountID: String(i + 1) }, body: new URLSearchParams({ query }) })).json();
-        const rows = got.data.result.filter((r: any) => Number(r.value[1]) > 0).map((r: any) => Object.fromEntries(Object.entries(r.metric).filter(([k]) => k !== '__name__')));
+        const rows = got.data.result.filter((r: any) => Number(r.value[1]) > 0).map((r: any) => Object.fromEntries(Object.entries(r.metric).filter(([k]) => k !== '__name__')))
+          .sort((a: any, b: any) => (a.account ?? '').localeCompare(b.account ?? '')); // the store answers in any order
         expect([c.name, rows]).toEqual([c.name, c.fires]);
       }
     } finally {
       docker('rm', '-f', '-v', name);
     }
   }, 60_000);
+
+  test('5b looks back 14 days at each number: a quiet account logs in once in days, and Alloy forgets at a restart', () => {
+    expect(rules.find((r) => r.title === 'ktmb-wallet-under-limit').data[0].model.expr.match(/\[\w+\]/g)).toEqual(['[14d]', '[14d]', '[14d]', '[14d]']);
+  });
 
   test('the test itself can fail: a wrong answer is found', () => {
     const wrong = { rule_files: ['rules.yaml'], evaluation_interval: '1m', tests: [{ interval: '1m', input_series: [], alert_rule_test: [{ eval_time: '30m', alertname: 'booking-numbers-missing', exp_alerts: [] }] }] };

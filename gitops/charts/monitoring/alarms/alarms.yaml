@@ -91,24 +91,30 @@
   for: 0s
   # tin-buyer holds all bookings for an hour and then tries again: 70 minutes keep the alarm on until it can pay
   logs: |
-    _time:70m {service="tin"} _msg:"KTMB wallet is low: holding bookings"* | stats by (namespace) count() events
-  means: 'KTMB refused to pay from the wallet {{ $values.A.Value }} time(s): it is empty'
+    _time:70m {service="tin"} _msg:"KTMB wallet is low: holding bookings"* | stats by (namespace, account) count() events
+  means: 'KTMB refused to pay from the wallet{{ if $labels.account }} of account {{ $labels.account }}{{ end }} {{ $values.A.Value }} time(s): it is empty'
   do: Top up that wallet. Nothing is bought until then.
   no_data: >-
-    normal, tin sees the wallet only while buying. Nothing tells you about an empty wallet before the next purchase
+    normal, this comes only when a purchase fails. ktmb-wallet-under-limit (5b) can tell you before that, but it knows only
+    the money at the last login
 
 - no: 5b
   name: ktmb-wallet-under-limit
   page: true
   for: 0s
-  # tin writes it only while buying, so the last number of 7 days counts. The answer is only 1: the webhook also carries
-  # the value of an alarm, and the wallet and its limit stay with us
+  # tin reads it at a login and after a purchase, but KTMB's number stands still from one login to the next (seen on 25 Dec
+  # 2026): what we buy in between does not show. The last number of 14 days counts. An account that never buys calls only
+  # when it has a limit of its own. The answer is only 1: the webhook also carries the value of an alarm, and the wallet and
+  # its limit stay with us
   expr: |
-    ((max(last_over_time(snatcherseal_ktmb_wallet_limit_ringgit[7d])) by (namespace) - on (namespace) group_right () max(last_over_time(snatcherseal_ktmb_wallet_ringgit[7d])) by (namespace, account)) > 0) > bool 0
+    (((max(last_over_time(snatcherseal_ktmb_wallet_limit_ringgit[14d])) by (namespace, account)
+        - on (namespace, account) max(last_over_time(snatcherseal_ktmb_wallet_ringgit[14d])) by (namespace, account)) > 0) > bool 0)
+      and on (namespace, account) ((max(last_over_time(snatcherseal_ktmb_wallet_limit_own[14d])) by (namespace, account) > 0)
+        or on (namespace, account) (max(last_over_time(snatcherseal_ktmb_wallet_bought_seconds[14d])) by (namespace, account) > time() - 7 * 86400))
   means: 'The KTMB wallet of account {{ $labels.account }} was under the limit when tin read it last'
   do: >-
-    Top up that wallet. The number can be old, tin reads it only while buying: after the top-up it stays until the next
-    purchase, so mute this alarm until then.
+    Top up that wallet. The number is the one of the last login, there may be even less now. It stays until the next login,
+    also after the top-up, so mute this alarm until then.
   no_data: normal, see 5
 
 - no: 6

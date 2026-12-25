@@ -136,10 +136,15 @@ const STAGING: Record<string, string[]> = {
     tin('Payment outcome uncertain, item waits out the grace without spending an attempt', { bookingId: 'b' }), // tin-recoverer: not a purchase
     tin('Failed to report completed ticket to zinc, parking booking for recovery', { error: 'Post "http://zinc-api/api/v1/Booking/complete?bookingNo=NO1&ticketNo=NO2": context deadline exceeded' }),
     tin('failed to buy', { error: 'x', ...train }),
-    tin('KTMB wallet is low: holding bookings (no Duplicate refunds) until it can pay again', { hold: 3600000 }),
+    tin('KTMB wallet is low: holding bookings (no Duplicate refunds) until it can pay again', { hold: 3600000 }), // an older tin: no account
+    tin('KTMB wallet is low: holding bookings (no Duplicate refunds) until it can pay again', { account: '3', hold: 3600000 }),
     tin('KTMB refused the login', { errors: ['len=1 sha256=22222222'], reason: 'session_in_use' }), // an older tin: no account, no result
     tin('KTMB refused the login', { account: 'two', result: 'refused', errors: ['len=1 sha256=22222222'], reason: 'rejected' }),
     tin('KTMB login', { account: 'one', result: 'ok' }),
+    tin('KTMB login', { account: '1', result: 'ok', walletBalance: 900.5 }), // counted as a login AND its money is read
+    tin('KTMB login', { account: '3', result: 'ok', walletBalance: 0 }),
+    tin('KTMB login', { account: '4', result: 'ok', walletBalance: null }), // KTMB did not say it
+    tin('KTMB login', { account: '5', result: 'ok', walletBalance: 40 }),
     tin('KTMB login failed: no answer from KTMB', { account: 'one', result: 'failed' }),
     tin('KTMB login failed: KTMB accepted the login but sent no session', { account: 'one', result: 'failed' }),
     tin('Ended the new KTMB session again, because its token could not be stored', { account: 'one', result: 'failed' }),
@@ -157,6 +162,12 @@ const STAGING: Record<string, string[]> = {
     '      POST api/v{version:apiVersion}/Payment/webhook 200 12ms',
     '      POST api/v{version:apiVersion}/Payment/webhook 401 2ms',
     "      Could not record Airwallex refund progress 'x' for Withdrawal 'y' (refund 'z'); acknowledging anyway",
+    'fail: App.Payments.Worker[0]',
+    '      reason01 the bank refused; Cookie: SECRET01',
+    '      System.Exception: reason02 for lines@example.com',
+    '         at App.Payments.Worker.Run() in /src/reason03.cs:line 12',
+    'warn: App.Other[0]',
+    '      reason04',
   ],
 };
 const PRODUCTION: Record<string, string[]> = { tin: [tin('Successfully booked', { ...train, call: 1 })] };
@@ -185,14 +196,22 @@ const COUNTED: Record<string, number> = {
     ['bought', 'sent_back', 'duplicate_passenger', 'ticket_missing', 'failed_before_payment', 'payment_unclear', 'not_reported', 'failed'].map((r) => [`buy_result_total{namespace="nitrite-staging",result="${r}"}`, 1]),
   ),
   'ktmb_wallet_low{namespace="nitrite-staging"}': 1,
+  'ktmb_wallet_low{account="3",namespace="nitrite-staging"}': 1,
+  'ktmb_wallet_refused_seconds{namespace="nitrite-staging"}': 0, // 0 = the time of the test, checked below
+  'ktmb_wallet_refused_seconds{account="3",namespace="nitrite-staging"}': 0,
   'ktmb_login{namespace="nitrite-staging",result="refused"}': 1,
   'ktmb_login{account="two",namespace="nitrite-staging",result="refused"}': 1,
   'ktmb_login{account="one",namespace="nitrite-staging",result="ok"}': 1,
+  ...Object.fromEntries(['1', '3', '4', '5'].map((a) => [`ktmb_login{account="${a}",namespace="nitrite-staging",result="ok"}`, 1])),
   'ktmb_login{account="one",namespace="nitrite-staging",result="lost"}': 1,
   'ktmb_login{account="one",namespace="nitrite-staging",result="failed"}': 3,
   'ktmb_wallet_ringgit{account="one",namespace="nitrite-staging"}': 175,
-  'ktmb_wallet_limit_ringgit{namespace="nitrite-staging"}': 123,
-  'ktmb_wallet_read_seconds{account="one",namespace="nitrite-staging"}': 0, // the time of the test, checked below
+  // KTMB_WALLET_LIMIT below: 1 has its own, 3 is off, the piece for 5 is no number; only `one` has bought
+  ...Object.fromEntries(([['one', 175, 123, 0], ['1', 900.5, 1000, 1], ['3', 0, 0, 1], ['5', 40, 123, 0]] as const).flatMap(([a, money, limit, own]) => {
+    const of = `{account="${a}",namespace="nitrite-staging"}`;
+    return [[`ktmb_wallet_ringgit${of}`, money], [`ktmb_wallet_limit_ringgit${of}`, limit], [`ktmb_wallet_limit_own${of}`, own], [`ktmb_wallet_read_seconds${of}`, 0]];
+  })),
+  'ktmb_wallet_bought_seconds{account="one",namespace="nitrite-staging"}': 0,
   'ktmb_answer_middle_ms{namespace="nitrite-staging"}': 320.4,
   'ktmb_answer_slowest_tenth_ms{namespace="nitrite-staging"}': 900.5,
   'seen_to_held_seconds_count{namespace="nitrite-staging"}': 1,
@@ -235,7 +254,7 @@ beforeAll(async () => {
   writeFileSync(join(dir, 'redact.alloy'), redact.replace('loki.write.store.receiver', 'loki.echo.out.receiver'));
   writeFileSync(join(dir, 'counters.alloy'), files['counters.alloy']);
   writeFileSync(join(dir, 'ends.alloy'), `loki.source.file "in" {\n\ttargets = [${inputs.join(', ')}]\n\tforward_to = [loki.process.redact.receiver]\n\ttail_from_end = false\n}\n\nloki.echo "out" { }\n`);
-  const p = docker('run', '-d', '--name', name, '-e', 'KTMB_WALLET_LIMIT=123', '-v', `${dir}:/work:ro`, '-p', '127.0.0.1::12345', image, 'run', '/work', '--storage.path=/tmp/alloy', '--server.http.listen-addr=0.0.0.0:12345', '--disable-reporting');
+  const p = docker('run', '-d', '--name', name, '-e', 'KTMB_WALLET_LIMIT= 123, 1=1000,3=off,5=ab"{{c}},,=', '-v', `${dir}:/work:ro`, '-p', '127.0.0.1::12345', image, 'run', '/work', '--storage.path=/tmp/alloy', '--server.http.listen-addr=0.0.0.0:12345', '--disable-reporting');
   if (p.exitCode !== 0) throw new Error(`docker run: ${p.stderr}`);
   const port = docker('port', name, '12345/tcp').stdout.toString().trim().split('\n')[0]!.split(':').pop();
   const keep = [...PRIVATE.map((x) => x.keep), 'confirmed in 120ms', 'acknowledging anyway', 'Added account to pool'];
@@ -250,7 +269,7 @@ beforeAll(async () => {
     counted = Object.fromEntries(
       [...page.matchAll(/^snatcherseal_(\w+)\{([^}]*)\} (\S+)$/gm)].map((m) => [`${m[1]}{${m[2]!.split(',').filter((l) => !l.startsWith('component_')).join(',')}}`, Number(m[3])]),
     );
-    if (keep.every((k) => stored.includes(k)) && Object.keys(COUNTED).every((k) => k in counted)) break;
+    if (stored.includes('reason04') && keep.every((k) => stored.includes(k)) && Object.keys(COUNTED).every((k) => k in counted)) break;
   }
 }, 120_000);
 
@@ -281,6 +300,14 @@ describe.skipIf(!run)('real Alloy, rendered rules', () => {
     expect(stored).not.toContain('NO1');
   });
 
+  test('zinc writes one message in several lines: one entry, with its reason and its level, and every line is cleaned', () => {
+    const entry = stored.split('\n').filter((l) => l.includes('fail: App.Payments.Worker[0]'));
+    expect(entry.length).toBe(1);
+    for (const word of ['reason01', 'reason02', 'reason03']) expect(entry[0]).toContain(word);
+    for (const word of ['SECRET01', 'lines@example.com', 'reason04', 'App.Request']) expect(entry[0]).not.toContain(word);
+    expect(entry[0]).toMatch(/structured_metadata=.*level.*error/);
+  });
+
   test('a stored line has the labels namespace, service, module; the pod is a field, not a label', () => {
     for (const l of stored.split('\n')) expect(l).toMatch(/labels="\{module=\\"m\\", namespace=\\"nitrite(-staging)?\\", service=\\"\w+\\"\}"/);
     expect(stored).toContain('pod-of-tin');
@@ -288,9 +315,10 @@ describe.skipIf(!run)('real Alloy, rendered rules', () => {
 
   test('every counter: exactly these numbers and labels, nothing else', () => {
     const mine = Object.fromEntries(Object.entries(counted).filter(([k]) => !k.includes('_seconds_bucket')));
-    const read = 'ktmb_wallet_read_seconds{account="one",namespace="nitrite-staging"}';
-    expect(Math.abs(Date.now() / 1000 - mine[read]!)).toBeLessThan(120);
-    mine[read] = 0;
+    for (const k of Object.keys(mine).filter((x) => /^ktmb_wallet_(read|bought|refused)_seconds/.test(x))) {
+      expect(Math.abs(Date.now() / 1000 - mine[k]!)).toBeLessThan(120);
+      mine[k] = 0;
+    }
     expect(mine).toEqual(COUNTED);
   });
 
@@ -307,6 +335,39 @@ describe.skipIf(!run)('real Alloy, rendered rules', () => {
     expect(failures).toBe('');
   });
 });
+
+test.skipIf(!run)('a limit that is taken away is written as 0: the store would go on using the old one', async () => {
+  const files = docsOf(readFileSync(rendered, 'utf8')).find((d) => d.kind === 'ConfigMap' && d.metadata.name === 'alloy').data;
+  const image = docsOf(readFileSync(rendered, 'utf8')).find((d) => d.kind === 'StatefulSet' && d.metadata.name === 'alloy').spec.template.spec.containers[0].image;
+  const work = mkdtempSync(join(tmpdir(), 'monitoring-limits-'));
+  chmodSync(work, 0o755);
+  writeFileSync(join(work, 'counters.alloy'), files['counters.alloy']);
+  writeFileSync(join(work, 'tin.log'), ['1', '2', '3'].map((account) => `${tin('KTMB login', { account, result: 'ok', walletBalance: 7 })}\n`).join(''));
+  writeFileSync(join(work, 'ends.alloy'), 'loki.source.file "in" {\n\ttargets = [{"__path__" = "/work/tin.log", "namespace" = "nitrite-staging", "service" = "tin"}]\n\tforward_to = [loki.process.wallets.receiver]\n\ttail_from_end = false\n}\n');
+  const limits = async (value?: string) => {
+    const box = `${name}-limits`;
+    try {
+      const p = docker('run', '-d', '--name', box, ...(value === undefined ? [] : ['-e', `KTMB_WALLET_LIMIT=${value}`]), '-v', `${work}:/work:ro`, '-p', '127.0.0.1::12345', image, 'run', '/work', '--storage.path=/tmp/alloy', '--server.http.listen-addr=0.0.0.0:12345', '--disable-reporting');
+      if (p.exitCode !== 0) throw new Error(`docker run: ${p.stderr}`);
+      const port = docker('port', box, '12345/tcp').stdout.toString().trim().split('\n')[0]!.split(':').pop();
+      for (let i = 0; i < 80; i++) {
+        await Bun.sleep(500);
+        const page = await fetch(`http://127.0.0.1:${port}/metrics`).then((r) => r.text(), () => '');
+        const got = Object.fromEntries([...page.matchAll(/^snatcherseal_ktmb_wallet_limit_ringgit\{[^}]*?account="(\d)"[^}]*\} (\S+)$/gm)].map((m) => [m[1], Number(m[2])]));
+        if (Object.keys(got).length === 3) return got;
+      }
+      return 'not written';
+    } finally {
+      docker('rm', '-f', '-v', box);
+    }
+  };
+  try {
+    expect(await limits('1=1000,3=off')).toEqual({ 1: 1000, 2: 0, 3: 0 });
+    expect(await limits()).toEqual({ 1: 0, 2: 0, 3: 0 }); // the value is not there at all
+  } finally {
+    rmSync(work, { recursive: true, force: true });
+  }
+}, 120_000);
 
 describe.skipIf(!run)('the whole configuration, exactly as rendered', () => {
   const chart = join(import.meta.dir, 'charts/monitoring');

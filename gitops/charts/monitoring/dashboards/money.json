@@ -9,7 +9,7 @@
  "editable": false,
  "graphTooltip": 1,
  "refresh": "1m",
- "timezone": "browser",
+ "timezone": "America/Los_Angeles",
  "time": {
   "from": "now-24h",
   "to": "now"
@@ -693,14 +693,14 @@
   },
   {
    "id": 10,
-   "type": "bargauge",
+   "type": "table",
    "title": "Card holds by state",
    "description": "All holds ever made. \"released\" = let go, nothing charged.",
    "gridPos": {
     "x": 0,
     "y": 19,
     "w": 12,
-    "h": 8
+    "h": 9
    },
    "datasource": {
     "type": "prometheus",
@@ -716,7 +716,8 @@
      "expr": "sum(snatcherseal_card_holds{namespace=\"$namespace\"}) by (state)",
      "legendFormat": "{{state}}",
      "instant": true,
-     "range": false
+     "range": false,
+     "format": "table"
     }
    ],
    "fieldConfig": {
@@ -746,128 +747,115 @@
         }
        }
       }
-     ]
+     ],
+     "custom": {
+      "align": "left",
+      "filterable": false
+     }
     },
     "overrides": [
      {
       "matcher": {
        "id": "byName",
-       "options": "placing"
+       "options": "Value"
       },
       "properties": [
        {
-        "id": "displayName",
-        "value": "being placed"
+        "id": "custom.cellOptions",
+        "value": {
+         "type": "gauge",
+         "mode": "basic",
+         "valueDisplayMode": "text"
+        }
        }
       ]
      },
      {
       "matcher": {
        "id": "byName",
-       "options": "held"
+       "options": "state"
       },
       "properties": [
        {
-        "id": "displayName",
-        "value": "held"
-       }
-      ]
-     },
-     {
-      "matcher": {
-       "id": "byName",
-       "options": "refused"
-      },
-      "properties": [
+        "id": "unit",
+        "value": "string"
+       },
        {
-        "id": "displayName",
-        "value": "refused by the bank"
-       }
-      ]
-     },
-     {
-      "matcher": {
-       "id": "byName",
-       "options": "unclear"
-      },
-      "properties": [
+        "id": "color",
+        "value": {
+         "mode": "fixed",
+         "fixedColor": "text"
+        }
+       },
        {
-        "id": "displayName",
-        "value": "unclear"
-       }
-      ]
-     },
-     {
-      "matcher": {
-       "id": "byName",
-       "options": "ending"
-      },
-      "properties": [
+        "id": "custom.width",
+        "value": 210
+       },
        {
-        "id": "displayName",
-        "value": "ending"
-       }
-      ]
-     },
-     {
-      "matcher": {
-       "id": "byName",
-       "options": "captured"
-      },
-      "properties": [
-       {
-        "id": "displayName",
-        "value": "charged"
-       }
-      ]
-     },
-     {
-      "matcher": {
-       "id": "byName",
-       "options": "released"
-      },
-      "properties": [
-       {
-        "id": "displayName",
-        "value": "released"
-       }
-      ]
-     },
-     {
-      "matcher": {
-       "id": "byName",
-       "options": "lost"
-      },
-      "properties": [
-       {
-        "id": "displayName",
-        "value": "lost"
+        "id": "mappings",
+        "value": [
+         {
+          "type": "value",
+          "options": {
+           "placing": {
+            "text": "being placed",
+            "index": 0
+           },
+           "held": {
+            "text": "held",
+            "index": 1
+           },
+           "refused": {
+            "text": "refused by the bank",
+            "index": 2
+           },
+           "unclear": {
+            "text": "unclear",
+            "index": 3
+           },
+           "ending": {
+            "text": "ending",
+            "index": 4
+           },
+           "captured": {
+            "text": "charged",
+            "index": 5
+           },
+           "released": {
+            "text": "released",
+            "index": 6
+           },
+           "lost": {
+            "text": "lost",
+            "index": 7
+           }
+          }
+         }
+        ]
        }
       ]
      }
     ]
    },
    "options": {
-    "text": {
-     "titleSize": 13,
-     "valueSize": 14
-    },
-    "orientation": "horizontal",
-    "sizing": "manual",
-    "displayMode": "basic",
-    "showUnfilled": false,
-    "valueMode": "text",
-    "namePlacement": "left",
-    "minVizHeight": 14,
-    "maxVizHeight": 24,
-    "reduceOptions": {
-     "calcs": [
-      "lastNotNull"
-     ],
-     "fields": "",
-     "values": false
+    "showHeader": false,
+    "cellHeight": "sm"
+   },
+   "transformations": [
+    {
+     "id": "organize",
+     "options": {
+      "excludeByName": {
+       "Time": true
+      },
+      "indexByName": {
+       "state": 0,
+       "Value": 1
+      },
+      "renameByName": {}
+     }
     }
-   }
+   ]
   },
   {
    "id": 11,
@@ -878,7 +866,7 @@
     "x": 12,
     "y": 19,
     "w": 12,
-    "h": 8
+    "h": 9
    },
    "datasource": {
     "type": "prometheus",
@@ -931,12 +919,12 @@
   },
   {
    "id": 12,
-   "type": "bargauge",
+   "type": "table",
    "title": "Refunds on the way",
    "description": "Owed, and paid back by itself. Refunds that wait for a person are on the dashboard Needs a person.",
    "gridPos": {
     "x": 0,
-    "y": 27,
+    "y": 28,
     "w": 12,
     "h": 5
    },
@@ -954,7 +942,8 @@
      "expr": "sum(snatcherseal_refunds_waiting{namespace=\"$namespace\"}) by (via)",
      "legendFormat": "{{via}}",
      "instant": true,
-     "range": false
+     "range": false,
+     "format": "table"
     }
    ],
    "fieldConfig": {
@@ -984,65 +973,100 @@
         }
        }
       }
-     ]
+     ],
+     "custom": {
+      "align": "left",
+      "filterable": false
+     }
     },
     "overrides": [
      {
       "matcher": {
        "id": "byName",
-       "options": "card"
+       "options": "Value"
       },
       "properties": [
        {
-        "id": "displayName",
-        "value": "card"
+        "id": "custom.cellOptions",
+        "value": {
+         "type": "gauge",
+         "mode": "basic",
+         "valueDisplayMode": "text"
+        }
        }
       ]
      },
      {
       "matcher": {
        "id": "byName",
-       "options": "paynow"
+       "options": "via"
       },
       "properties": [
        {
-        "id": "displayName",
-        "value": "PayNow"
+        "id": "unit",
+        "value": "string"
+       },
+       {
+        "id": "color",
+        "value": {
+         "mode": "fixed",
+         "fixedColor": "text"
+        }
+       },
+       {
+        "id": "custom.width",
+        "value": 210
+       },
+       {
+        "id": "mappings",
+        "value": [
+         {
+          "type": "value",
+          "options": {
+           "card": {
+            "text": "card",
+            "index": 0
+           },
+           "paynow": {
+            "text": "PayNow",
+            "index": 1
+           }
+          }
+         }
+        ]
        }
       ]
      }
     ]
    },
    "options": {
-    "text": {
-     "titleSize": 13,
-     "valueSize": 14
-    },
-    "orientation": "horizontal",
-    "sizing": "manual",
-    "displayMode": "basic",
-    "showUnfilled": false,
-    "valueMode": "text",
-    "namePlacement": "left",
-    "minVizHeight": 14,
-    "maxVizHeight": 24,
-    "reduceOptions": {
-     "calcs": [
-      "lastNotNull"
-     ],
-     "fields": "",
-     "values": false
+    "showHeader": false,
+    "cellHeight": "sm"
+   },
+   "transformations": [
+    {
+     "id": "organize",
+     "options": {
+      "excludeByName": {
+       "Time": true
+      },
+      "indexByName": {
+       "via": 0,
+       "Value": 1
+      },
+      "renameByName": {}
+     }
     }
-   }
+   ]
   },
   {
    "id": 13,
-   "type": "bargauge",
+   "type": "table",
    "title": "Withdrawals",
    "description": "Withdrawals that are not finished.",
    "gridPos": {
     "x": 12,
-    "y": 27,
+    "y": 28,
     "w": 12,
     "h": 5
    },
@@ -1060,7 +1084,8 @@
      "expr": "sum(snatcherseal_withdrawals{namespace=\"$namespace\"}) by (status)",
      "legendFormat": "{{status}}",
      "instant": true,
-     "range": false
+     "range": false,
+     "format": "table"
     }
    ],
    "fieldConfig": {
@@ -1090,68 +1115,95 @@
         }
        }
       }
-     ]
+     ],
+     "custom": {
+      "align": "left",
+      "filterable": false
+     }
     },
     "overrides": [
      {
       "matcher": {
        "id": "byName",
-       "options": "pending"
+       "options": "Value"
       },
       "properties": [
        {
-        "id": "displayName",
-        "value": "waiting"
+        "id": "custom.cellOptions",
+        "value": {
+         "type": "gauge",
+         "mode": "basic",
+         "valueDisplayMode": "text"
+        }
        }
       ]
      },
      {
       "matcher": {
        "id": "byName",
-       "options": "processing"
+       "options": "status"
       },
       "properties": [
        {
-        "id": "displayName",
-        "value": "on the way"
-       }
-      ]
-     },
-     {
-      "matcher": {
-       "id": "byName",
-       "options": "manual"
-      },
-      "properties": [
+        "id": "unit",
+        "value": "string"
+       },
        {
-        "id": "displayName",
-        "value": "by hand"
+        "id": "color",
+        "value": {
+         "mode": "fixed",
+         "fixedColor": "text"
+        }
+       },
+       {
+        "id": "custom.width",
+        "value": 210
+       },
+       {
+        "id": "mappings",
+        "value": [
+         {
+          "type": "value",
+          "options": {
+           "pending": {
+            "text": "waiting",
+            "index": 0
+           },
+           "processing": {
+            "text": "on the way",
+            "index": 1
+           },
+           "manual": {
+            "text": "by hand",
+            "index": 2
+           }
+          }
+         }
+        ]
        }
       ]
      }
     ]
    },
    "options": {
-    "text": {
-     "titleSize": 13,
-     "valueSize": 14
-    },
-    "orientation": "horizontal",
-    "sizing": "manual",
-    "displayMode": "basic",
-    "showUnfilled": false,
-    "valueMode": "text",
-    "namePlacement": "left",
-    "minVizHeight": 14,
-    "maxVizHeight": 24,
-    "reduceOptions": {
-     "calcs": [
-      "lastNotNull"
-     ],
-     "fields": "",
-     "values": false
+    "showHeader": false,
+    "cellHeight": "sm"
+   },
+   "transformations": [
+    {
+     "id": "organize",
+     "options": {
+      "excludeByName": {
+       "Time": true
+      },
+      "indexByName": {
+       "status": 0,
+       "Value": 1
+      },
+      "renameByName": {}
+     }
     }
-   }
+   ]
   },
   {
    "id": 14,
@@ -1160,7 +1212,7 @@
    "description": "Loss on guaranteed groups that ended, since the beginning. Not the profit or loss of the company.",
    "gridPos": {
     "x": 0,
-    "y": 32,
+    "y": 33,
     "w": 12,
     "h": 4
    },
@@ -1229,7 +1281,7 @@
    "description": "Set aside for guaranteed groups that still run.",
    "gridPos": {
     "x": 12,
-    "y": 32,
+    "y": 33,
     "w": 12,
     "h": 4
    },
