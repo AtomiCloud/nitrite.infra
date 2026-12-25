@@ -112,10 +112,10 @@ replicas, its Secret and its hook (`Skip` while OFF). `reset-db` also syncs and 
   later adds nothing there; if #343 changed those files after that commit, take main's version of them (`git checkout origin/main -- <path>`).
 
 ### Friday order (dev back office, 25 Dec)
-1. Certificate: `scripts/tf dev apply` (the back office has a certificate of its own in `terraform/dev`, like staging's); wait for `terraform output backoffice_certificate_status` = ISSUED.
+1. Certificate: `scripts/tf dev apply` (the back office has a certificate of its own in `terraform/dev`, like staging's); wait until `aws acm list-certificates` shows backoffice.dev.snatcherseal.com as ISSUED (the terraform output shows the state from BEFORE the validation, so it is stale).
 2. Push `ets` (branch `feat/dev-backoffice` merged into it): values, secrets, sign-in step, switch. Dev is OFF or ON as committed; nothing public yet.
 3. Main PR 1 (`feat/dev-backoffice-main`, first commit): app `nitrite-dev-silicon`, the two Secrets it may read, quota 12 pods / 3Gi. Merge; Argo CD makes the app.
 4. Check: `scripts/dev-env on` (if OFF), then the pod `nitrite-silicon` is Running, the sign-in Job `lithium-silicon-app` succeeded, Secret `silicon` has the app id.
-5. Main PR 2 (second commit): the Ingress. Only when 1 and 4 are true. Then `https://backoffice.dev.snatcherseal.com` answers (sign-in works for a staff account of dev's Logto).
+5. Main PR 2 (second commit, opened as its own PR): the Ingress. Open it only after steps 1 and 4 are true. Then `https://backoffice.dev.snatcherseal.com` answers (sign-in works for a staff account of dev's Logto).
 6. Checks: the owner opens it; zinc has the two buyers (`kubectl -n nitrite-dev get secret zinc` key exists, value not printed).
 7. **Way back:** revert PR 2 (wait until the name is gone from the load balancer), then `scripts/dev-env off` or revert PR 1; the certificate may stay (it only costs the DNS validation record); remove it with `scripts/tf dev destroy -target` only after the name is gone from the load balancer.
