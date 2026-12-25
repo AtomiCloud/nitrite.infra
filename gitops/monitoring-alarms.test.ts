@@ -352,6 +352,9 @@ describe.skipIf(!run)('send false: the limit is there, nothing leaves', () => {
       // the LAST wave: while the value is missing in SSM nothing waits behind this object
       expect(e.metadata.annotations['argocd.argoproj.io/sync-wave']).toBe('7');
       const store = ds.find((d) => d.kind === 'SecretStore' && d.metadata.name === 'aws-ssm');
+      // the store is made before every ExternalSecret that reads from it, the alarms' own one (send true) included
+      const wave = (d: any) => Number(d.metadata.annotations['argocd.argoproj.io/sync-wave']);
+      for (const x of ds.filter((d) => d.kind === 'ExternalSecret' && d.spec.secretStoreRef?.name === 'aws-ssm')) expect([x.metadata.name, wave(store) < wave(x)]).toEqual([x.metadata.name, true]);
       expect(store.spec.provider.aws.prefix).toBe('/nitrite-staging/raichu/monitoring/');
       const envs: any[] = [];
       const walk = (x: any) => { if (Array.isArray(x)) x.forEach(walk); else if (x && typeof x === 'object') { if (x.name === 'KTMB_WALLET_LIMIT' && x.valueFrom) envs.push(x); Object.values(x).forEach(walk); } };
