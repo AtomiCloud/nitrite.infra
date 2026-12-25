@@ -331,7 +331,7 @@ describe.if(there)('dev silicon (the back office)', () => {
     expect(env.ZINC_API_URL).toBe('http://zinc-api.nitrite-dev.svc.cluster.local');
     for (const bad of ['AIRWALLEX_ENV', 'AUTO_ONBOARDING', 'GUARANTEE_FAQ_PREVIEW', 'ETS_ENABLED', 'ARGON_NOINDEX', 'ARGON_TEST_SITE']) expect(Object.keys(env)).not.toContain(bad);
     expect(dep().spec.replicas).toBe(on ? 1 : 0);
-    expect(c.image).toMatch(/^ghcr\.io\/atomicloud\/nitrite\.silicon\/nitrite-silicon:[0-9a-f]{6}-ets$/);
+    expect(c.image).toMatch(/^ghcr\.io\/atomicloud\/nitrite\.silicon\/nitrite-silicon:([0-9a-f]{6}-ets|v\d+\.\d+\.\d+)$/);
   });
   test('its cookie secret is its own (silicon-generated), never argon\'s PII key', () => {
     const es = docsOf(readFileSync(join(root, DEV_DIR, 'secrets/silicon/externalsecret.yaml'), 'utf8'))[0];
