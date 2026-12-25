@@ -85,6 +85,7 @@ snatcherseal_sql_together:
     - result: { usage: LABEL, description: "all = everybody got a ticket; some; none" }
     - together_groups: { usage: GAUGE, description: "Groups without guarantee that rode on the last 7 full travel days" }
 
+# ticket_file_missing is a function of ours (grants/bookings.sql): it must know which accounts were erased, the reader must not
 snatcherseal_sql_needsbookings:
   query: |
     SELECT kind, n::float8 AS needs_person FROM (
@@ -95,10 +96,7 @@ snatcherseal_sql_needsbookings:
         WHERE "Status" = 6 AND "FirstRecoveringAt" < now() - interval '130 minutes'
       UNION ALL SELECT 'ktmb_payment_unclear', count(*) FROM "Bookings"
         WHERE "PayStartedAt" < now() - interval '60 minutes' AND "FenceResolvedAt" IS NULL AND "BookingNo" IS NULL
-      UNION ALL SELECT 'ticket_file_missing', count(*) FROM "Bookings"
-        WHERE "Ticket" IS NULL AND "Status" IN (2,10)
-          AND COALESCE("TicketCompletedAt","CompletedAt") < now() - interval '60 minutes'
-          AND "Date" >= (now() AT TIME ZONE 'Asia/Singapore')::date
+      UNION ALL SELECT 'ticket_file_missing', public.monitoring_ticket_file_missing()
       UNION ALL SELECT 'termination_unconfirmed', count(*) FROM "BookingCancellations"
         WHERE "ConfirmedAt" IS NULL AND "CreatedAt" < now() - interval '60 minutes'
     ) t
