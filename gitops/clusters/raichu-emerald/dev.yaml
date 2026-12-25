@@ -33,7 +33,7 @@ spec:
   description: Dev (branch ets). May write ONLY to the namespace nitrite-dev; nothing cluster-wide.
   # Only these three places (no other chart, no other repo):
   sourceRepos:
-    - https://github.com/AtomiCloud/nitrite.infra.git # values, data, charts/argon (branch ets)
+    - git@github.com:AtomiCloud/nitrite.infra.git # values, data, charts/argon (branch ets)
     - https://github.com/AtomiCloud/nitrite.zinc.git # zinc's chart (branch ets)
     - ghcr.io/atomicloud/aldehyde.lithium # Logto, the same published chart as staging
   destinations:
@@ -77,7 +77,7 @@ metadata:
 spec:
   project: default
   source:
-    repoURL: https://github.com/AtomiCloud/nitrite.infra.git
+    repoURL: git@github.com:AtomiCloud/nitrite.infra.git
     targetRevision: main # the children are on main; only THEY read the branch ets
     path: gitops/clusters/raichu-emerald/dev
   destination:

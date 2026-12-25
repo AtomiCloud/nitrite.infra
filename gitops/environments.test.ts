@@ -132,7 +132,7 @@ describe('image pins are per env', () => {
       expect(apps.length).toBeGreaterThan(0);
       for (const a of apps)
         for (const s of a.spec.sources ?? [a.spec.source])
-          if (s.repoURL !== 'https://github.com/AtomiCloud/nitrite.infra.git') expect(`${a.metadata.name} ${s.targetRevision}`).toMatch(/ v?\d+\.\d+\.\d+$/);
+          if (s.repoURL !== 'git@github.com:AtomiCloud/nitrite.infra.git') expect(`${a.metadata.name} ${s.targetRevision}`).toMatch(/ v?\d+\.\d+\.\d+$/);
     }
   });
 
@@ -1488,13 +1488,13 @@ test('every rendered Application source uses only fields render-envs reproduces 
         expect({ env, app: a.metadata.name, unsupported: unsupportedSourceFields(s) }).toEqual({ env, app: a.metadata.name, unsupported: [] });
   expect(unsupportedSourceFields({ repoURL: 'x', helm: { valueFiles: [], valuesObject: { Guarantee: { Mode: 'Shadow' } } } })).toEqual(['helm.valuesObject']);
   expect(unsupportedSourceFields({ repoURL: 'x', helm: { parameters: [], values: '' }, kustomize: {} })).toEqual(['kustomize', 'helm.parameters', 'helm.values']);
-  expect(unsupportedSourceFields({ repoURL: 'https://github.com/AtomiCloud/nitrite.infra.git', targetRevision: 'v1.2.3', ref: 'values' })).toEqual(['targetRevision v1.2.3 (this repo must be main)']);
+  expect(unsupportedSourceFields({ repoURL: 'git@github.com:AtomiCloud/nitrite.infra.git', targetRevision: 'v1.2.3', ref: 'values' })).toEqual(['targetRevision v1.2.3 (this repo must be main)']);
   expect(unsupportedSourceFields({ repoURL: 'https://github.com/AtomiCloud/other.git', targetRevision: 'main', ref: 'values' })).toEqual(['ref values from another repo']);
-  expect(unsupportedSourceFields({ repoURL: 'https://github.com/AtomiCloud/nitrite.infra.git', targetRevision: 'main', ref: 'values' })).toEqual([]);
+  expect(unsupportedSourceFields({ repoURL: 'git@github.com:AtomiCloud/nitrite.infra.git', targetRevision: 'main', ref: 'values' })).toEqual([]);
   // Argo CD's per-app override files in this repo's source directories (the renderer refuses them in fetched charts too)
   for (const env of ['prod', 'staging'] as const)
     for (const a of appsOf(env))
-      for (const s of (a.spec.sources ?? [a.spec.source]).filter((s: any) => s.repoURL === 'https://github.com/AtomiCloud/nitrite.infra.git' && s.path))
+      for (const s of (a.spec.sources ?? [a.spec.source]).filter((s: any) => s.repoURL === 'git@github.com:AtomiCloud/nitrite.infra.git' && s.path))
         expect({ app: a.metadata.name, overrides: argocdSourceOverrides(join(root, s.path)) }).toEqual({ app: a.metadata.name, overrides: [] });
   const tmp = mkdtempSync(join(tmpdir(), 'argocd-src-'));
   writeFileSync(join(tmp, '.argocd-source-nitrite-zinc.yaml'), 'helm: {}\n');

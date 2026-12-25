@@ -18,7 +18,7 @@ import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, write
 import { join, resolve } from 'node:path';
 
 const root = resolve(import.meta.dir, '..');
-const THIS_REPO = 'https://github.com/AtomiCloud/nitrite.infra.git';
+const THIS_REPO = 'git@github.com:AtomiCloud/nitrite.infra.git';
 
 export const ENVS = {
   prod: 'gitops/clusters/raichu-emerald/nitrite.yaml',

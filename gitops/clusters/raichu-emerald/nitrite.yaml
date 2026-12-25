@@ -23,7 +23,7 @@ metadata:
 spec:
   project: default
   source:
-    repoURL: https://github.com/AtomiCloud/nitrite.infra.git
+    repoURL: git@github.com:AtomiCloud/nitrite.infra.git
     targetRevision: main
     path: gitops/nitrite/data
   destination:
@@ -53,7 +53,7 @@ spec:
       helm:
         releaseName: lithium
         valueFiles: [$values/gitops/nitrite/values/lithium.yaml]
-    - repoURL: https://github.com/AtomiCloud/nitrite.infra.git
+    - repoURL: git@github.com:AtomiCloud/nitrite.infra.git
       targetRevision: main
       ref: values
     # kustomize dir: the Logto DB CONNECT grant (Sync hook, wave 5), the
@@ -61,7 +61,7 @@ spec:
     # lithium-provisioner (PostSync: API resource, roles, apps, JWT claims,
     # sign-in experience; then the creds into that Secret).
     # From-scratch builds need no hand step (RUNBOOK 6).
-    - repoURL: https://github.com/AtomiCloud/nitrite.infra.git
+    - repoURL: git@github.com:AtomiCloud/nitrite.infra.git
       targetRevision: main
       path: gitops/nitrite/lithium
   destination:
@@ -101,11 +101,11 @@ spec:
       helm:
         releaseName: zinc
         valueFiles: [$values/gitops/nitrite/values/zinc.yaml]
-    - repoURL: https://github.com/AtomiCloud/nitrite.infra.git
+    - repoURL: git@github.com:AtomiCloud/nitrite.infra.git
       targetRevision: main
       ref: values
     # Its env Secret (ExternalSecret, wave -1), kept with its consumer.
-    - repoURL: https://github.com/AtomiCloud/nitrite.infra.git
+    - repoURL: git@github.com:AtomiCloud/nitrite.infra.git
       targetRevision: main
       path: gitops/nitrite/secrets/zinc
   destination:
@@ -143,11 +143,11 @@ spec:
       helm:
         releaseName: helium
         valueFiles: [$values/gitops/nitrite/values/helium.yaml]
-    - repoURL: https://github.com/AtomiCloud/nitrite.infra.git
+    - repoURL: git@github.com:AtomiCloud/nitrite.infra.git
       targetRevision: main
       ref: values
     # Its env Secret (ExternalSecret, wave -1), kept with its consumer.
-    - repoURL: https://github.com/AtomiCloud/nitrite.infra.git
+    - repoURL: git@github.com:AtomiCloud/nitrite.infra.git
       targetRevision: main
       path: gitops/nitrite/secrets/helium
   destination:
@@ -180,11 +180,11 @@ spec:
       helm:
         releaseName: tin
         valueFiles: [$values/gitops/nitrite/values/tin.yaml]
-    - repoURL: https://github.com/AtomiCloud/nitrite.infra.git
+    - repoURL: git@github.com:AtomiCloud/nitrite.infra.git
       targetRevision: main
       ref: values
     # Its env Secret (ExternalSecret, wave -1), kept with its consumer.
-    - repoURL: https://github.com/AtomiCloud/nitrite.infra.git
+    - repoURL: git@github.com:AtomiCloud/nitrite.infra.git
       targetRevision: main
       path: gitops/nitrite/secrets/tin
   destination:
@@ -209,17 +209,17 @@ metadata:
 spec:
   project: default
   sources:
-    - repoURL: https://github.com/AtomiCloud/nitrite.infra.git
+    - repoURL: git@github.com:AtomiCloud/nitrite.infra.git
       targetRevision: main
       path: gitops/charts/argon
       helm:
         releaseName: argon
         valueFiles: [$values/gitops/nitrite/values/argon.yaml]
-    - repoURL: https://github.com/AtomiCloud/nitrite.infra.git
+    - repoURL: git@github.com:AtomiCloud/nitrite.infra.git
       targetRevision: main
       ref: values
     # Its env Secret (ExternalSecret, wave -1), kept with its consumer.
-    - repoURL: https://github.com/AtomiCloud/nitrite.infra.git
+    - repoURL: git@github.com:AtomiCloud/nitrite.infra.git
       targetRevision: main
       path: gitops/nitrite/secrets/argon
   destination:

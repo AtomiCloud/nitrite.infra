@@ -21,7 +21,7 @@ const nodes = file('gitops/platform/nodes/dev.yaml');
 const project = get(main, 'AppProject', 'nitrite-dev');
 const apps = kids.filter((d) => d.kind === 'Application');
 const parent = get(main, 'Application', 'nitrite-dev');
-const THIS = 'https://github.com/AtomiCloud/nitrite.infra.git';
+const THIS = 'git@github.com:AtomiCloud/nitrite.infra.git';
 
 describe('the Argo CD project', () => {
   test('writes only to nitrite-dev, nothing cluster-wide, three sources, and a WHITELIST of namespaced kinds', () => {

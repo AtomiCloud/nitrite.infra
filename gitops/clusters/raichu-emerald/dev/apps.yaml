@@ -16,7 +16,7 @@ metadata:
 spec:
   project: nitrite-dev
   source:
-    repoURL: https://github.com/AtomiCloud/nitrite.infra.git
+    repoURL: git@github.com:AtomiCloud/nitrite.infra.git
     targetRevision: ets # a BRANCH of this repo (see the top of this file)
     path: gitops/nitrite-dev/data
   destination:
@@ -47,11 +47,11 @@ spec:
       helm:
         releaseName: lithium
         valueFiles: [$values/gitops/nitrite-dev/values/lithium.yaml, $values/gitops/nitrite-dev/switch/values.yaml]
-    - repoURL: https://github.com/AtomiCloud/nitrite.infra.git
+    - repoURL: git@github.com:AtomiCloud/nitrite.infra.git
       targetRevision: ets
       ref: values
     # connect grant, seed + provisioner hooks (the prod base, patched for dev)
-    - repoURL: https://github.com/AtomiCloud/nitrite.infra.git
+    - repoURL: git@github.com:AtomiCloud/nitrite.infra.git
       targetRevision: ets
       path: gitops/nitrite-dev/lithium
   destination:
@@ -82,10 +82,10 @@ spec:
       helm:
         releaseName: zinc
         valueFiles: [$values/gitops/nitrite-dev/values/zinc.yaml, $values/gitops/nitrite-dev/switch/values.yaml]
-    - repoURL: https://github.com/AtomiCloud/nitrite.infra.git
+    - repoURL: git@github.com:AtomiCloud/nitrite.infra.git
       targetRevision: ets
       ref: values
-    - repoURL: https://github.com/AtomiCloud/nitrite.infra.git
+    - repoURL: git@github.com:AtomiCloud/nitrite.infra.git
       targetRevision: ets
       path: gitops/nitrite-dev/secrets/zinc
   destination:
@@ -117,16 +117,16 @@ metadata:
 spec:
   project: nitrite-dev
   sources:
-    - repoURL: https://github.com/AtomiCloud/nitrite.infra.git
+    - repoURL: git@github.com:AtomiCloud/nitrite.infra.git
       targetRevision: ets
       path: gitops/charts/argon
       helm:
         releaseName: argon
         valueFiles: [$values/gitops/nitrite-dev/values/argon.yaml, $values/gitops/nitrite-dev/switch/values.yaml]
-    - repoURL: https://github.com/AtomiCloud/nitrite.infra.git
+    - repoURL: git@github.com:AtomiCloud/nitrite.infra.git
       targetRevision: ets
       ref: values
-    - repoURL: https://github.com/AtomiCloud/nitrite.infra.git
+    - repoURL: git@github.com:AtomiCloud/nitrite.infra.git
       targetRevision: ets
       path: gitops/nitrite-dev/secrets/argon
   destination:
