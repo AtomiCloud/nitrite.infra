@@ -1,0 +1,53 @@
+# STAGING silicon = the backoffice (staff site) of SnatcherSeal, namespace nitrite-staging. Same chart as argon
+# (gitops/charts/argon, name: silicon), but its OWN values: nothing is layered on argon's base file, so no customer key
+# (AIRWALLEX_ENV, AUTO_ONBOARDING, GUARANTEE_FAQ_PREVIEW ...) reaches it. One pod when on (staff only, may blink during a release).
+# Its certificate is ISSUED since 2026-12-24 5:43 PM Pacific (RUNBOOK "silicon").
+name: silicon
+serviceTree:
+  landscape: raichu
+  platform: nitrite
+  service: silicon
+  module: web
+image:
+  repository: ghcr.io/atomicloud/nitrite.silicon/nitrite-silicon
+  # The package must be PUBLIC: we have no pull secret, a private one = ImagePullBackOff and a red root.
+  tag: v1.10.0
+# Its own Secret (ExternalSecret silicon): LOGTO_APP_ID, LOGTO_APP_SECRET, and its OWN LOGTO_COOKIE_SECRET (never argon's:
+# a customer-site cookie must not open the backoffice).
+envFromSecret: silicon
+env:
+  APP_BASE_URL: https://backoffice.staging.snatcherseal.com
+  # The customers' site: staff pages that have not moved yet are linked there.
+  CUSTOMER_SITE_URL: https://staging.snatcherseal.com
+  # Server-side calls stay inside the cluster.
+  ZINC_API_URL: http://zinc-api.nitrite-staging.svc.cluster.local
+  LOGTO_ENDPOINT: https://auth.staging.snatcherseal.com
+  LOGTO_API_RESOURCE: https://api.staging.snatcherseal.com
+  LOGTO_API_SCOPES: ""
+  ERROR_PORTAL_URL: https://errors.atomi.cloud
+  # Next.js closes an idle connection after 5 s, the ALB after 60 s (rare 502): 65 s is longer than the ALB's.
+  KEEP_ALIVE_TIMEOUT: "65000"
+  # The ETS staff pages (/ets-orders with Stop / Start buying, /ets-timetable) exist only where this is exactly "true". Staging: together with zinc's
+  # Ets settings, because the Stop button stops only the zinc of its own site.
+  ETS_PAGES: "true"
+replicaCount: 1
+# Asks little: a staff site. Limits stay as the chart's (argon's).
+resources:
+  requests: { cpu: 50m, memory: 128Mi }
+  limits: { cpu: "1", memory: 512Mi }
+ingress:
+  enabled: true
+  className: alb
+  hosts:
+    - backoffice.staging.snatcherseal.com
+  redirect: { to: "", hosts: [] }
+  annotations:
+    alb.ingress.kubernetes.io/target-type: ip
+    alb.ingress.kubernetes.io/listen-ports: '[{"HTTP":80},{"HTTPS":443}]'
+    alb.ingress.kubernetes.io/ssl-redirect: "443"
+    alb.ingress.kubernetes.io/healthcheck-path: /api/health
+    # Behind all sites of production and staging in the shared load balancer group (they have none = 0), before dev (1000).
+    # Only -1000 to 1000 is allowed: ONE number outside and the controller applies no Ingress change for ANY site any more.
+    alb.ingress.kubernetes.io/group.order: "900"
+    # external-dns writes the Cloudflare CNAME (DNS-only); TTL 60.
+    external-dns.alpha.kubernetes.io/ttl: "60"

@@ -46,7 +46,7 @@ describe('the Argo CD project', () => {
   });
 
   test('retry: refresh true (a retry takes the newest commit of ets, so OFF wins) and a sensible limit', () => {
-    for (const n of ['lithium', 'zinc', 'argon']) {
+    for (const n of ['lithium', 'zinc', 'argon', 'silicon']) {
       const r = get(kids, 'Application', 'nitrite-dev-' + n).spec.syncPolicy.retry;
       expect(r.refresh).toBe(true);
       expect(r.limit).toBeGreaterThanOrEqual(3);
@@ -89,7 +89,7 @@ describe('the Argo CD project', () => {
   });
 
   test('every dev Application is in the project, in nitrite-dev, and follows the branch ets (and only dev does)', () => {
-    expect(apps.map((a) => a.metadata.name).sort()).toEqual(['nitrite-dev-argon', 'nitrite-dev-data', 'nitrite-dev-lithium', 'nitrite-dev-zinc']);
+    expect(apps.map((a) => a.metadata.name).sort()).toEqual(['nitrite-dev-argon', 'nitrite-dev-data', 'nitrite-dev-lithium', 'nitrite-dev-silicon', 'nitrite-dev-zinc']);
     for (const a of apps) {
       expect(a.spec.project).toBe('nitrite-dev');
       expect(a.spec.destination).toEqual({ server: 'https://kubernetes.default.svc', namespace: 'nitrite-dev' });
@@ -116,11 +116,11 @@ describe('namespace, quota and priority', () => {
     expect(ns.metadata.labels['durian.cloud/environment']).toBe('dev');
     for (const d of config.filter((x) => x.metadata.namespace !== undefined)) expect({ n: d.metadata.name, ns: d.metadata.namespace }).toEqual({ n: d.metadata.name, ns: 'nitrite-dev' });
   });
-  test('quota: 10 pods, 1200m CPU, 2.5Gi memory, no load balancer, 2 volumes of 10Gi', () => {
+  test('quota: 12 pods, 1200m CPU, 3Gi memory, no load balancer, 2 volumes of 10Gi', () => {
     expect(get(config, 'ResourceQuota', 'dev').spec.hard).toEqual({
-      pods: '10',
+      pods: '12',
       'requests.cpu': '1200m',
-      'requests.memory': '2560Mi',
+      'requests.memory': '3072Mi',
       'services.loadbalancers': '0',
       'services.nodeports': '0',
       persistentvolumeclaims: '2',

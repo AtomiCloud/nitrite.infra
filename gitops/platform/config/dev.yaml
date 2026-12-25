@@ -21,8 +21,9 @@ metadata:
     eks.amazonaws.com/pod-readiness-gate-inject: enabled
 ---
 # The fence. Sum of what dev asks for (see docs/DEV.md "The quota"):
-#   steady, 7 pods:  cpu 360m, memory 1376Mi
-#   + one rolling update of the biggest (zinc or Logto) and 2 hook Jobs:  ~9 pods, ~700m, ~2.3Gi
+#   steady, 7 pods (argon, zinc-api, Logto, its cache, Postgres, Dragonfly + silicon 50m/128Mi):  cpu 400m, memory 1472Mi
+#   + one rolling update of the biggest (zinc or Logto), 2 hook Jobs and silicon's sign-in Job (20m/64Mi):  11 pods, ~760m, ~2.45Gi
+#   (silicon's own rolling update, +1 pod 50m/128Mi, is smaller than zinc's). Quota: 12 pods, 1200m, 3Gi.
 # Room is left for those on purpose: a quota that is too tight stops a rollout half way.
 apiVersion: v1
 kind: ResourceQuota
@@ -31,9 +32,9 @@ metadata:
   namespace: nitrite-dev
 spec:
   hard:
-    pods: "10"
+    pods: "12"
     requests.cpu: 1200m
-    requests.memory: 2560Mi # 2.5Gi
+    requests.memory: 3072Mi # 3Gi
     services.loadbalancers: "0" # no public address of any kind
     services.nodeports: "0"
     persistentvolumeclaims: "2"
@@ -85,6 +86,8 @@ rules:
       - lithium-maindb-app
       - nitrite-cache-passwords
       - nitrite-logto-apps
+      - ets-buyers # keys OWNER, STAFF_TEST: the Logto user ids that may order real ETS tickets on dev (made by hand; no id in git)
+      - silicon-generated # silicon's own cookie secret (made in gitops/nitrite-dev/data/secrets.yaml, never argon's)
     verbs: [get, list, watch]
   - apiGroups: [authorization.k8s.io]
     resources: [selfsubjectrulesreviews]

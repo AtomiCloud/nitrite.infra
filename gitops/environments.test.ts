@@ -23,7 +23,7 @@ const PROD_NS = 'nitrite';
 const STAGING_NS = 'nitrite-staging';
 const SVCS = ['zinc', 'tin', 'helium', 'argon'] as const;
 // Apps that exist in STAGING only (no prod twin yet). Everything else must mirror prod.
-const STAGING_ONLY = ['quote'] as const;
+const STAGING_ONLY = ['silicon', 'quote'] as const;
 const prod = appsOf('prod');
 const stagingAll = appsOf('staging');
 const isStagingOnly = (a: any) => (STAGING_ONLY as readonly string[]).includes(a.metadata.name.replace(/^nitrite-(staging-)?/, ''));
@@ -162,6 +162,13 @@ describe('secret plumbing: one tree per env', () => {
       const name = kind === 'SecretStore' ? 'local' : 'eso-local-reader';
       const p = find(S, kind, name, PROD_NS);
       const s = find(T, kind, name, STAGING_NS);
+      if (kind === 'Role') {
+        // the ONE thing staging may read and prod may not: the Secret with the two people who may order real ETS tickets
+        const names = s.rules.find((r: any) => r.resources.includes('secrets')).resourceNames;
+        expect(names.filter((n: string) => n === 'ets-buyers')).toHaveLength(1);
+        expect(JSON.stringify(p.rules)).not.toContain('ets-buyers');
+        names.splice(names.indexOf('ets-buyers'), 1);
+      }
       expect(JSON.stringify(s.rules ?? s.spec ?? s.subjects ?? {}).replaceAll(STAGING_NS, PROD_NS)).toBe(
         JSON.stringify(p.rules ?? p.spec ?? p.subjects ?? {}),
       );
@@ -1161,11 +1168,11 @@ describe.skipIf(!R || !existsSync(join(R ?? '', 'staging')))('rendered envs', ()
   test('Ingress hosts: staging only *.staging names, prod none of them', () => {
     const hosts = (env: 'prod' | 'staging') =>
       rendered(env).flatMap(({ text }) => docsOf(text).filter((d) => d.kind === 'Ingress').flatMap((d) => d.spec.rules.map((r: any) => r.host)));
-    expect(hosts('staging').sort()).toEqual(['api.staging.snatcherseal.com', 'auth.staging.snatcherseal.com', 'staging.snatcherseal.com']);
+    expect(hosts('staging').sort()).toEqual(['api.staging.snatcherseal.com', 'auth.staging.snatcherseal.com', 'backoffice.staging.snatcherseal.com', 'staging.snatcherseal.com']);
     expect(hosts('prod').some((h) => h.includes('staging'))).toBe(false);
   });
 
-  test('same objects in both envs, except: no www redirect in staging; the quote service staging-only', () => {
+  test('same objects in both envs, except: no www redirect in staging; the quote service and silicon (backoffice) staging-only', () => {
     const ids = (env: 'prod' | 'staging') =>
       new Set(
         rendered(env).flatMap(({ text }) =>
@@ -1179,24 +1186,31 @@ describe.skipIf(!R || !existsSync(join(R ?? '', 'staging')))('rendered envs', ()
     // helium-refunder: pays back bookings without a ticket; production waits for the owner's yes
     // quote: the internal quote service (its app, its read-only DB role password, its private model store and the
     // retrain CronJobs), staging only
+    // silicon: the backoffice (staff site) and its sign-in app Job + ConfigMap, staging only
     expect([...s].filter((x) => !p.has(x)).sort()).toEqual([
       'Cluster/quote-store',
       'ConfigMap/helium-refunder-config',
+      'ConfigMap/lithium-silicon-app',
       'ConfigMap/quote-known-hosts',
       'CronJob/helium-refunder',
       'CronJob/quote-retrain-nightly',
       'CronJob/quote-retrain-requests',
+      'Deployment/nitrite-silicon',
       'Deployment/quote',
       'ExternalSecret/quote',
       'ExternalSecret/quote-deploy-key',
       'ExternalSecret/quote-maindb-role',
+      'ExternalSecret/silicon',
       'HorizontalPodAutoscaler/lithium', // two pods or more: staging first
       'HorizontalPodAutoscaler/nitrite-argon',
       'HorizontalPodAutoscaler/zinc-api',
+      'Ingress/nitrite-silicon',
+      'Job/lithium-silicon-app',
       'Job/quote-db-grant',
       'PodDisruptionBudget/lithium',
       'PodDisruptionBudget/nitrite-argon',
       'PodDisruptionBudget/zinc-api',
+      'Service/nitrite-silicon',
       'Service/quote',
     ]);
     expect([...p].filter((x) => !s.has(x)).sort()).toEqual([

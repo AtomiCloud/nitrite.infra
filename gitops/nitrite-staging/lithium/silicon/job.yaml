@@ -1,0 +1,65 @@
+# STAGING ONLY. A Sync hook of the app nitrite-staging-silicon, wave -2 (before its ExternalSecret, wave -1): makes the Logto
+# app "nitrite-silicon" and writes SILICON_APP_ID / SILICON_APP_SECRET into Secret nitrite-logto-apps (silicon-app.ts).
+# It waits for Logto and the bootstrap M2M (the sign-in app, wave 1, is synced before this app, wave 3), and the app retries.
+# Same service account, bootstrap M2M and hardening as the provisioner Job (gitops/nitrite/lithium/provisioner/job.yaml).
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: lithium-silicon-app
+  namespace: nitrite-staging
+  labels:
+    durian.cloud/landscape: raichu
+    durian.cloud/platform: nitrite
+    durian.cloud/service: silicon
+    durian.cloud/module: signin-app
+  annotations:
+    argocd.argoproj.io/hook: Sync
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
+    argocd.argoproj.io/sync-wave: "-2"
+spec:
+  backoffLimit: 3
+  activeDeadlineSeconds: 1800
+  ttlSecondsAfterFinished: 3600
+  template:
+    metadata:
+      labels:
+        durian.cloud/landscape: raichu
+        durian.cloud/platform: nitrite
+        durian.cloud/service: silicon
+        durian.cloud/module: signin-app
+    spec:
+      restartPolicy: Never
+      serviceAccountName: lithium-provisioner
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: silicon-app
+          image: oven/bun:1.3.13-alpine@sha256:4de475389889577f346c636f956b42a5c31501b654664e9ae5726f94d7bb5349
+          imagePullPolicy: IfNotPresent
+          command: ["bun", "/silicon/silicon-app.ts"]
+          env:
+            - { name: LOGTO_ENDPOINT, value: http://lithium.nitrite-staging.svc }
+            - { name: BACKOFFICE_URL, value: https://backoffice.staging.snatcherseal.com }
+            - { name: TARGET_SECRET, value: nitrite-logto-apps }
+            - { name: LOGTO_M2M_APP_ID, valueFrom: { secretKeyRef: { name: lithium-bootstrap-m2m, key: LOGTO_M2M_APP_ID } } }
+            - { name: LOGTO_M2M_APP_SECRET, valueFrom: { secretKeyRef: { name: lithium-bootstrap-m2m, key: LOGTO_M2M_APP_SECRET } } }
+            - { name: HOME, value: /tmp }
+            - { name: BUN_RUNTIME_TRANSPILER_CACHE_PATH, value: "0" }
+            - { name: DO_NOT_TRACK, value: "1" }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: [ALL] }
+          resources:
+            requests: { cpu: 20m, memory: 64Mi }
+            limits: { memory: 256Mi }
+          volumeMounts:
+            - { name: script, mountPath: /silicon, readOnly: true }
+            - { name: tmp, mountPath: /tmp }
+      volumes:
+        - name: script
+          configMap: { name: lithium-silicon-app }
+        - { name: tmp, emptyDir: { sizeLimit: 32Mi } }

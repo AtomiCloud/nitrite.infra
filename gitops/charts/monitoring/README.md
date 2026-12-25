@@ -27,14 +27,14 @@ at the login: who loses the role is out after 8 hours at most, or 1 hour without
 emergency login (below), Administration, Users, "Force logout". `gitops/monitoring-login.test.ts` tries all of it in the
 real Grafana with a made-up sign-in.
 
-**The alarms' switch:** `alarms.send`. Off = alarms are only seen in Grafana. On needs three values in SSM (see
+**The alarms' switch:** `alarms.send`. Off = alarms are only seen in Grafana. On needs four values in SSM (see
 `values.yaml`). `alarms.pages` lists the namespaces that may call a person: production only.
 
 ## Alarms
 
-- One webhook gets them all, and its address is one key of one Secret: another on-call tool = another address, nothing
-  else. The label `level` says `page` (day and night) or `message`; the tool must make the difference.
-- **8, monitoring-silent, lives in that tool, not here:** Grafana sends a sign of life every 5 minutes to a second address,
+- Two webhooks, both addresses in one Secret: another on-call tool = other addresses, nothing else. The label `level` says
+  which one: `message` goes to the quiet one, `page` to the one that calls day and night, and so does an alarm that has no level.
+- **8, monitoring-silent, lives in that tool, not here:** Grafana sends a sign of life every 2 to 3 minutes to a third address,
   and the tool calls when none came for 10 minutes. No sign comes when Alloy, VictoriaMetrics or Grafana is gone.
 - The same case is sent again after 4 hours. One more case is sent at once.
 - After the first install look at `kubectl -n monitoring get grafananotificationpolicy`: it can fail once, because the

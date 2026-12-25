@@ -25,6 +25,8 @@ const today = on ? docsOf(readFileSync(file, 'utf8')) : [];
 /** the same with Grafana switched on: everything below looks at the whole set */
 const switched = on ? helm('grafana.enabled=true') : [];
 const docs = on ? [...today.filter((d) => !switched.some((x) => idOf(x) === idOf(d))), ...switched] : [];
+/** the same with Grafana switched off: the way back must stay clean */
+const off = on ? [...today.filter((d) => !switched.some((x) => idOf(x) === idOf(d))), ...helm('grafana.enabled=false')] : []; // the first part: the operator's own chart
 const nsOf = (d: any) => d.metadata.namespace ?? NS;
 const get = (kind: string, name: string, from = docs) => from.find((d) => d.kind === kind && d.metadata.name === name)!;
 
@@ -47,8 +49,8 @@ test('the app is the last wave of root; inside, what collects comes first and Gr
   const wave = (d: any) => Number(d.metadata.annotations?.['argocd.argoproj.io/sync-wave'] ?? 0);
   expect(wave(app)).toBe(Math.max(...others.filter((d) => d.kind === 'Application').map(wave)));
   expect(app.spec.destination.namespace).toBe(NS);
-  for (const d of today) expect([idOf(d), wave(d) <= 0]).toEqual([idOf(d), true]);
-  for (const d of docs.filter((x) => !today.some((y) => idOf(y) === idOf(x)) && !['Service', 'ConfigMap'].includes(x.kind))) expect([idOf(d), wave(d) >= 4]).toEqual([idOf(d), true]);
+  for (const d of off) expect([idOf(d), wave(d) <= 0]).toEqual([idOf(d), true]);
+  for (const d of docs.filter((x) => !off.some((y) => idOf(y) === idOf(x)) && !['Service', 'ConfigMap'].includes(x.kind))) expect([idOf(d), wave(d) >= 4]).toEqual([idOf(d), true]);
   // a disk waits for its pod: in an earlier wave it would wait for ever
   for (const d of docs.filter((x) => (x.kind === 'PersistentVolumeClaim' && x.metadata.name === 'grafana') || /^grafana\.integreatly/.test(x.apiVersion) || idOf(x) === 'ExternalSecret/monitoring/grafana-login')) expect([idOf(d), wave(d)]).toEqual([idOf(d), 6]);
 });
@@ -56,12 +58,12 @@ test('the app is the last wave of root; inside, what collects comes first and Gr
 describe.skipIf(!on)('rendered', () => {
   const pods = podsOf(docs);
 
-  test('Grafana is switched off in git: no Grafana, nothing public, nothing that waits', () => {
-    expect(values.grafana.enabled).toBe(false);
-    expect(podsOf(today).map((p) => p.name).sort()).toEqual(['alloy', 'grafana-operator', 'kube-state-metrics', 'victoria-logs', 'victoria-metrics']);
-    expect(today.filter((d) => String(d.apiVersion).startsWith('grafana.integreatly.org') || d.kind === 'Ingress')).toEqual([]);
-    expect(JSON.stringify(today)).not.toMatch(/grafana-logto-app|aws-ssm/);
-    expect(today.filter((d) => d.kind === 'PersistentVolumeClaim').map((d) => d.metadata.name)).not.toContain('grafana'); // it would wait for its pod
+  test('Grafana is switched ON in git; switched off again: no Grafana, nothing public, nothing that waits', () => {
+    expect(values.grafana.enabled).toBe(true);
+    expect(podsOf(off).map((p) => p.name).sort()).toEqual(['alloy', 'grafana-operator', 'kube-state-metrics', 'victoria-logs', 'victoria-metrics']);
+    expect(off.filter((d) => String(d.apiVersion).startsWith('grafana.integreatly.org') || d.kind === 'Ingress')).toEqual([]);
+    expect(JSON.stringify(off)).not.toMatch(/grafana-logto-app|aws-ssm/);
+    expect(off.filter((d) => d.kind === 'PersistentVolumeClaim').map((d) => d.metadata.name)).not.toContain('grafana'); // it would wait for its pod
   });
 
   test('a change of the front door or of the sign-in never restarts Alloy: its fingerprint is made of its own files', () => {
@@ -234,7 +236,7 @@ describe.skipIf(!on)('rendered', () => {
       { role: 'grafana-sign-in-app', apiGroups: [''], resources: ['secrets'], resourceNames: ['grafana-logto-app'], verbs: ['get', 'patch'] },
     ]);
     // switched off, nobody reads the sign-in's Secret
-    expect(JSON.stringify(rules(today, 'nitrite-staging'))).not.toContain('grafana-logto-app');
+    expect(JSON.stringify(rules(off, 'nitrite-staging'))).not.toContain('grafana-logto-app');
     // no pod runs with the account that may read those Secrets
     expect(pods.map((p) => p.spec.serviceAccountName)).not.toContain('eso-reader');
   });

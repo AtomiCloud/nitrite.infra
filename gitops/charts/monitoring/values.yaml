@@ -121,7 +121,7 @@ grafana:
   host: grafana.snatcherseal.com
   # THE SWITCH: false = no Grafana, no front door, no sign-in app. Logs and numbers are collected all the same.
   # Turn it on only when the certificate of the host is ISSUED (terraform/cluster/acm.tf).
-  enabled: false
+  enabled: true
   # Who may enter: our own sign-in (Logto), only people with the role admin or owner.
   # STAGING's sign-in for now. Before production's numbers are collected (collect.nitrite), move it to production's sign-in:
   # whoever can make an admin on staging could read them.
@@ -140,9 +140,10 @@ grafana:
 # The alarms themselves: alarms/alarms.yaml. A PAGE calls a person day and night, a MESSAGE does not (label `level`).
 alarms:
   pages: [nitrite] # production only. While we prove the alarms on staging: add nitrite-staging
-  # false = the alarms are only seen in Grafana. true needs three values in SSM, under `ssmPath`:
-  #   ALARM_WEBHOOK_URL       where alarms go (a plain webhook: any on-call tool)
-  #   ALARM_SIGN_OF_LIFE_URL  gets a sign of life every 5 minutes; that tool must call when none came for 10 minutes
+  # false = the alarms are only seen in Grafana. true needs four values in SSM, under `ssmPath`:
+  #   ALARM_WEBHOOK_URL       where a PAGE goes (a plain webhook: any on-call tool); it must call, day and night
+  #   ALARM_MESSAGE_URL       where a MESSAGE goes: the same tool, a second address that does not call
+  #   ALARM_SIGN_OF_LIFE_URL  gets a sign of life every 2 to 3 minutes; that tool must call when none came for 10 minutes
   #   KTMB_WALLET_LIMIT       ringgit, a plain number
   send: false
   ssmPath: /nitrite-staging/raichu/monitoring/

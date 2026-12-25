@@ -277,7 +277,7 @@ describe.skipIf(!haveTools)('the reader may read single columns only', () => {
     FROM pg_attribute a JOIN pg_class c ON c.oid = a.attrelid JOIN pg_namespace s ON s.oid = c.relnamespace
     WHERE s.nspname = 'public' AND c.relkind = 'r' AND a.attnum > 0 AND NOT a.attisdropped ORDER BY 1, 2`, ['--csv']).out);
   const forbidden = (): [string, string][] => [
-    ['Bookings', 'UserId'], ['Bookings', 'Passenger_FullName'], ['Bookings', 'Passenger_PassportNumber'], ['Bookings', 'Passenger_PassportExpiry'], ['Bookings', 'Passenger_Gender'],
+    ['Bookings', 'UserId'], ['Bookings', 'Ticket'], ['Users', 'WipedAt'], ['Bookings', 'Passenger_FullName'], ['Bookings', 'Passenger_PassportNumber'], ['Bookings', 'Passenger_PassportExpiry'], ['Bookings', 'Passenger_Gender'],
     ['Bookings', 'PassportKey'], ['Bookings', 'PriceBreakdown'], ['Bookings', 'KtmbAmount'], ['Bookings', 'TicketNo'], ['Bookings', 'Id'],
     ['PayNowOrders', 'UserId'], ['PayNowOrders', 'PayeeLegalName'], ['PayNowOrders', 'PayeePhone'], ['PayNowOrders', 'ClientSecret'], ['PayNowOrders', 'QrCode'], ['PayNowOrders', 'Amount'],
     ['PayNowRefunds', 'UserId'], ['PayNowRefunds', 'PayeeLegalName'], ['PayNowRefunds', 'PayeePhone'], ['PayNowRefunds', 'BookingId'],
@@ -360,6 +360,53 @@ describe.skipIf(!haveTools)('the reader may read single columns only', () => {
     expect(Object.keys(after.failed).sort()).toEqual(['snatcherseal_sql_needswithdrawals', 'snatcherseal_sql_withdrawals']);
     expect(val(after.metrics, 'bookings', { status: 'pending' })).toBe(0);
   });
+  const FN = 'public.monitoring_ticket_file_missing()';
+  test('the one function with the rights of the owner: a number comes out, nothing goes in, its search path is fixed', () => {
+    const fns = csv(owner('base', `SELECT p.oid::regprocedure AS name, r.rolname AS owner, p.prosecdef AS definer, p.provolatile AS volatile, replace(array_to_string(p.proconfig, ';'), ',', ' then') AS config,
+      p.pronargs AS args, p.proretset AS rows, p.prorettype::regtype AS gives, p.prosqlbody IS NULL AS string, r.rolsuper AS super FROM pg_proc p JOIN pg_roles r ON r.oid = p.proowner WHERE p.pronamespace = 'public'::regnamespace`, ['--csv']).out);
+    expect(fns).toEqual([{ name: 'monitoring_ticket_file_missing()', owner: 'zinc', definer: 't', volatile: 's', config: 'search_path=pg_catalog then pg_temp', args: '0', rows: 'f', gives: 'bigint', string: 't', super: 'f' }]);
+  });
+  test('only the reader may run it, also after a second run of the grants', () => {
+    newDb('execute');
+    admin('CREATE ROLE made_up_other LOGIN');
+    owner('execute', `GRANT CONNECT ON DATABASE execute TO made_up_other; GRANT USAGE ON SCHEMA public TO made_up_other;`);
+    const may = () => csv(owner('execute', `SELECT has_function_privilege('${ROLE}', '${FN}', 'EXECUTE') AS reader, has_function_privilege('made_up_other', '${FN}', 'EXECUTE') AS other, has_function_privilege('public', '${FN}', 'EXECUTE') AS everybody`, ['--csv']).out)[0];
+    expect(may()).toEqual({ reader: 't', other: 'f', everybody: 'f' });
+    expect(owner('execute', grantsSql, ['-v', `role=${ROLE}`, '--single-transaction']).err).toBe('');
+    expect(may()).toEqual({ reader: 't', other: 'f', everybody: 'f' });
+    const r = sh(['docker', 'exec', '-i', id, 'psql', '-h', '127.0.0.1', '-U', 'postgres', '-d', 'execute', '-X', '-c', `SET ROLE made_up_other; SELECT ${FN}`]);
+    expect(r.err).toContain('permission denied for function');
+    // the reader runs it, but cannot change it or make one like it
+    expect(reader('execute', `SELECT ${FN} AS n`).out.trim()).toBe('n\n0');
+    for (const sql of [`DROP FUNCTION ${FN}`, `ALTER FUNCTION ${FN} SECURITY INVOKER`, `CREATE OR REPLACE FUNCTION ${FN} RETURNS bigint LANGUAGE sql AS 'SELECT 1::bigint'`, 'CREATE FUNCTION public.mine() RETURNS int LANGUAGE sql AS \'SELECT 1\'']) {
+      const bare = sh(['docker', 'exec', '-i', '-e', 'PGPASSWORD=mpw', id, 'psql', '-h', '127.0.0.1', '-U', ROLE, '-d', 'execute', '-X', '-v', 'ON_ERROR_STOP=1'], sql); // without the read-only session
+      expect([sql, bare.code !== 0, /must be owner|permission denied/.test(bare.err)]).toEqual([sql, true, true]);
+    }
+  });
+  test('it never holds up a migration of zinc, and then the query fails out loud (alarm 9), never a silent 0', () => {
+    for (const change of ['ALTER TABLE "Users" RENAME COLUMN "WipedAt" TO "ErasedAt"', 'ALTER TABLE "Users" DROP COLUMN "WipedAt"', 'ALTER TABLE "Bookings" DROP COLUMN "Ticket"', 'ALTER TABLE "Bookings" ALTER COLUMN "UserId" TYPE text', 'DROP TABLE "Users" CASCADE']) {
+      newDb('migrated');
+      expect([change, owner('migrated', change).code]).toEqual([change, 0]);
+      const { failed } = read('migrated');
+      expect([change, Object.keys(failed)]).toEqual([change, change.includes('TYPE text') ? [] : ['snatcherseal_sql_needsbookings']]);
+    }
+    newDb('migrated'); // the grants never ran
+    owner('migrated', `DROP FUNCTION ${FN}`);
+    expect(Object.keys(read('migrated').failed)).toEqual(['snatcherseal_sql_needsbookings']);
+  }, 60_000);
+  test('it also answers on a read-only copy of the database', () => {
+    const inside = (cmd: string) => sh(['docker', 'exec', '-u', 'postgres', id, 'sh', '-c', cmd]);
+    newDb('copied');
+    owner('copied', booking({ Status: 2, Date: D(1), TicketCompletedAt: ago('61 minutes') }));
+    const made = inside(`pg_basebackup -h 127.0.0.1 -U postgres -D /tmp/copy -R -X stream -c fast && pg_ctl -D /tmp/copy -o '-p 5433 -c max_connections=100 -c fsync=off -k /tmp' -l /tmp/copy.log -w -t 60 start >/dev/null`);
+    expect([made.code, made.code === 0 ? '' : made.err]).toEqual([0, '']);
+    try {
+      const r = sh(['docker', 'exec', '-i', '-e', 'PGPASSWORD=mpw', '-e', `PGOPTIONS=${OPTS}`, id, 'psql', '-h', '127.0.0.1', '-p', '5433', '-U', ROLE, '-d', 'copied', '-X', '-At', '-v', 'ON_ERROR_STOP=1'], `SELECT pg_is_in_recovery(), ${FN};`);
+      expect([r.err, r.out.trim()]).toEqual(['', 't|1']);
+    } finally {
+      inside('pg_ctl -D /tmp/copy -m immediate stop; rm -rf /tmp/copy');
+    }
+  }, 120_000);
   test('running the grants again changes nothing, and a column taken from a list loses its right', () => {
     newDb('regrant');
     owner('regrant', `GRANT SELECT ("UserId") ON "Bookings" TO ${ROLE};`);
@@ -522,6 +569,22 @@ describe.skipIf(!haveTools)('every query on made-up rows', () => {
     expect(k('ktmb_payment_unclear')).toBe(1);
     expect(k('ticket_file_missing')).toBe(2);
     expect(k('termination_unconfirmed')).toBe(1);
+  });
+
+  test('ticket file missing: quiet for an erased account, calls for a normal one', () => {
+    newDb('erased');
+    const user = (id: string, wiped?: string) => ins('Users', { Id: `'${id}'`, Username: `'${id}'`, ...(wiped && { WipedAt: wiped }) });
+    const noFile = (id: string, status = 2) => booking({ UserId: `'${id}'`, Status: status, Date: D(1), TicketCompletedAt: ago('61 minutes') });
+    const missing = () => val(read('erased').metrics, 'needs_person', { kind: 'ticket_file_missing' });
+    expect(owner('erased', user('made-up-erased', ago('1 minute')) + user('made-up-normal') + noFile('made-up-erased') + noFile('made-up-erased', 10)).err).toBe('');
+    expect(missing()).toBe(0);
+    owner('erased', noFile('made-up-normal'));
+    expect(missing()).toBe(1);
+    owner('erased', noFile('made-up-nobody')); // zinc cannot make a booking without its user; if there is one, call
+    expect(missing()).toBe(2);
+    // other work of an erased account stays work: it ends when a person or zinc ends it
+    owner('erased', booking({ UserId: `'made-up-erased'`, Status: 8 }));
+    expect(val(read('erased').metrics, 'needs_person', { kind: 'booking_manual' })).toBe(1);
   });
 
   test('groups: statuses, stopped, loss and reserve, a parked group', () => {
