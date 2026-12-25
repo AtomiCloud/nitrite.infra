@@ -84,6 +84,10 @@ appSettings: &settings
     Mode: PaidPilot
     MultiTime: Live
     QuoteUrl: http://quote.nitrite-staging.svc.cluster.local:8080
+  # Blacklist (zinc#126, argon#221): passport blocks are off in the code by default; ON in staging only so staff can try them
+  # (owner OK via gasper, 24 Dec). Prod keeps the default (off).
+  Blocks:
+    PassportBlocksEnabled: true
 
 api:
   appSettings: *settings
