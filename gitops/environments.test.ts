@@ -569,7 +569,7 @@ describe('rollout safety (both envs)', () => {
     for (const env of ['gitops/nitrite', 'gitops/nitrite-staging']) {
       const o = Bun.YAML.parse(read(env + '/values/argon.yaml')) as any;
       expect(o.minReadySeconds).toBeUndefined(); // both envs take the chart default
-      if (env === 'gitops/nitrite') expect(o.rollingUpdate).toBeUndefined();
+      if (env === 'gitops/nitrite') expect(o.rollingUpdate).toEqual({ maxSurge: 2, maxUnavailable: 0 }); // 2+ pods: two new at once
     }
   });
 });
@@ -577,12 +577,13 @@ describe('rollout safety (both envs)', () => {
 describe('two pods or more (staging first, owner 2026-12-24)', () => {
   const sv = (svc: string) => effective('staging', svc);
   const parts = { argon: sv('argon'), zinc: sv('zinc').api };
-  test('zinc: prod is the same as staging', () => {
-    const p = effective('prod', 'zinc').api;
-    for (const k of ['autoscaling', 'topologySpreadConstraints', 'rollingUpdate', 'resources', 'preStopSleepSeconds', 'terminationGracePeriodSeconds']) expect({ k, v: p[k] }).toEqual({ k, v: parts.zinc[k] });
+  test('zinc and argon: prod is the same as staging', () => {
+    for (const [n, p] of [['zinc', effective('prod', 'zinc').api], ['argon', effective('prod', 'argon')]] as const)
+      for (const k of ['autoscaling', 'topologySpreadConstraints', 'rollingUpdate', 'resources', 'podDisruptionBudget', 'preStopSleepSeconds', 'terminationGracePeriodSeconds']) expect({ n, k, v: p[k] }).toEqual({ n, k, v: parts[n][k] });
+    expect(effective('prod', 'argon').env.KEEP_ALIVE_TIMEOUT).toBe('65000');
   });
-  test('argon and lithium in prod: one pod, no autoscaling, no spread (prod follows by its own PR)', () => {
-    for (const f of ['argon', 'lithium']) {
+  test('lithium in prod: one pod, no autoscaling, no spread (prod follows by its own PR)', () => {
+    for (const f of ['lithium']) {
       const t = read(`gitops/nitrite/values/${f}.yaml`);
       expect(t).not.toMatch(/topologySpreadConstraints|podDisruptionBudget|enabled: true, minReplicas/);
     }
@@ -616,8 +617,8 @@ describe('two pods or more (staging first, owner 2026-12-24)', () => {
     const base = Bun.YAML.parse(read('gitops/nitrite/values/zinc.yaml')).api;
     expect(base.terminationGracePeriodSeconds).toBeGreaterThanOrEqual(base.preStopSleepSeconds + 15);
   });
-  test('zinc in prod and the three staging Ingress drop a dead server after ~20 s', () => {
-    for (const v of [effective('prod', 'zinc').api.ingress.annotations, parts.argon.ingress.annotations, parts.zinc.ingress.annotations, sv('lithium').ingress.annotations]) {
+  test('zinc and argon in prod and the three staging Ingress drop a dead server after ~20 s', () => {
+    for (const v of [effective('prod', 'zinc').api.ingress.annotations, effective('prod', 'argon').ingress.annotations, parts.argon.ingress.annotations, parts.zinc.ingress.annotations, sv('lithium').ingress.annotations]) {
       expect(v['alb.ingress.kubernetes.io/healthcheck-interval-seconds']).toBe('10');
       expect(v['alb.ingress.kubernetes.io/healthcheck-timeout-seconds']).toBe('5');
       expect(v['alb.ingress.kubernetes.io/unhealthy-threshold-count']).toBe('2');
@@ -682,7 +683,7 @@ describe.skipIf(!R || !existsSync(join(R ?? '', 'staging')))('rendered envs', ()
         .filter((d: any) => d?.kind === 'Deployment' && ['zinc-api', 'nitrite-argon'].includes(d.metadata.name));
       expect(deps.map((d: any) => d.metadata.name).sort()).toEqual(['nitrite-argon', 'zinc-api']);
       for (const d of deps as any[]) {
-        expect({ env, n: d.metadata.name, s: d.spec.strategy.rollingUpdate }).toEqual({ env, n: d.metadata.name, s: { maxSurge: env === 'staging' || d.metadata.name === 'zinc-api' ? 2 : 1, maxUnavailable: 0 } }); // 2+ pods: two new at once
+        expect({ env, n: d.metadata.name, s: d.spec.strategy.rollingUpdate }).toEqual({ env, n: d.metadata.name, s: { maxSurge: 2, maxUnavailable: 0 } }); // 2+ pods: two new at once
         const c = d.spec.template.spec.containers[0];
         expect(c.readinessProbe.timeoutSeconds).toBeGreaterThanOrEqual(5);
         if (d.metadata.name === 'zinc-api') {
@@ -1044,9 +1045,9 @@ describe.skipIf(!R || !existsSync(join(R ?? '', 'staging')))('rendered envs', ()
   });
 
   // Owner decisions: sign-up OPEN on prod (2026-12-17) and on staging (2026-12-19); argon
-  // auto-onboarding on in prod (Terms are Logto's ManualRegistrationOnly checkbox); OFF in staging since 2026-12-24: the owner
-  // asked that new customers see and tick the Terms and Privacy boxes at the first sign-in (argon's /register page), staging first.
-  test('sign-up: open in prod and staging; argon AUTO_ONBOARDING on in prod, off in staging (the boxes)', () => {
+  // auto-onboarding is OFF in both envs (owner, 2026-12-24): new customers see and tick the Terms and Privacy boxes at the first
+  // sign-in (argon's /register page). Logto's own checkbox stays ManualRegistrationOnly.
+  test('sign-up: open in prod and staging; argon AUTO_ONBOARDING off in both (the boxes)', () => {
     const jobEnv = (env: 'prod' | 'staging', name: string) => {
       const job = rendered(env).filter((r) => r.app.endsWith('-lithium.yaml')).flatMap((r) => docsOf(r.text))
         .find((d: any) => d?.kind === 'Job' && d.metadata.name === 'lithium-provisioner');
@@ -1057,7 +1058,7 @@ describe.skipIf(!R || !existsSync(join(R ?? '', 'staging')))('rendered envs', ()
       const dep = rendered(env).filter((r) => r.app.endsWith('-argon.yaml')).flatMap((r) => docsOf(r.text))
         .find((d: any) => d?.kind === 'Deployment');
       const v = dep.spec.template.spec.containers[0].env?.find((e: any) => e.name === 'AUTO_ONBOARDING')?.value;
-      expect({ env, AUTO_ONBOARDING: v }).toEqual({ env, AUTO_ONBOARDING: env === 'prod' ? 'true' : 'false' });
+      expect({ env, AUTO_ONBOARDING: v }).toEqual({ env, AUTO_ONBOARDING: 'false' });
     }
   });
 
@@ -1239,12 +1240,10 @@ describe.skipIf(!R || !existsSync(join(R ?? '', 'staging')))('rendered envs', ()
       'ExternalSecret/quote-maindb-role',
       'ExternalSecret/silicon',
       'HorizontalPodAutoscaler/lithium', // two pods or more: staging first
-      'HorizontalPodAutoscaler/nitrite-argon',
       'Ingress/nitrite-silicon',
       'Job/lithium-silicon-app',
       'Job/quote-db-grant',
       'PodDisruptionBudget/lithium',
-      'PodDisruptionBudget/nitrite-argon',
       'Service/nitrite-silicon',
       'Service/quote',
     ]);
