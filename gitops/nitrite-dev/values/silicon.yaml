@@ -9,7 +9,7 @@ serviceTree:
   module: web
 image:
   repository: ghcr.io/atomicloud/nitrite.silicon/nitrite-silicon
-  tag: v1.12.0 # a normal release (the same as staging); an image <sha6>-ets of silicon's branch ets works too
+  tag: v1.13.0 # a normal release (the same as staging); an image <sha6>-ets of silicon's branch ets works too
 # Its own Secret (ExternalSecret silicon, ../secrets/silicon): LOGTO_APP_ID, LOGTO_APP_SECRET, and its OWN LOGTO_COOKIE_SECRET
 # (secret silicon-generated, never argon's: a customer-site cookie must not open the back office).
 envFromSecret: silicon
