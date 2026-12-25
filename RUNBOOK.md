@@ -951,11 +951,15 @@ Only one of them calls KTMB. The key `reserver:engine` on STATE says which: no k
 helium-reserver, `off` = nobody. Both read it every second; the one that takes over waits 3 more seconds.
 helium-reserver has 0 pods until `gitops/nitrite-staging/values/reserver.yaml` says `enabled: true`.
 
-Stop everything: `SET reserver:engine off`. No new call after 1 second (2 if STATE is silent); a Reserve that is already on its
-way ends by itself (60 seconds at most) and its seat still goes to the buyer. `go` is not a stop: tin-reserver calls then, if
+Stop everything: `SET reserver:engine off`. No new call after 1 second; a Reserve that is already on its way ends by itself (60
+seconds at most) and its seat still goes to the buyer. helium-reserver also stops 2 seconds after STATE went silent.
+**tin-reserver obeys only when its `reserver.engineKey` is set (step 1) and it can read STATE.** Before step 1, or when a pod of
+it does not log `this reserver only watches`: scale tin-reserver to 0. `go` is not a stop: tin-reserver calls then, if
 it has pods. Pods to 0: `enabled: false` and Sync.
 
 The app `nitrite-staging-reserver` has no automated sync, as tin: after every merge a person reads the diff and presses Sync.
+**After the first merge press Sync at once** (0 pods, harmless): until then the app is `Missing`, so `nitrite-staging` is not
+Healthy and the root may wait there and not go on to monitoring and dev.
 After a change of Secret `tin` restart it by hand, as tin: `scripts/ss kubectl -n nitrite-staging rollout restart deployment/helium-reserver`.
 
 Switch over, in this order. While tin-reserver has no pods (`ktmbLoginReplicas: 0`), set the key to `off` before it gets any:
