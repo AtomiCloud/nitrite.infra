@@ -74,9 +74,10 @@ spec:
     creationPolicy: Owner
   data:
     - { secretKey: WEBHOOK_URL, remoteRef: { key: ALARM_WEBHOOK_URL } }
+    - { secretKey: MESSAGE_URL, remoteRef: { key: ALARM_MESSAGE_URL } }
     - { secretKey: SIGN_OF_LIFE_URL, remoteRef: { key: ALARM_SIGN_OF_LIFE_URL } }
     - { secretKey: KTMB_WALLET_LIMIT, remoteRef: { key: KTMB_WALLET_LIMIT } }
-{{- range $name, $key := dict "alarms" "WEBHOOK_URL" "sign-of-life" "SIGN_OF_LIFE_URL" }}
+{{- range $name, $key := dict "alarms" "WEBHOOK_URL" "messages" "MESSAGE_URL" "sign-of-life" "SIGN_OF_LIFE_URL" }}
 ---
 apiVersion: grafana.integreatly.org/v1beta1
 kind: GrafanaContactPoint
@@ -97,10 +98,11 @@ spec:
           valueFrom: { secretKeyRef: { name: alarms, key: {{ $key }} } }
       settings:
         httpMethod: POST
-        {{- if eq $name "alarms" }}
+        {{- if ne $name "sign-of-life" }}
         {{- /* `case` changes while the trouble is still there: its old value ends, and that alone is not "Over" */}}
-        title: {{ `{{ if eq .Status "firing" }}{{ if eq .CommonLabels.level "page" }}PAGE{{ else }}MESSAGE{{ end }}{{ else }}OVER{{ end }}: {{ .CommonLabels.alertname }} ({{ .CommonLabels.namespace }})` | quote }}
-        message: {{ `{{ range .Alerts.Firing }}{{ .Annotations.summary }}. {{ .Annotations.description }}{{ "\n" }}{{ end }}{{ range .Alerts.Resolved }}{{ if or (eq $.Status "resolved") (not .Labels.case) }}Over: {{ .Annotations.summary }}{{ "\n" }}{{ end }}{{ end }}` | quote }}
+        {{- $over := `{{ if .Labels.case }}Over, or a newer message goes on from here: {{ else }}Over: {{ end }}` }}
+        title: {{ `{{ if eq .Status "firing" }}{{ if eq .CommonLabels.level "message" }}MESSAGE{{ else }}PAGE{{ end }}{{ else }}OVER{{ if .CommonLabels.case }} OR REPLACED{{ end }}{{ end }}: {{ .CommonLabels.alertname }} ({{ .CommonLabels.namespace }})` | quote }}
+        message: {{ printf `{{ range .Alerts.Firing }}{{ .Annotations.summary }}. {{ .Annotations.description }}{{ "\n" }}{{ end }}{{ range .Alerts.Resolved }}%s{{ .Annotations.summary }}{{ "\n" }}{{ end }}` $over | quote }}
         {{- end }}
 {{- end }}
 ---
@@ -115,10 +117,16 @@ spec:
   instanceSelector: {{ toJson $selector }}
   route:
     receiver: alarms
-    group_by: [alertname, namespace, level]
+    # One group = one alert of the on-call tool, and that calls ONCE until it is over. So whatever is a new case for a
+    # person is a group of its own; pods, disks and reasons are not, one message is enough for them
+    group_by: [alertname, namespace, level, case, kind, site, account]
     group_wait: 10s
-    group_interval: 1m # a new case is sent at once
+    group_interval: 1m
     repeat_interval: 4h
+    # only what says `message` goes the quiet way. Everything else, also an alarm without a level, calls a person
+    routes:
+      - receiver: messages
+        object_matchers: [[level, "=", message]]
 ---
 # Alarm 8, monitoring-silent. This rule is ALWAYS true while Alloy's numbers arrive, VictoriaMetrics answers and Grafana
 # works. When one of the three is gone it stops, and the on-call tool must call after 10 minutes without it.
@@ -143,7 +151,7 @@ spec:
       labels: { level: sign-of-life }
       annotations:
         summary: Monitoring works. This is no alarm; the alarm is when it does NOT come for 10 minutes
-      notificationSettings: { receiver: sign-of-life, group_by: [alertname, grafana_folder], group_wait: 0s, group_interval: 1m, repeat_interval: 5m }
+      notificationSettings: { receiver: sign-of-life, group_by: [alertname, grafana_folder], group_wait: 0s, group_interval: 1m, repeat_interval: 2m }
       data:
         - refId: A
           datasourceUid: numbers

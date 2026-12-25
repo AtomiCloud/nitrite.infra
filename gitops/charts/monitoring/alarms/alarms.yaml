@@ -13,7 +13,7 @@
 # $EVERY_NAMESPACE = one line for each namespace that is collected.
 #
 # "Fires again when it grows": the label `case` counts how often the number went up in the last 4 hours. A new case is
-# a new label, so Grafana sends at once; the same case is repeated after 4 hours. In these alarms the waiting time stands
+# a new label, so Grafana sends at once, as a new alert of the on-call tool; the same case is repeated after 4 hours. In these alarms the waiting time stands
 # in the question ([3m:1m] = true for more than 2 minutes) and `for` is 0: with `for`, a second case would first say that
 # the first one is OVER, and fire minutes later.
 # last_over_time([15m]) round the numbers of 1, 2 and 3: when they are missing for some minutes, nothing is OVER.
@@ -139,7 +139,7 @@
   no_data: silent here; if Alloy does not ask any more, 8 and 9 tell you
 
 # 8 is monitoring-silent. It cannot live here: a Grafana that is gone sends nothing. templates/alarms.yaml sends a sign
-# of life every 5 minutes instead, and the on-call tool fires when none came for 10 minutes.
+# of life every 2 to 3 minutes instead, and the on-call tool fires when none came for 10 minutes.
 
 - no: 9
   name: booking-numbers-missing
