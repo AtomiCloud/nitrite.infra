@@ -715,6 +715,87 @@ A newer zinc (being written, Dec 2026) starts anyway and only logs a warning; al
 Back on: `git revert` that commit. Rolling zinc or tin back to an older version needs more steps: "Rollback" in
 `docs/contributor/booking/features/multi-slot-runbook.mdx` of nitrite.zinc.
 
+### A card hold needs a developer: a refund made by hand
+
+Staff get the mail "card hold ... needs a look", and the staff page says "A refund of S$ ... is not in our system": somebody
+gave money back on the bank's page. zinc then refunds NOTHING more of that payment by itself, until a developer has opened it.
+A wrong step here pays a customer twice, so do them in this order. Staging: `-n nitrite-staging`.
+
+```bash
+scripts/ss kubectl -n nitrite exec -it zinc-maindb-1 -c postgres -- psql -d nitrite-zinc
+```
+
+**1. Look, change nothing.** The hold id is in the mail; the bank's page shows the same refund id.
+
+```sql
+\set hold '<hold id>'
+BEGIN READ ONLY;
+-- the payment: taken in all, the guarantee fee in it, where the refund of that fee stands
+SELECT "State", "CaptureAmount", "FeeCapturedSgd", "FeeRefundState", "FallbackState" FROM "CardHolds" WHERE "Id" = :'hold';
+-- the refunds that are not ours; "SettledAt" empty = nobody has opened the payment yet
+SELECT f."ProviderRefundId", f."Amount", f."FirstSeenAt", f."SettledAt", f."BookingId" FROM "HoldForeignRefunds" f
+  JOIN "CardHolds" h ON f."IntentId" IN (h."IntentId", h."FallbackIntentId") WHERE h."Id" = :'hold';
+-- the seats and OUR refund of each: 0 due, 1 asked for, 2 at the bank, 3 paid, 4 failed
+SELECT c."BookingId", c."CapturedAmount", r."Id" AS refund_row, r."Amount" AS refund, r."Status", r."DispatchToken" IS NOT NULL AS sending
+  FROM "CardCharges" c LEFT JOIN "CardRefunds" r ON r."CardChargeId" = c."Id" WHERE c."HoldId" = :'hold' ORDER BY 1;
+COMMIT;
+```
+
+**Now the bank's page: is this refund FINISHED (settled)?** zinc does not store that, only the bank knows.
+
+| The bank says | Do |
+|---|---|
+| finished | go on below |
+| still on its way | stop here, look again tomorrow. Nothing is sent meanwhile. The bank can still fail it days later, and what step 2 closed would then never be paid, with no mail and no list entry |
+| failed | nothing was paid, and zinc already goes on by itself. Skip steps 2 and 3; step 4 with `NULL` only takes the entry off the list |
+
+Ask the person who made the refund whose money it was. **Do not guess from the sum.** Then:
+
+| The money was for | Step 2 | `"BookingId"` in step 4 |
+|---|---|---|
+| exactly one seat | nothing | that seat |
+| several seats | B, once for every seat except the one you name in step 4 | the one seat left |
+| the guarantee fee | A | `NULL` |
+| seats and the fee | A and B | the one seat left |
+| a present, or what the bank took too much | nothing | `NULL` |
+
+**2. Close what this refund already paid.** Without this, zinc pays that part a second time. A line closes the WHOLE debt (the whole
+fee, a seat's whole refund), so only when all of it was paid. Only a part was paid: refund the rest on the bank's page too, wait until
+that one is finished as well, then do steps 2 to 4 for both refunds.
+
+```sql
+BEGIN;
+-- A: the guarantee fee
+UPDATE "CardHolds" SET "FeeRefundState" = 'done', "UpdatedAt" = now()
+ WHERE "Id" = :'hold' AND ("FeeRefundState" IS NULL OR "FeeRefundState" IN ('due', 'foreign', 'alert'));
+-- B: one seat, by its refund_row from step 1
+UPDATE "CardRefunds" SET "Status" = 3, "UpdatedAt" = now()
+ WHERE "Id" = '<refund_row>' AND ("Status" = 4 OR ("Status" IN (0, 1) AND "DispatchToken" IS NULL));
+```
+
+Leave out the line you do not need. **Every line you ran said `UPDATE 1`? `COMMIT;` Anything else: `ROLLBACK;` and stop**: zinc
+already sent that money itself, or the seat has no refund yet. Then the hand-made refund needs a person, not SQL.
+
+**3. Wait 2 minutes, then do step 1 again.** A job that was already running can put the old value back. Still `done` / `3`:
+go on. Not: step 2 again.
+
+**4. Open the payment.**
+
+```sql
+BEGIN;
+UPDATE "HoldForeignRefunds" SET "SettledAt" = now(), "SettledBy" = '<your name>', "BookingId" = NULL, "Reason" = '<why>'
+ WHERE "ProviderRefundId" = '<refund id>' AND "SettledAt" IS NULL;
+```
+
+`UPDATE 1`: `COMMIT;` Anything else: `ROLLBACK;`. Within about 10 minutes zinc sends what is still owed: the named seat counts as paid
+back for that sum, everybody else gets theirs. Look at step 1 and the bank's page once more.
+
+- **A failed refund that staff paid by hand** (the retry button says no, on purpose): the same steps, line B with that seat's row, and
+  `NULL` in step 4. Here too: only when the hand-made refund is finished at the bank and paid the whole sum.
+  Did the hand-made one fail as well: the retry button works again.
+- **"Refund it whole"** (the bank took the normal charge after the tickets were handed back): give the whole payment back on the
+  bank's page. The entry stays in the list and the customer's account can't be deleted; nothing closes it.
+
 ### Add a generated key (e.g. zinc `Pii:ReferenceKey`, zinc PR 36)
 
 A new entry in `local.generated` (`terraform/cluster/ssm.tf`) is in neither
