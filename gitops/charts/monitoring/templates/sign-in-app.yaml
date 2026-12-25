@@ -1,0 +1,106 @@
+{{- if .Values.grafana.enabled }}
+# The sign-in application "nitrite-grafana" in our own Logto, namespace {{ .Values.grafana.signIn.namespace }}. A small Job makes it (or
+# finds it) and writes its id and secret into Secret grafana-logto-app there; ESO copies them to this namespace.
+# Waves: everything that collects comes first. The Job is wave 5 and Grafana wave 6: when the sign-in is down, only Grafana
+# waits, logs and numbers go on.
+# The Secret starts empty and the Job fills it. Argo CD does not own `data` (it is not written here), so it never empties it.
+apiVersion: v1
+kind: Secret
+metadata:
+  name: grafana-logto-app
+  namespace: {{ .Values.grafana.signIn.namespace }}
+  labels: {{- include "monitoring.labels" "grafana-sign-in-app" | nindent 4 }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "4"
+type: Opaque
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: grafana-sign-in-app
+  namespace: {{ .Values.grafana.signIn.namespace }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "4"
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: grafana-sign-in-app
+  namespace: {{ .Values.grafana.signIn.namespace }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "4"
+rules: # this one Secret, nothing else
+  - { apiGroups: [""], resources: [secrets], resourceNames: [grafana-logto-app], verbs: [get, patch] }
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: grafana-sign-in-app
+  namespace: {{ .Values.grafana.signIn.namespace }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "4"
+subjects:
+  - { kind: ServiceAccount, name: grafana-sign-in-app, namespace: {{ .Values.grafana.signIn.namespace }} }
+roleRef: { apiGroup: rbac.authorization.k8s.io, kind: Role, name: grafana-sign-in-app }
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: grafana-sign-in-app
+  namespace: {{ .Values.grafana.signIn.namespace }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "4"
+data:
+  grafana-app.ts: |
+    {{- .Files.Get "files/sign-in/grafana-app.ts" | nindent 4 }}
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: grafana-sign-in-app
+  namespace: {{ .Values.grafana.signIn.namespace }}
+  labels: {{- include "monitoring.labels" "grafana-sign-in-app" | nindent 4 }}
+  annotations:
+    argocd.argoproj.io/hook: Sync
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
+    argocd.argoproj.io/sync-wave: "5"
+spec:
+  backoffLimit: 3
+  activeDeadlineSeconds: 900
+  ttlSecondsAfterFinished: 3600
+  template:
+    metadata:
+      labels: {{- include "monitoring.labels" "grafana-sign-in-app" | nindent 8 }}
+    spec:
+      {{- include "monitoring.place" . | nindent 6 }}
+      restartPolicy: Never
+      serviceAccountName: grafana-sign-in-app
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: sign-in-app
+          image: {{ .Values.grafana.signIn.jobImage }}
+          command: ["bun", "/app/grafana-app.ts"]
+          env:
+            - { name: LOGTO_ENDPOINT, value: "http://lithium.{{ .Values.grafana.signIn.namespace }}.svc" }
+            - { name: GRAFANA_URL, value: "https://{{ .Values.grafana.host }}" }
+            - { name: LOGTO_M2M_APP_ID, valueFrom: { secretKeyRef: { name: lithium-bootstrap-m2m, key: LOGTO_M2M_APP_ID } } }
+            - { name: LOGTO_M2M_APP_SECRET, valueFrom: { secretKeyRef: { name: lithium-bootstrap-m2m, key: LOGTO_M2M_APP_SECRET } } }
+            - { name: HOME, value: /tmp }
+            - { name: BUN_RUNTIME_TRANSPILER_CACHE_PATH, value: "0" }
+            - { name: DO_NOT_TRACK, value: "1" }
+          securityContext: {{- include "monitoring.locked" . | nindent 12 }}
+          resources:
+            requests: { cpu: 20m, memory: 64Mi }
+            limits: { memory: 256Mi }
+          volumeMounts:
+            - { name: script, mountPath: /app, readOnly: true }
+            - { name: tmp, mountPath: /tmp }
+      volumes:
+        - name: script
+          configMap: { name: grafana-sign-in-app }
+        - { name: tmp, emptyDir: { sizeLimit: 32Mi } }
+{{- end }}
