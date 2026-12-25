@@ -135,10 +135,10 @@ metadata:
 spec:
   project: default
   sources:
-    # Published chart (public OCI, anonymous pull). Bump with the image tag.
-    - repoURL: ghcr.io/atomicloud/nitrite.helium
-      chart: root-chart
-      targetRevision: 1.29.0 # chart-version:helium (staging pin) (= image tag without a leading "v")
+    # The chart is read from the repo by git path at the release tag (the repo is private; not a published package). Bump with the image tag.
+    - repoURL: git@github.com:AtomiCloud/nitrite.helium.git
+      targetRevision: v1.29.0 # chart-ref:helium (staging pin) (a release tag of nitrite.helium, with "v")
+      path: infra/root_chart
       helm:
         releaseName: helium
         valueFiles: [$values/gitops/nitrite/values/helium.yaml, $values/gitops/nitrite-staging/values/helium.yaml]
