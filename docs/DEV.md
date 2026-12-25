@@ -1,5 +1,9 @@
 # Dev: dev.snatcherseal.com (branch `ets`)
 
+> **CLOSED (owner, 25 Dec 2:21 PM Pacific).** Dev is switched OFF (branch `ets`: 0 programs, database paused) and its public addresses are gone from main:
+> `gitops/nitrite-dev-ingress/` and `gitops/clusters/raichu-emerald/dev-ingress.yaml` are removed. The rest of this page says how dev WAS built and is kept for a restart.
+> **To open the doors again:** restore the two paths from the commit before the removal (`git checkout <that commit>~1 -- gitops/nitrite-dev-ingress gitops/clusters/raichu-emerald/dev-ingress.yaml`), by PR, and only while the certificate of `terraform/dev` is ISSUED (step 3 below).
+
 ## What it is
 The owner's order: **a fork of staging, called dev**, on the same cloud setup as staging (namespace `nitrite-dev` on the same EKS cluster, the same
 load balancer and certificate way, the same Cloudflare DNS), and **public**. Nothing more was asked for, so nothing more is there.
@@ -17,7 +21,7 @@ It runs the long-running branch `ets` of argon and zinc: today's site, rebased o
 | The 5 child Applications (data, lithium, zinc, argon, silicon) | `gitops/clusters/raichu-emerald/dev/apps.yaml` | main (so a push to `ets` cannot change them) |
 | Namespace (baseline, ALB readiness-gate label), quota, limits, PriorityClass, secret store, the RIGHTS of the provisioner and the restart Job | `gitops/platform/config/dev.yaml` | main |
 | Spot, priority, Job-deadline and Service-guard policies | `gitops/platform/nodes/{spot,dev}.yaml` | main |
-| **The two Ingress objects** (own app `nitrite-dev-ingress`, wave 20 = the parent's, the last) | `gitops/nitrite-dev-ingress/`, `gitops/clusters/raichu-emerald/dev-ingress.yaml` | main, merged LATER (see "Order") |
+| ~~The Ingress objects~~ (own app `nitrite-dev-ingress`, wave 20): **REMOVED when dev was closed** | `gitops/nitrite-dev-ingress/`, `gitops/clusters/raichu-emerald/dev-ingress.yaml` | main, merged LATER (see "Order") |
 | What dev runs: values, data, secrets | `gitops/nitrite-dev/**` | branch `ets` |
 | Certificate (ACM) + the SES key of Logto's sign-in mail | `terraform/dev/` (own state key `nitrite/raichu/dev.tfstate`) | branch `ets` |
 | The switch tool | `scripts/dev-env` | branch `ets` |
@@ -33,11 +37,11 @@ change is a push to `ets`: main and the other two environments are never touched
 3. **Certificate first:** `scripts/tf dev init`, then `scripts/tf dev apply` (owner/gasper): the ACM certificate for `dev.` and `auth.dev.`, its Cloudflare validation records, and the IAM user + key for
    sign-in mail. Wait until the certificate is ISSUED (`terraform output certificate_status`).
 4. `scripts/dev-env mail-secret` (puts the SES key into Secret `lithium-email` without showing it). Without it the Logto provisioner fails clearly, it never half-configures.
-5. PR 2 (main): the Ingress (`gitops/nitrite-dev-ingress/` + `dev-ingress.yaml`). **Only after step 3**: without a certificate the controller cannot build the shared group (`nitrite`, which prod uses): the running rules stay, but no Ingress change goes through until it is fixed, prod's neither. The Ingress carry `group.order: "1000"`, so dev is LAST in the group and does not push staging's and prod's rules down or change the listener's default certificate. The load balancer controller then creates the target groups; external-dns writes the two names.
+5. PR 2 (main): the Ingress (`gitops/nitrite-dev-ingress/` + `dev-ingress.yaml`; both removed again when dev was closed, see the top). **Only after step 3**: without a certificate the controller cannot build the shared group (`nitrite`, which prod uses): the running rules stay, but no Ingress change goes through until it is fixed, prod's neither. The Ingress carry `group.order: "1000"`, so dev is LAST in the group and does not push staging's and prod's rules down or change the listener's default certificate. The load balancer controller then creates the target groups; external-dns writes the two names.
 6. After the first push of the E part (`ets`): clean up by hand `kubectl -n nitrite-dev delete externalsecret nitrite-dev-test-user` (the old password test user; `nitrite-dev-data` has prune off, so it would stay OutOfSync).
 7. Set the two `<commit>-ets` image tags in `values/{zinc,argon}.yaml` (noindex, banner and ETS code are only in those builds), then `scripts/dev-env on`, commit, push `ets`.
 
-**The way back:** revert the Ingress PR (M2), wait until both names are gone from the load balancer (`aws elbv2 describe-rules`), and only then remove the certificate (`scripts/tf dev destroy`). In the other order AWS refuses: a certificate that is in use can not be deleted.
+**The way back** (this is what closing dev does): remove the Ingress files by PR (`gitops/nitrite-dev-ingress/` and `clusters/raichu-emerald/dev-ingress.yaml`), then delete the 3 Ingress objects by hand if they are still there (the app has no finalizer, so Argo CD does NOT delete them with the app: `kubectl -n nitrite-dev delete ingress lithium nitrite-argon nitrite-silicon`, only AFTER the app `nitrite-dev-ingress` is gone, or its self-heal makes them again), wait until the names are gone from the load balancer (`aws elbv2 describe-rules`), and only then remove the certificate (`scripts/tf dev destroy`). In the other order AWS refuses: a certificate that is in use can not be deleted.
 
 While dev is OFF the Services exist but have no pods, so the load balancer has no targets and answers **503 for dev's two names only**; the controller and every other
 site are unaffected (this is how the AWS Load Balancer Controller treats a target group with no registered targets; not tried on this cluster).

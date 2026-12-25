@@ -45,7 +45,7 @@ test('production is OFF, and its list of logs is tin and helium only', () => {
 });
 
 test('the app is the last wave of root; inside, what collects comes first and Grafana last: a broken sign-in holds up nothing', () => {
-  const others = ['dev.yaml', 'dev-ingress.yaml', 'nitrite-staging.yaml'].flatMap((f) => docsOf(read(`gitops/clusters/raichu-emerald/${f}`)));
+  const others = ['dev.yaml', 'nitrite-staging.yaml'].flatMap((f) => docsOf(read(`gitops/clusters/raichu-emerald/${f}`)));
   const wave = (d: any) => Number(d.metadata.annotations?.['argocd.argoproj.io/sync-wave'] ?? 0);
   expect(wave(app)).toBe(Math.max(...others.filter((d) => d.kind === 'Application').map(wave)));
   expect(app.spec.destination.namespace).toBe(NS);

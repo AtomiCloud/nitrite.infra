@@ -124,7 +124,7 @@ describe.if(there)('rendered dev', () => {
       }
     }
     for (const p of podSpecs()) for (const c of p.spec.containers) for (const port of c.ports ?? []) expect(port.hostPort).toBeUndefined();
-    // the Ingress on main (gitops/nitrite-dev-ingress) points at Services of exactly these names and ports
+    // (dev's Ingress files were removed when dev was closed; if they come back, they point at Services of exactly these names and ports)
     const svc = (n: string) => all().find((x) => x.d.kind === 'Service' && x.d.metadata.name === n)?.d;
     expect(svc('nitrite-argon')!.spec.ports.some((p: any) => p.name === 'http')).toBe(true);
     expect(svc('lithium')!.spec.ports.some((p: any) => p.port === 80)).toBe(true);

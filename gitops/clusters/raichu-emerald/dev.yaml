@@ -1,6 +1,6 @@
 # DEV (docs/DEV.md): namespace nitrite-dev, for the long-running branch `ets` of argon + zinc
-# (dev.snatcherseal.com + auth.dev.snatcherseal.com, PUBLIC like staging, on the shared load balancer; its Ingress is a separate
-# app, dev-ingress.yaml, merged only after the certificate is issued).
+# (dev.snatcherseal.com + auth.dev.snatcherseal.com, PUBLIC like staging, on the shared load balancer). DEV IS CLOSED (25 Dec): its Ingress
+# app (dev-ingress.yaml) is removed; docs/DEV.md says how to open the doors again.
 #
 # THIS FILE IS ON main AND CHANGES RARELY: the project and ONE parent app (last wave) whose children are in dev/apps.yaml, also on
 # main, so the branch `ets` cannot change them. What dev runs is on the BRANCH `ets`:

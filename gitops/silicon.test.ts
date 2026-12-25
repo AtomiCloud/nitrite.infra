@@ -85,8 +85,7 @@ describe.if(there && !!R && existsSync(join(R ?? '', 'staging')))('silicon rende
   // The controller sorts all Ingresses of the shared group: ONE order outside -1000 to 1000 and it applies no change for ANY site
   // any more, production included (kubernetes-sigs/aws-load-balancer-controller, pkg/ingress/group_loader.go).
   test('every Ingress of every environment has a group.order the load balancer controller accepts', () => {
-    const files = readdirSync(root + '/gitops', { recursive: true, encoding: 'utf8' }).filter((x) => /nitrite-dev-ingress\/.*\.yaml$/.test(x)).map((x) => 'gitops/' + x);
-    const all = [...readdirSync(R!).flatMap((env) => rendered(env).map(({ d }) => d)), ...files.flatMap((x) => docsOf(read(x)))].filter((d) => d?.kind === 'Ingress');
+    const all = [...readdirSync(R!).flatMap((env) => rendered(env).map(({ d }) => d))].filter((d) => d?.kind === 'Ingress');
     expect(all.length).toBeGreaterThan(6);
     for (const d of all) {
       const order = Number(d.metadata.annotations?.[ORDER] ?? 0);
