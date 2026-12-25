@@ -53,7 +53,7 @@ describe.skipIf(!run)('real nginx, attacks from outside', () => {
   const behind = Bun.serve({
     port: 0,
     hostname: '0.0.0.0',
-    fetch: (r) => Response.json({ path: new URL(r.url).pathname + new URL(r.url).search, headers: Object.fromEntries(r.headers) }, { headers: { 'x-frame-options': 'SAMEORIGIN' } }),
+    fetch: async (r) => (new URL(r.url).pathname === '/slow' && (await Bun.sleep(700)), Response.json({ path: new URL(r.url).pathname + new URL(r.url).search, headers: Object.fromEntries(r.headers) }, { headers: { 'x-frame-options': 'SAMEORIGIN' } })),
   });
   // like the load balancer: the visitor's real address comes last
   const visit = (path: string, ip: string, init: RequestInit = {}) => fetch(base + path, { redirect: 'manual', ...init, headers: { ...(init.headers as any), 'x-forwarded-for': [(init.headers as any)?.['x-forwarded-for'], ip].filter(Boolean).join(', ') } });
@@ -95,13 +95,20 @@ describe.skipIf(!run)('real nginx, attacks from outside', () => {
     for (const k of Object.keys(bad)) expect([k, j.headers[k]]).toEqual([k, undefined]);
   });
   test('closed paths never reach Grafana, also written in a strange way', async () => {
-    for (const p of ['/metrics', '//metrics', '/METRICS', '/%6detrics', '/x/../metrics', '/public-dashboards/abc', '/api/public/dashboards/abc', '/api/snapshots', '/api/snapshots/', '/dashboard/snapshot/abc', '/render/d/x', '/swagger', '/api/admin/settings', '/api/serviceaccounts/search', '/api/auth/keys', '/api/user/password/reset', '/api/datasources/proxy/uid/numbers/api/v1/admin/tsdb/delete_series'])
+    for (const p of ['/metrics', '//metrics', '/METRICS', '/%6detrics', '/x/../metrics', '/public-dashboards/abc', '/api/public/dashboards/abc', '/api/snapshots', '/api/snapshots/', '/dashboard/snapshot/abc', '/render/d/x', '/swagger', '/api/admin/settings', '/api/serviceaccounts/search', '/api/auth/keys', '/api/user/password/reset', '/api/login/passwordless/start', '/bootdata', '/verify', '/signup', '/invite/abc', '/user/password/reset', '/api/datasources/proxy/uid/numbers/api/v1/admin/tsdb/delete_series'])
       expect([p, (await visit(p, '203.0.113.9')).status]).toEqual([p, 404]);
   });
   test('login: the way to our sign-in is open, a password is refused', async () => {
     expect((await visit('/login', '203.0.113.10')).status).toBe(200);
     expect(((await (await visit('/login/generic_oauth?code=c&state=s', '203.0.113.10')).json()) as any).path).toBe('/login/generic_oauth?code=c&state=s');
     expect((await visit('/login', '203.0.113.10', { method: 'POST', body: '{"user":"admin","password":"admin"}' })).status).toBe(403);
+  });
+  test('a page that is open when the session ends may ask, and so finds the way back to the sign-in', async () => {
+    expect((await visit('/api/login/ping', '203.0.113.15')).status).toBe(200);
+  });
+  test('one browser page with 36 requests open at once, twice from one office: nothing refused', async () => {
+    const all = await Promise.all(Array.from({ length: 72 }, (_, i) => visit(`/slow?${i}`, '203.0.113.16').then((r) => r.status)));
+    expect(all.filter((s) => s !== 200)).toEqual([]);
   });
   test("asking for numbers and muting an alarm (POST) works", async () => {
     for (const p of ['/api/ds/query', '/api/alertmanager/grafana/api/v2/silences']) expect((await visit(p, '203.0.113.11', { method: 'POST', body: '{}' })).status).toBe(200);
