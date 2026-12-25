@@ -851,7 +851,7 @@ and its small sign-in step in `gitops/nitrite-staging/lithium/silicon` (a Sync h
 provisioner and the sign-in app's render are untouched).
 Its cookie secret is its own (SSM `/nitrite-staging/raichu/silicon/LOGTO_COOKIE_SECRET`), never argon's.
 
-- **Merge it ONLY when both are true:** (1) the certificate for `backoffice.staging.snatcherseal.com` is **ISSUED** (DONE: ISSUED since 2026-12-25 5:43 PM Pacific; terraform
+- **Merge it ONLY when both are true:** (1) the certificate for `backoffice.staging.snatcherseal.com` is **ISSUED** (DONE: ISSUED since 2026-12-24 5:43 PM Pacific; terraform
   applied, ACM status `ISSUED`): an Ingress host with no certificate stops the shared load balancer from applying changes for ALL
   sites; (2) `values/silicon.yaml` has a **real image tag**. The tag `unset` cannot be pulled: with a pod the app,
   `nitrite-staging` and root go red. So `replicaCount` is 0 until a real tag is pinned.

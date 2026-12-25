@@ -2,7 +2,7 @@
 # (gitops/charts/argon, name: silicon), but its OWN values: nothing is layered on argon's base file, so no customer key
 # (AIRWALLEX_ENV, AUTO_ONBOARDING, GUARANTEE_FAQ_PREVIEW ...) reaches it. One pod when on (staff only, may blink during a release).
 # NOT SWITCHED ON YET: replicaCount 0 until a real image tag is pinned. Merge this file only with a real tag (the
-# certificate is already ISSUED, since 2026-12-25 5:43 PM Pacific; RUNBOOK "silicon").
+# certificate is already ISSUED, since 2026-12-24 5:43 PM Pacific; RUNBOOK "silicon").
 name: silicon
 serviceTree:
   landscape: raichu
