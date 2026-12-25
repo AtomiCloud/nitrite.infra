@@ -70,8 +70,7 @@ the only way in**: two offline copies, each tested with `scripts/secrets/prove-d
 
 ## 1. USER secrets (`secrets/secrets.sops.yaml`)
 
-The fy secret name is `SNATCHERSEAL_<NAMESPACE>_<KEY>`, except `primordial_obs.*`, whose names are the
-unprefixed `PRIMORDIAL_OBS_<KEY>`. The terraform variable is `<namespace>_<key>`.
+The fy secret name is `SNATCHERSEAL_<NAMESPACE>_<KEY>`. The terraform variable is `<namespace>_<key>`.
 
 | SOPS key | fy secret NAME | → SSM (`/nitrite/raichu/…`) | Env var in the pod | Needed |
 |---|---|---|---|---|
@@ -87,8 +86,6 @@ unprefixed `PRIMORDIAL_OBS_<KEY>`. The terraform variable is `<namespace>_<key>`
 | `ktmb.proxy` | `SNATCHERSEAL_KTMB_PROXY` | `tin/ATOMI_KTMB__PROXY` | not wired into the ExternalSecret until needed (RUNBOOK 9, D9) | optional |
 | `google.client_id` | `SNATCHERSEAL_GOOGLE_CLIENT_ID` | `lithium/GOOGLE_CLIENT_ID` (prod AND staging tree) | → ExternalSecret `lithium-google` (staging; prod by its own PR) → env of the `lithium-provisioner` Job only → Logto's Google connector | optional (`__UNSET__`; `GOOGLE=on` fails closed without it) |
 | `google.client_secret` | `SNATCHERSEAL_GOOGLE_CLIENT_SECRET` | `lithium/GOOGLE_CLIENT_SECRET` | same | same |
-| `primordial_obs.cf_access_client_id` | `PRIMORDIAL_OBS_CF_ACCESS_CLIENT_ID` | `/nitrite-staging/raichu/telemetry/CF_ACCESS_CLIENT_ID` (**STAGING tree only**; prod has none) | → (ExternalSecret ships with the collector PR) → the staging telemetry collector's `CF-Access-Client-Id` header. Value: charlotte's Primordial tofu, service token `snatcherseal-staging` | optional (`__UNSET__`) |
-| `primordial_obs.cf_access_client_secret` | `PRIMORDIAL_OBS_CF_ACCESS_CLIENT_SECRET` | `/nitrite-staging/raichu/telemetry/CF_ACCESS_CLIENT_SECRET` (staging only) | same (`CF-Access-Client-Secret`) | same |
 | `airwallex.demo_client_id` | `SNATCHERSEAL_AIRWALLEX_DEMO_CLIENT_ID` | `zinc/ATOMI_Payment__Airwallex__ClientId` | zinc (demo account only) | optional (placeholder) |
 | `airwallex.demo_api_key` | `SNATCHERSEAL_AIRWALLEX_DEMO_API_KEY` | `zinc/ATOMI_Payment__Airwallex__ApiKey` | zinc | optional (placeholder) |
 | `airwallex.demo_webhook_key` | `SNATCHERSEAL_AIRWALLEX_DEMO_WEBHOOK_KEY` | `zinc/ATOMI_Payment__Airwallex__WebhookKey` | zinc (≥ 16 chars) | optional (placeholder) |
