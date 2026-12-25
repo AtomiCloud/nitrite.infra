@@ -35,6 +35,10 @@ spec:
   scheme: internet-facing
   group:
     name: nitrite
+  # TLS 1.3 (one round trip less on every new connection) with TLS 1.2 still accepted. The ALB is SHARED by staging
+  # and prod (group nitrite), so this listener setting always changes both. Without it the ALB uses
+  # ELBSecurityPolicy-2016-08 (TLS 1.0-1.2 only).
+  sslPolicy: ELBSecurityPolicy-TLS13-1-2-2021-06
 ---
 apiVersion: networking.k8s.io/v1
 kind: IngressClass
