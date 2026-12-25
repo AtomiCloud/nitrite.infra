@@ -1,6 +1,6 @@
 # Alloy, ONE pod: it reads the logs through the Kubernetes API, asks everything for its numbers, takes private data
 # out and sends the rest to the two stores. Rights: pods + pods/log in the collected namespaces, nothing else there;
-# for the disks the servers' own numbers (nodes/metrics; never nodes/proxy: that one can run commands in pods).
+# for the disks and for the CPU and memory of the pods the servers' own numbers (nodes/metrics; never nodes/proxy: that one can run commands in pods).
 {{- $on := include "monitoring.namespaces" . | fromJsonArray }}
 {{ include "monitoring.disk" (list . "alloy" .Values.alloy.disk) }}
 ---

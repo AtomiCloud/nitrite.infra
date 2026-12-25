@@ -45,6 +45,8 @@ interface Options {
   names?: Record<string, string>;
   mappings?: unknown[];
   max?: number;
+  /** the axis goes at least up to here, so that a small number does not look like a big one */
+  softMax?: number;
 }
 const renamed = (names: Record<string, string> = {}) =>
   Object.entries(names).map(([id, value]) => ({ matcher: { id: 'byName', options: id }, properties: [{ id: 'displayName', value }] }));
@@ -77,7 +79,7 @@ const lines = (title: string, unit: string, queries: Query[], about: string, o: 
   more: {
     fieldConfig: {
       // the colour follows the name, so a line keeps its colour when another one comes or goes
-      defaults: { color: { mode: 'palette-classic-by-name' }, decimals: o.decimals ?? whole(unit), min: 0, max: o.max, custom: { lineWidth: 2, fillOpacity: 0, showPoints: 'auto', pointSize: 4, spanNulls: 300_000, axisSoftMax: 1 } },
+      defaults: { color: { mode: 'palette-classic-by-name' }, decimals: o.decimals ?? whole(unit), min: 0, max: o.max, custom: { lineWidth: 2, fillOpacity: 0, showPoints: 'auto', pointSize: 4, spanNulls: 300_000, axisSoftMax: o.softMax ?? 1 } },
       overrides: renamed(o.names),
     },
     options: { legend: { displayMode: 'list', placement: 'bottom', showLegend: queries.length > 1 || Boolean(queries[0]![1]) }, tooltip: { mode: 'multi', sort: 'desc' } },
@@ -230,6 +232,14 @@ export const DASHBOARDS: Record<string, { title: string; about: string; panels: 
       stat('Log lines not stored', 'suffix: lines', 'sum(increase(loki_process_dropped_lines_by_label_total{label_value=~"$namespace/.*"}[24h]))', 'A part that writes more than 100 lines a second loses the rest. Last 24 hours.', { w: 6 }),
       lines('Answer time', 's', [['max(probe_duration_seconds{namespace="$namespace"}) by (site)', '{{site}}']], 'How long the public address needs.', { decimals: 2 }),
       lines('Pod restarts, by pod', 'suffix: restarts/hour', [[`${grew('pod_restarts_total', '1h', 'pod')} > 0`, '{{pod}}']], 'In the hour before each point, only pods that restarted.'),
+      lines('CPU, by service', 'suffix: CPUs', [
+        [`topk_avg(8, sum(increase(container_cpu_usage_seconds_total{namespace="$namespace"}[5m])) by (service) / 300, "service=all others")`, '{{service}}'],
+        [`max(rollup_rate(container_cpu_usage_seconds_total{namespace="$namespace", service="helium-pollee"}[5m], "max"))`, 'largest single pollee'],
+      ], '1 = one whole CPU. Each service: all its pods together, average of 5 minutes, the 8 biggest. Largest single pollee: the one that used most, in its busiest 15 seconds, so it can be above the line of all pollees.', { decimals: 2, softMax: 0.2 }),
+      lines('Memory, by service', 'bytes', [
+        [`topk_avg(8, sum(container_memory_working_set_bytes{namespace="$namespace"}) by (service), "service=all others")`, '{{service}}'],
+        [`max(max_over_time(container_memory_working_set_bytes{namespace="$namespace", service="helium-pollee"}[5m]))`, 'largest single pollee'],
+      ], 'What the pods hold and cannot give back at once. Each service: all its pods together, the 8 biggest. Largest single pollee: the biggest one of the last 5 minutes.', { decimals: 0 }),
       bars('Disks', 'percentunit', [[`1 - min(${n('disk_free_bytes')}) by (disk) / max(${n('disk_size_bytes')}) by (disk)`, '{{disk}}']], 'How full. An alarm comes at 85%.', { max: 1, redFrom: 0.85, decimals: 0, h: 7 }),
       bars('Disks of the monitoring itself', 'percentunit', [['1 - min(snatcherseal_disk_free_bytes{namespace="monitoring"}) by (disk) / max(snatcherseal_disk_size_bytes{namespace="monitoring"}) by (disk)', '{{disk}}']], 'The same for both namespaces.', { max: 1, redFrom: 0.85, decimals: 0, h: 7 }),
       lines("Alloy's CPU", 'percentunit', [['sum(rate(process_cpu_seconds_total{namespace="monitoring", job="alloy"}[5m]))', '']], 'Alloy reads all logs. It may use one CPU: at 100% it is late, and so are alarms from log lines. The same for both namespaces.', { h: 7, decimals: 0 }),

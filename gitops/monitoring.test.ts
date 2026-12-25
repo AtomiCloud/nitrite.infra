@@ -179,6 +179,13 @@ describe.skipIf(!on)('rendered', () => {
     expect(pods.find((p) => p.name === 'alloy')!.spec.containers[0].resources.limits.cpu).toBe('1');
   });
 
+  test('CPU and memory of the pods: every 15 seconds (a pollee lives 125), from the same servers as the disks', () => {
+    const usage = part('prometheus.scrape "usage"');
+    expect(usage).toMatch(/metrics_path\s+= "\/metrics\/cadvisor"/);
+    expect(usage).toMatch(/scrape_interval\s+= "15s"/);
+    expect(['usage', 'servers'].map((s) => part(`prometheus.scrape "${s}"`).match(/targets\s+= (.*)/)![1])).toEqual(['discovery.relabel.servers.output', 'discovery.relabel.servers.output']);
+  });
+
   test('Alloy keeps its place in the logs on its disk, and is not moved to save money', () => {
     const a = pods.find((p) => p.name === 'alloy')!;
     expect(a.spec.containers[0].args).toContain('--storage.path=/data');

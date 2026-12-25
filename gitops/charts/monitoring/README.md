@@ -85,6 +85,11 @@ After a zinc release that changes one of these tables: make the schema file agai
   `gitops/monitoring-alloy.test.ts` does that. `alloy validate` and the tests of single parts do not see a value that a part
   refuses at its start. On 24 December 2026 staging was without monitoring for that reason: the interval of 5 s was added
   after the run in the test cluster, and it was shorter than the waiting time of 10 s that Alloy takes by itself.
+- **CPU and memory of every container** come from the servers themselves, every 15 seconds, because a pollee lives only 125:
+  `container_cpu_usage_seconds_total` and `container_memory_working_set_bytes` with `namespace`, `service`, `pod`, `container`.
+  A pod that lives less than 15 seconds can be missed. Ask by `service` (the pod's name without its endings), not with
+  `label_replace`: staging makes about 4,000 new series a day, and over a week that is too much for the store. For the CPU that
+  many short pods used, take `increase()` over the time, not a sum of `rate()`: that one counts a pod that ended again and again.
 - `snatcherseal_job_last_good_run_seconds` holds the TIME of the last good run: "how long ago" is `time() - x`.
 - `sum(snatcherseal_dates_watched)` is the number of dates watched; a date that is silent for 5 minutes is gone.
 - `snatcherseal_seats_not_held_total{why}`: tin writes KTMB's words only as a fingerprint. `taken` is the one we know
