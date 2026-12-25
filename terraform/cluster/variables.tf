@@ -85,6 +85,16 @@ variable "brand_hostnames" {
   }
 }
 
+variable "backoffice_staging_hostname" {
+  description = "STAGING name of silicon (the staff site), relative to brand_domain. On its OWN ACM certificate (acm.tf), so no existing certificate changes. The DNS record comes from external-dns (its Ingress host)."
+  type        = string
+  default     = "backoffice.staging"
+  validation {
+    condition     = can(regex("^[a-z0-9-]+(\\.[a-z0-9-]+)*\\.staging$", var.backoffice_staging_hostname))
+    error_message = "backoffice_staging_hostname must end in .staging (it is a staging name; the apex and prod names are not allowed)."
+  }
+}
+
 variable "staging_hostnames" {
   description = "STAGING public names (namespace nitrite-staging), relative to brand_domain. On their OWN ACM certificate (acm.tf), so the prod certificate never changes. DNS records come from external-dns (Ingress hosts)."
   type        = map(string)

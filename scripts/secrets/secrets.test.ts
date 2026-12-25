@@ -76,6 +76,7 @@ describe('sops round trip', () => {
     writeback(
       { zinc: { encryption_secret: 'a'.repeat(32), email_token_key: 'b'.repeat(32), pii_reference_key: 'p'.repeat(64), passport_key_secret: 'j'.repeat(64) }, tin: { encryptor_key: 'c'.repeat(32) }, argon: { logto_cookie_secret: 'd'.repeat(48) },
         staging_zinc: { encryption_secret: 'e'.repeat(32), email_token_key: 'f'.repeat(32), pii_reference_key: 'q'.repeat(64), passport_key_secret: 'k'.repeat(64) }, staging_tin: { encryptor_key: 'g'.repeat(32) }, staging_argon: { logto_cookie_secret: 'h'.repeat(48) },
+        staging_silicon: { logto_cookie_secret: 's'.repeat(48) },
         staging_quote: { quote_token: 't'.repeat(48), db_password: 'w'.repeat(40), deploy_key: 'fake-ssh-key-line-1\nline-2\n' } },
       dir,
     );
