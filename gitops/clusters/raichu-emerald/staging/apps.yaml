@@ -237,6 +237,60 @@ spec:
     automated: { prune: true, selfHeal: true }
     syncOptions: [RespectIgnoreDifferences=true]
 ---
+# silicon = the backoffice (staff site), STAGING ONLY. Same chart as argon, its own values and Secret, its own sign-in step (a
+# Sync hook, wave -2, in gitops/nitrite-staging/lithium/silicon).
+# MERGE ONLY WHEN BOTH ARE TRUE (RUNBOOK "silicon"); the first is DONE:
+#   1. DONE: its certificate backoffice.staging.snatcherseal.com is ISSUED (since 2026-12-25 5:43 PM Pacific). A host with no certificate stops the shared load
+#      balancer from applying changes for ALL sites);
+#   2. values/silicon.yaml has a REAL image tag (tag "unset" cannot be pulled: the app, nitrite-staging and root go red).
+# The pod count is 0 until then.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: nitrite-staging-silicon
+  namespace: argocd
+  # Removing this app removes its objects (Ingress first, then the rest); see RUNBOOK "silicon" for the order.
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+  annotations:
+    argocd.argoproj.io/sync-wave: "3"
+  labels:
+    durian.cloud/landscape: raichu
+    durian.cloud/platform: nitrite
+    durian.cloud/environment: staging
+    durian.cloud/service: silicon
+spec:
+  project: default
+  sources:
+    - repoURL: https://github.com/AtomiCloud/nitrite.infra.git
+      targetRevision: main
+      path: gitops/charts/argon
+      helm:
+        releaseName: silicon
+        valueFiles: [$values/gitops/nitrite-staging/values/silicon.yaml] # its OWN values file only
+    - repoURL: https://github.com/AtomiCloud/nitrite.infra.git
+      targetRevision: main
+      ref: values
+    # Its sign-in Job (Sync hook, wave -2) and its env Secret (ExternalSecret, wave -1), kept with it.
+    - repoURL: https://github.com/AtomiCloud/nitrite.infra.git
+      targetRevision: main
+      path: gitops/nitrite-staging/lithium/silicon # its sign-in Job (Sync hook, wave -2) + its ExternalSecret (wave -1)
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: nitrite-staging
+  # Reloader (platform.yaml) stamps this annotation to roll the pods when the
+  # env Secret changes; Argo CD must not revert it (that would roll them again).
+  ignoreDifferences:
+    - group: apps
+      kind: Deployment
+      jqPathExpressions:
+        - .spec.template.metadata.annotations."reloader.stakater.com/last-reloaded-from"
+  syncPolicy:
+    automated: { prune: true, selfHeal: true }
+    syncOptions: [RespectIgnoreDifferences=true]
+    # Auto-sync never retries the same commit on its own: the sign-in Job waits for Logto and may fail once.
+    retry: { limit: 5, backoff: { duration: 1m, factor: 2, maxDuration: 15m } }
+---
 # STAGING ONLY (no prod twin yet): the internal quote service zinc calls in-cluster
 # (zinc Guarantee:QuoteUrl). Local chart; its code is cloned from a PRIVATE repo at the
 # commit pinned in gitops/nitrite-staging/values/quote.yaml. Its read-only DB role lives
