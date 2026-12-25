@@ -590,7 +590,7 @@ describe('two pods or more (staging first, owner 2026-12-24)', () => {
     expect(l.terminationGracePeriodSeconds).toBeGreaterThanOrEqual(l.preStopSleepSeconds + 15);
     expect(l.rollingUpdate).toEqual({ maxSurge: 2, maxUnavailable: 0 });
     expect(l.app.databasePoolSize).toBe(10);
-    const rev = (env: string, f: string) => read(f).match(/chart: aldehyde-lithium\n\s+targetRevision: (v[\d.]+)/)?.[1];
+    const rev = (env: string, f: string) => read(f).match(/path: gitops\/charts\/aldehyde-lithium\/(v[\d.]+)/)?.[1]; // the chart is a copy in this repo: the directory is the version
     expect(rev('staging', 'gitops/clusters/raichu-emerald/staging/apps.yaml')).toBe('v1.9.0');
     expect(rev('prod', 'gitops/clusters/raichu-emerald/nitrite.yaml')).toBe('v1.6.0'); // prod follows by its own PR
   });
