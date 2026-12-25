@@ -40,6 +40,9 @@ real Grafana with a made-up sign-in.
 - After the first install look at `kubectl -n monitoring get grafananotificationpolicy`: it can fail once, because the
   webhooks are written in the same moment. The operator tries again by itself. While it is not ready, Grafana sends nothing.
 - 14, monitoring-behind: Alloy uses its whole CPU or a part writes too many lines.
+- 15, audit-line-lost: zinc logged "ALERT audit trail: a line could not be written" in the last 5 minutes (a message, not a call).
+  Grafana only until `alarms.send`. The lines are listed on the board Needs a person. Production collects the logs of tin and
+  helium only (values.yaml `collect.nitrite.logs`): add `zinc` there when production collection goes on, or this alarm is blind there.
 - **The wallet limit works with `alarms.send` off too:** `KTMB_WALLET_LIMIT` (SSM, under `alarms.ssmPath`) goes into the Secret
   `ktmb-wallet-limit`, which Alloy reads (optional: while the Secret is missing there is no limit). Alarm 5b then shows in
   Grafana. Nothing is sent: contact points, the notification policy and the three ALARM_* addresses exist only with

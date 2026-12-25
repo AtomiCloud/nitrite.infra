@@ -179,12 +179,17 @@ const CASES: Case[] = [
 ];
 
 /** alarms that ask VictoriaLogs: lines as Alloy stores them (the text of tin's message is the contract) */
-interface LogCase { name: string; lines: [minutesAgo: number, ns: string, message: string, account?: string][]; alarm: string; fires: Record<string, string>[] }
+interface LogCase { name: string; lines: [minutesAgo: number, ns: string, message: string, account?: string][]; alarm: string; fires: Record<string, string>[]; service?: string }
 const LOST = 'KTMB SESSION LOST: it is open, its token is not stored, and KTMB did not end it. The next login will be refused';
 const REFUSED = 'KTMB refused the login';
 const UNCLEAR = 'Payment outcome uncertain, parking booking for reconciliation (seat NOT released)';
 const LOW = 'KTMB wallet is low: holding bookings (no Duplicate refunds) until it can pay again';
+const AUDIT = 'ALERT audit trail: a line could not be written';
 const LOG_CASES: LogCase[] = [
+  { name: '15 fires: one audit line that could not be written', alarm: 'audit-line-lost', service: 'zinc', lines: [[3, 'nitrite-staging', AUDIT]], fires: [{ namespace: 'nitrite-staging' }] },
+  { name: '15 fires for each namespace on its own, any number of lines', alarm: 'audit-line-lost', service: 'zinc', lines: [[4, 'nitrite-staging', AUDIT], [1, 'nitrite-staging', AUDIT], [2, 'nitrite', AUDIT]], fires: [{ namespace: 'nitrite' }, { namespace: 'nitrite-staging' }] },
+  { name: '15: normal lines of zinc are quiet, and so is the same text from another service, or an older line than 5 minutes', alarm: 'audit-line-lost', service: 'zinc', lines: [[1, 'nitrite-staging', 'fail: App.Made.Up[0]'], [2, 'nitrite-staging', 'Booking purchased'], [7, 'nitrite-staging', AUDIT]], fires: [] },
+  { name: '15: the same text written by tin is not zinc', alarm: 'audit-line-lost', service: 'tin', lines: [[1, 'nitrite-staging', AUDIT]], fires: [] },
   { name: '2b fires: one unclear payment', alarm: 'payment-unclear', lines: [[25, 'nitrite', UNCLEAR]], fires: [{ namespace: 'nitrite' }] },
   { name: '2b: other lines, and one that is too old', alarm: 'payment-unclear', lines: [[35, 'nitrite', UNCLEAR], [1, 'nitrite', 'Payment outcome uncertain, item waits out the grace without spending an attempt'], [1, 'nitrite', 'Successfully purchased Ticket']], fires: [] },
   { name: '4 fires: a session is lost, once', alarm: 'ktmb-login-lost', lines: [[25, 'nitrite', LOST, 'two']], fires: [{ namespace: 'nitrite', account: 'two' }] },
@@ -201,7 +206,7 @@ afterAll(() => dir && rmSync(dir, { recursive: true, force: true }));
 
 describe('the file', () => {
   test('the 13 alarms of the plan (8 is the sign of life, 2 and 5 have a second half) and one for Alloy itself; each one says what it means, what to do and what missing numbers mean', () => {
-    expect(written.map((a) => a.no)).toEqual([1, 2, '2b', 3, 4, 5, '5b', 6, 7, 9, 10, 11, 12, 13, 14] as any);
+    expect(written.map((a) => a.no)).toEqual([1, 2, '2b', 3, 4, 5, '5b', 6, 7, 9, 10, 11, 12, 13, 14, 15] as any);
     for (const a of written) expect([a.name, Boolean(a.expr) !== Boolean(a.logs)]).toEqual([a.name, true]);
     for (const a of written) for (const k of ['name', 'for', a.logs ? 'logs' : 'expr', 'means', 'do', 'no_data']) expect([a.name, k, typeof a[k], String(a[k]).length > 1]).toEqual([a.name, k, 'string', true]);
     expect(written.filter((a) => a.page).map((a) => a.no)).toEqual([1, 2, '2b', 3, 4, 5, '5b', 6, 7, 9] as any);
@@ -308,7 +313,7 @@ describe.skipIf(!run)('rendered', () => {
       for (const [i, c] of LOG_CASES.entries()) {
         // each case is a tenant of its own
         const headers = { AccountID: String(i + 1), 'content-type': 'application/stream+json' };
-        const lines = c.lines.map(([ago, namespace, _msg, account]) => JSON.stringify({ _time: new Date(Date.now() - ago * 60_000).toISOString(), namespace, service: 'tin', module: 'x', _msg, ...(account && { account }) }));
+        const lines = c.lines.map(([ago, namespace, _msg, account]) => JSON.stringify({ _time: new Date(Date.now() - ago * 60_000).toISOString(), namespace, service: c.service ?? 'tin', module: 'x', _msg, ...(account && { account }) }));
         expect((await fetch(`${url}/insert/jsonline?_stream_fields=namespace,service,module`, { method: 'POST', headers, body: `${lines.join('\n')}\n` })).status).toBe(200);
       }
       await Bun.sleep(2000);
@@ -318,7 +323,7 @@ describe.skipIf(!run)('rendered', () => {
         const query = rules.find((r) => r.title === c.alarm).data[0].model.expr;
         const got: any = await (await fetch(`${url}/select/logsql/stats_query`, { method: 'POST', headers: { AccountID: String(i + 1) }, body: new URLSearchParams({ query }) })).json();
         const rows = got.data.result.filter((r: any) => Number(r.value[1]) > 0).map((r: any) => Object.fromEntries(Object.entries(r.metric).filter(([k]) => k !== '__name__')))
-          .sort((a: any, b: any) => (a.account ?? '').localeCompare(b.account ?? '')); // the store answers in any order
+          .sort((a: any, b: any) => (a.account ?? '').localeCompare(b.account ?? '') || (a.namespace ?? '').localeCompare(b.namespace ?? '')); // the store answers in any order
         expect([c.name, rows]).toEqual([c.name, c.fires]);
       }
     } finally {

@@ -232,3 +232,16 @@
   means: 'Monitoring: {{ $labels.why }}{{ if $labels.label_value }} ({{ $labels.label_value }}){{ end }}'
   do: Look at the dashboard Website and pods, which part writes so much. Its log level is probably too low.
   no_data: silent here; without Alloy no sign of life comes, that is alarm 8
+
+- no: 15
+  name: audit-line-lost
+  page: false
+  for: 0s
+  # zinc logs ONE error when the audit trail refuses a line (docs/ops/audit-trail.md of zinc): the text starts with
+  # "ALERT audit trail: a line could not be written", fields Outcome (late, lost or act_fails), Kind, RowId, BookingId,
+  # ExceptionType. Any such line in the last 5 minutes. No general "ALERT " rule exists, so this one names the line
+  logs: |
+    _time:5m {service="zinc"} _msg:"ALERT audit trail: a line could not be written"* | stats by (namespace) count() events
+  means: 'zinc could not write an audit line {{ $values.A.Value }} time(s) in the last 5 minutes: the act went on, the line is kept in the table AuditTrailLate (Outcome late) or is lost'
+  do: Read the line in the log of zinc (service zinc, fields Outcome, Kind, BookingId) or on the board Needs a person. A late line waits in AuditTrailLate until it is moved by hand (docs/ops/audit-trail.md of zinc); this alarm ends by itself after 5 minutes, the table does not.
+  no_data: normal, zinc logs this only when a line cannot be written

@@ -114,5 +114,6 @@ export function lines(): string {
     line(40, ns, 'tin', 'info', 'KTMB wallet read after the purchase', { account: '1', walletBalance: '412.5' }),
     line(12, ns, 'helium', '50', 'KTMB refused a call', { status: '403' }),
     line(5, ns, 'zinc', '', 'fail: App.Made.Up[0]'),
+    line(30, ns, 'zinc', 'error', 'ALERT audit trail: a line could not be written', { Outcome: 'late', Kind: 'MadeUp' }),
   ]).join('\n')}\n`;
 }
