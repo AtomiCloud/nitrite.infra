@@ -178,7 +178,7 @@ spec:
     # The chart is a checked copy in this repo (scripts/vendor-chart tin <version>, dependencies built clean, checksums): the service repo is private and Argo CD never reads it for the chart. set-image-tags moves it with the image tag.
     - repoURL: git@github.com:AtomiCloud/nitrite.infra.git
       targetRevision: main
-      path: gitops/charts/nitrite-tin/1.81.0
+      path: gitops/charts/nitrite-tin/1.82.0
       helm:
         releaseName: tin
         valueFiles: [$values/gitops/nitrite/values/tin.yaml, $values/gitops/nitrite-staging/values/tin.yaml]

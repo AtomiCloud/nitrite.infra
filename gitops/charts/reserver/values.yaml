@@ -9,6 +9,7 @@ line: shuttle
 image:
   repository: ghcr.io/atomicloud/nitrite.helium/helium-reserver
   tag: ""
+  pullSecret: "" # only if the servers cannot read the image by themselves: the name of a Secret of type kubernetes.io/dockerconfigjson
 # false = 0 pods and no HPA. true = the HPA decides how many. Two switches, both needed for a call to KTMB: this one, and
 # the key "<own>engine" on STATE ("rust" = this reserver calls, no key or "go" = tin-reserver, "off" = nobody).
 enabled: false

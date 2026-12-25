@@ -965,15 +965,15 @@ After a change of Secret `tin` restart it by hand, as tin: `scripts/ss kubectl -
 Switch over, in this order. While tin-reserver has no pods (`ktmbLoginReplicas: 0`), set the key to `off` before it gets any:
 that switch starts loginer, enricher, poller and tin-reserver together.
 
-1. tin values: `reserver.engineKey: "reserver:engine"` (needs a tin that knows it). Without it tin-reserver goes on
-   calling, whatever the key says. Check its log for `Reserver engine` after step 4.
-2. Check that ghcr gives the new image to anybody (a new package starts private, and the cluster has no login):
-   `DOCKER_CONFIG=$(mktemp -d) docker manifest inspect ghcr.io/atomicloud/nitrite.helium/helium-reserver:<tag>`.
+1. `SET reserver:engine off` on STATE, and only then Sync `nitrite-staging-tin` with a tin that has `reserver.engineKey:
+   "reserver:engine"` in its values. An older tin goes on calling, whatever the key says. Check its log for `Reserver engine`.
+2. The image is PRIVATE and stays so: the servers must be able to read it, by themselves or with `image.pullSecret`. Else the pod
+   stays in `ImagePullBackOff`. tin-buyer runs with `buyer.reportHolds: true` (staging has it).
    Then `values/reserver.yaml`: the image tag, `ktmbUrl`, every account by loginKey in the order of tin, `enabled: true`. The pod
    only watches. The first account is `ktmb.loginKey` of tin (`login-session`). The others are what this prints, in the same
    order (names only, no mail, no password):
    `scripts/ss kubectl -n nitrite-staging get secret tin -o json | jq -r '.data["ATOMI_KTMB__MORE_ACCOUNTS"] // "W10=" | @base64d | fromjson | .[].loginKey'`
-   Several accounts or pods need the block `several`: `stopAfterWin: true`, then `maxPods` up to the number of accounts.
+   Leave `several.stopAfterWin: true`, with one account too. More pods: `several.maxPods`, up to the number of accounts.
 3. Dashboard "Reserving": "KTMB accounts without a reserver" is 0.
 4. On STATE: `SET reserver:engine off`. Wait until EVERY pod of tin-reserver has logged `this reserver only watches`: one
    that cannot read the key goes on calling. Then `SET reserver:engine rust`.

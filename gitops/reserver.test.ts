@@ -18,7 +18,7 @@ const on = ['enabled=true', 'image.tag=v0.0.0', 'ktmbUrl=https://ktmb.invalid'];
 
 test('off, one pod at most, and a block of KTMB stops nothing by itself', () => {
   expect(values.enabled).toBe(false);
-  expect(values.several).toEqual({ stopAfterWin: false, maxPods: 1 });
+  expect(values.several).toEqual({ stopAfterWin: true, maxPods: 1 });
   expect(values.settings.ATOMI_RESERVER__STOP_ON_BLOCK).toBe('false');
   // names only: an account is never written with its mail or password
   for (const a of values.accounts) expect(Object.keys(a).filter((k) => !['loginKey', 'number'].includes(k))).toEqual([]);
@@ -50,6 +50,25 @@ test.skipIf(!helm)('on: the HPA alone decides how many, from 1 to the number of 
   const [d, h] = ['Deployment', 'HorizontalPodAutoscaler'].map((k) => docs.find((x) => x.kind === k));
   expect(d.spec.replicas).toBeUndefined();
   expect([h.spec.minReplicas, h.spec.maxReplicas, h.spec.scaleTargetRef.name]).toEqual([1, 2, d.metadata.name]);
+});
+
+test.skipIf(!helm)('a pull secret is there only when it has a name', () => {
+  const pull = (...set: string[]) => render(...on, ...set).docs[0].spec.template.spec.imagePullSecrets;
+  expect(pull()).toBeUndefined();
+  expect(pull('image.pullSecret=read-key')).toEqual([{ name: 'read-key' }]);
+});
+
+test('tin-reserver of staging reads the key that says which reserver calls, and its tin knows that key', () => {
+  const yaml = (f: string) => Bun.YAML.parse(readFileSync(join(root, f), 'utf8')) as any;
+  const tin = yaml('gitops/nitrite-staging/values/tin.yaml');
+  expect(tin.appSettings.reserver.engineKey).toBe('reserver:engine');
+  for (const [name, m] of Object.entries<any>(tin)) if (m?.appSettings) expect([name, m.appSettings.reserver.engineKey]).toEqual([name, 'reserver:engine']);
+  // an older tin would ignore the setting and go on calling beside Rust
+  expect(yaml(`gitops/charts/nitrite-tin/${tin.image.tag}/charts/golang-chart/app/settings.yaml`).reserver.engineKey).toBe('');
+  // another name of the keys here would mean another switch than the one tin reads
+  expect(values.settings.ATOMI_RESERVER__NAMES__OWN).toBeUndefined();
+  // production has one reserver
+  expect(yaml('gitops/nitrite/values/tin.yaml').appSettings.reserver?.engineKey ?? '').toBe('');
 });
 
 test.skipIf(!helm)('the values for several accounts belong together: a mix is refused', () => {
