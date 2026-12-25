@@ -84,6 +84,39 @@ run "first_build_plans" {
     error_message = "silicon's cookie secret is in the STAGING tree only, its own value (never argon's), 48 characters"
   }
   assert {
+    condition = (
+      aws_s3_bucket.this["backup"].bucket == "snatcherseal-nitrite-raichu-backup" &&
+      aws_s3_bucket.this["staging_backup"].bucket == "snatcherseal-nitrite-raichu-staging-backup" &&
+      aws_s3_bucket_lifecycle_configuration.this["backup"].rule[0].noncurrent_version_expiration[0].noncurrent_days == 30 &&
+      aws_s3_bucket_lifecycle_configuration.this["backup"].rule[1].expiration[0].days == 30 &&
+      aws_s3_bucket_lifecycle_configuration.this["staging_backup"].rule[0].noncurrent_version_expiration[0].noncurrent_days == 3 &&
+      aws_s3_bucket_lifecycle_configuration.this["staging_backup"].rule[1].expiration[0].days == 14 &&
+      aws_s3_bucket_lifecycle_configuration.this["staging_store"].rule[0].noncurrent_version_expiration[0].noncurrent_days == 30 &&
+      length(aws_s3_bucket_lifecycle_configuration.this["staging_store"].rule) == 1
+    )
+    error_message = "production's buckets keep their retention (backup 30 days, old versions 30); only the staging backup bucket is short (14 days, old versions 3)"
+  }
+  assert {
+    condition = (
+      aws_eks_pod_identity_association.pod["zinc_maindb_staging"].namespace == "nitrite-staging" &&
+      aws_eks_pod_identity_association.pod["zinc_maindb_staging"].service_account == "zinc-maindb" &&
+      aws_eks_pod_identity_association.pod["lithium_maindb_staging"].namespace == "nitrite-staging" &&
+      aws_eks_pod_identity_association.pod["lithium_maindb_staging"].service_account == "lithium-maindb" &&
+      aws_eks_pod_identity_association.pod["zinc_maindb"].namespace == "nitrite" &&
+      aws_eks_pod_identity_association.pod["lithium_maindb"].namespace == "nitrite"
+    )
+    error_message = "staging's two database roles live in nitrite-staging; prod's two stay in nitrite (same addresses)"
+  }
+  assert {
+    condition = (
+      output.database_backup_resources["zinc_maindb"] == tolist(["arn:aws:s3:::snatcherseal-nitrite-raichu-backup", "arn:aws:s3:::snatcherseal-nitrite-raichu-backup/cnpg/zinc-maindb/*"]) &&
+      output.database_backup_resources["lithium_maindb"] == tolist(["arn:aws:s3:::snatcherseal-nitrite-raichu-backup", "arn:aws:s3:::snatcherseal-nitrite-raichu-backup/cnpg/lithium-maindb/*"]) &&
+      output.database_backup_resources["zinc_maindb_staging"] == tolist(["arn:aws:s3:::snatcherseal-nitrite-raichu-staging-backup", "arn:aws:s3:::snatcherseal-nitrite-raichu-staging-backup/cnpg/zinc-maindb/*"]) &&
+      output.database_backup_resources["lithium_maindb_staging"] == tolist(["arn:aws:s3:::snatcherseal-nitrite-raichu-staging-backup", "arn:aws:s3:::snatcherseal-nitrite-raichu-staging-backup/cnpg/lithium-maindb/*"])
+    )
+    error_message = "a staging database role reaches ONLY the staging backup bucket and only its own prefix; production's roles never name staging"
+  }
+  assert {
     condition     = aws_eks_pod_identity_association.pod["zinc_api_staging"].namespace == "nitrite-staging" && aws_s3_bucket.this["staging_store"].bucket == "snatcherseal-nitrite-raichu-staging-store"
     error_message = "staging zinc gets its own bucket and Pod Identity in nitrite-staging"
   }
@@ -128,7 +161,7 @@ run "handed_over_store_bucket_leaves_config" {
     handed_over_buckets         = ["store"]
   }
   assert {
-    condition     = keys(aws_s3_bucket.this) == ["backup", "staging_store"] && length(aws_s3_bucket_policy.this) == 2
+    condition     = keys(aws_s3_bucket.this) == ["backup", "staging_backup", "staging_store"] && length(aws_s3_bucket_policy.this) == 3
     error_message = "a handed-over bucket must leave this stack (no re-create after state rm)"
   }
 }

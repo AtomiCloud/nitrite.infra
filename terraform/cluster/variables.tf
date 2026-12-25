@@ -143,6 +143,18 @@ variable "backup_retention_days" {
   default     = 30
 }
 
+variable "staging_backup_retention_days" {
+  description = "Days to keep STAGING Postgres base backups + WAL (current objects) in the staging backup bucket."
+  type        = number
+  default     = 14
+}
+
+variable "staging_backup_noncurrent_days" {
+  description = "Days to keep OLD VERSIONS in the staging backup bucket (3 = three days of history)."
+  type        = number
+  default     = 3
+}
+
 variable "force_destroy_data" {
   description = "Final teardown only: allow terraform to empty and delete the store/backup buckets. Also requires removing the prevent_destroy blocks (RUNBOOK step 10 phase B)."
   type        = bool

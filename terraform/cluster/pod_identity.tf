@@ -51,12 +51,24 @@ locals {
     zinc_maindb = {
       namespace       = local.app_namespace
       service_account = "zinc-maindb"
-      statements      = local.backup_statements["zinc-maindb"]
+      statements      = local.backup_statements["backup"]["zinc-maindb"]
     }
     lithium_maindb = {
       namespace       = local.app_namespace
       service_account = "lithium-maindb"
-      statements      = local.backup_statements["lithium-maindb"]
+      statements      = local.backup_statements["backup"]["lithium-maindb"]
+    }
+
+    # STAGING CNPG instance pods: ONLY the staging backup bucket, each its own prefix (same statements as prod's).
+    zinc_maindb_staging = {
+      namespace       = local.staging_namespace
+      service_account = "zinc-maindb"
+      statements      = local.backup_statements["staging_backup"]["zinc-maindb"]
+    }
+    lithium_maindb_staging = {
+      namespace       = local.staging_namespace
+      service_account = "lithium-maindb"
+      statements      = local.backup_statements["staging_backup"]["lithium-maindb"]
     }
 
     # zinc API + migration: ticket PDFs in the store bucket (default AWS chain),
@@ -78,7 +90,7 @@ locals {
 
     # STAGING zinc API + migration (D19): its own ticket bucket only (+ SES send
     # when staging is in var.email_envs). Staging
-    # Postgres has NO backups (disposable data), so no CNPG roles for it.
+    # Postgres has the same backups as prod (own bucket, short retention).
     zinc_api_staging = {
       namespace       = local.staging_namespace
       service_account = "zinc-api"
@@ -113,26 +125,27 @@ locals {
     ]
   }
 
-  backup_statements = {
+  # By bucket, then by database: the SAME statements for prod (bucket "backup") and staging (bucket "staging_backup").
+  backup_statements = { for b in ["backup", "staging_backup"] : b => {
     for c in ["zinc-maindb", "lithium-maindb"] : c => [
       {
         actions   = ["s3:GetBucketLocation"]
-        resources = [local.bucket_arn["backup"]]
+        resources = [local.bucket_arn[b]]
       },
       {
         # Each database may list only its own prefix. IfExists: barman's
         # HeadBucket check needs s3:ListBucket with NO prefix; a strict StringLike
         # would 403 it and break WAL archiving. Object reads/writes are scoped below.
         actions       = ["s3:ListBucket"]
-        resources     = [local.bucket_arn["backup"]]
+        resources     = [local.bucket_arn[b]]
         list_prefixes = ["cnpg/${c}", "cnpg/${c}/*"]
       },
       {
         actions   = ["s3:GetObject", "s3:PutObject", "s3:DeleteObject"]
-        resources = ["${local.bucket_arn["backup"]}/cnpg/${c}/*"]
+        resources = ["${local.bucket_arn[b]}/cnpg/${c}/*"]
       },
     ]
-  }
+  } }
 }
 
 data "aws_iam_policy_document" "pod" {

@@ -1,24 +1,30 @@
-# Two buckets, both private, both reached from inside the VPC via the free S3
+# Four buckets, all private, all reached from inside the VPC via the free S3
 # gateway endpoint:
-#   store  = zinc ticket PDFs (LPSM: nitrite/zinc/ticketstore)
-#   backup = CNPG base backups + WAL (barman-cloud plugin) and ad-hoc pg_dump files
+#   store          = zinc ticket PDFs (LPSM: nitrite/zinc/ticketstore)
+#   backup         = CNPG base backups + WAL (barman-cloud plugin) and ad-hoc pg_dump files
+#   staging_store  = STAGING ticket PDFs
+#   staging_backup = STAGING CNPG backups + WAL (same setup as prod, short retention; its own bucket so a staging
+#                    role can never reach production's backups)
 
 variable "handed_over_buckets" {
   description = "Buckets another stack now owns (DurianCloud imported them; docs/MIGRATION-TO-DURIANCLOUD.md). They leave THIS configuration, so a plan never tries to re-create one after `state rm`. Set it in the SAME reviewed commit as the state rm. Names stay the same, so IAM grants and outputs keep working."
   type        = set(string)
   default     = []
   validation {
-    condition     = alltrue([for b in var.handed_over_buckets : contains(["store", "backup", "staging_store"], b)])
-    error_message = "handed_over_buckets may only contain \"store\", \"backup\" and \"staging_store\"."
+    condition     = alltrue([for b in var.handed_over_buckets : contains(["store", "backup", "staging_store", "staging_backup"], b)])
+    error_message = "handed_over_buckets may only contain \"store\", \"backup\", \"staging_store\" and \"staging_backup\"."
   }
 }
 
 locals {
   all_buckets = {
-    store  = { name = "${var.bucket_prefix}-store", tags = local.svc_tags.ticketstore, retention = var.ticket_retention_days }
-    backup = { name = "${var.bucket_prefix}-backup", tags = local.svc_tags.backup, retention = var.backup_retention_days }
+    store  = { name = "${var.bucket_prefix}-store", tags = local.svc_tags.ticketstore, retention = var.ticket_retention_days, noncurrent_days = 30 }
+    backup = { name = "${var.bucket_prefix}-backup", tags = local.svc_tags.backup, retention = var.backup_retention_days, noncurrent_days = 30 }
     # STAGING ticket PDFs (D19), zinc in namespace nitrite-staging only.
-    staging_store = { name = "${var.bucket_prefix}-staging-store", tags = merge(local.svc_tags.ticketstore, { "durian.cloud/environment" = "staging" }), retention = var.ticket_retention_days }
+    staging_store = { name = "${var.bucket_prefix}-staging-store", tags = merge(local.svc_tags.ticketstore, { "durian.cloud/environment" = "staging" }), retention = var.ticket_retention_days, noncurrent_days = 30 }
+    # STAGING Postgres backups: the same setup as production, kept short (3 days of history, owner-approved).
+    # Current objects expire after 14 days (if the daily backup fails for a week, the last good one must still be there), old versions after 3.
+    staging_backup = { name = "${var.bucket_prefix}-staging-backup", tags = merge(local.svc_tags.backup, { "durian.cloud/environment" = "staging" }), retention = var.staging_backup_retention_days, noncurrent_days = var.staging_backup_noncurrent_days }
   }
   # The buckets THIS stack manages.
   buckets = { for k, b in local.all_buckets : k => b if !contains(var.handed_over_buckets, k) }
@@ -36,7 +42,7 @@ resource "aws_s3_bucket" "this" {
   # a versioned bucket. Also requires removing prevent_destroy below.
   force_destroy = var.force_destroy_data
 
-  # Ticket PDFs and backups are customer data: never let a destroy wipe them.
+  # Ticket PDFs and backups are customer data (staging's are test data, but the same rule keeps it simple): never let a destroy wipe them.
   # Final teardown (RUNBOOK step 10 phase B) removes them deliberately.
   lifecycle {
     prevent_destroy = true
@@ -88,7 +94,7 @@ resource "aws_s3_bucket_lifecycle_configuration" "this" {
     status = "Enabled"
     filter {}
     noncurrent_version_expiration {
-      noncurrent_days = 30
+      noncurrent_days = each.value.noncurrent_days
     }
     abort_incomplete_multipart_upload {
       days_after_initiation = 7
