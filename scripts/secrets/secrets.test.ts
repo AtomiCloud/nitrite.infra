@@ -6,7 +6,7 @@ import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { copyFileSync, cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { check, checkSopsFile } from './check';
+import { check, checkSopsFile, hasPemPrivateKey } from './check';
 import { decrypt, encrypt, files, fyName, keyOfTfVar, repoRoot } from './lib';
 import { renderConfig } from './recipients';
 import { seal, sealDec } from './seal';
@@ -130,6 +130,17 @@ describe('sops round trip', () => {
     writeFileSync(join(root, '.gitignore'), '*.dec.yaml\n*.dec.json\n');
     expect(check(root, dir).some((e) => e.includes('age PRIVATE key'))).toBe(true);
     writeFileSync(join(root, '.gitignore'), '*.dec.yaml\n*.dec.json\nthrowaway-age-key.txt\n');
+  });
+});
+
+describe('PEM private key detection', () => {
+  const H = '-----BEGIN RSA ' + 'PRIVATE KEY-----';
+  t('a key is found; only a commented upstream example with an elision is let through', () => {
+    expect(hasPemPrivateKey(`${H}\nAAAA\n`)).toBe(true);
+    expect(hasPemPrivateKey(`  # ${H}\n  #   MIIEpAIB\n  #   AAAA\n`)).toBe(true); // commented but with a body: found
+    expect(hasPemPrivateKey(`  # ${H}\n  #   MIIEpAIB\n  #   ...\n  #   END\n`)).toBe(false); // the upstream example shape
+    expect(hasPemPrivateKey(`${H}\n  # ...\n`)).toBe(true); // not commented: found
+    expect(hasPemPrivateKey('nothing here')).toBe(false);
   });
 });
 
