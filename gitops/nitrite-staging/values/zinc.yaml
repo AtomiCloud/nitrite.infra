@@ -96,12 +96,12 @@ appSettings: &settings
     PassportBlocksEnabled: true
   # ETS (KTMB express trains), STAGING ONLY; prod renders nothing (zinc default: off). Fares and seats come from the reader, only when
   # somebody searches. AllowServing: staging runs the same landscape as prod (raichu), where zinc refuses ETS without this extra word.
-  # Buying = orders for REAL tickets: OFF at first. RM per ticket / per day / in all; who may order: secrets/zinc (Secret ets-buyers).
+  # Buying = orders for REAL tickets, bought only while the buyer program runs; Stop is in the staff site (/ets-orders). RM per ticket / per day / in all; who may order: secrets/zinc (Secret ets-buyers).
   Ets:
     Enabled: true
     Source: ktmb
     AllowServing: true
-    Buying: { Enabled: false, MaxFare: 140, MaxPerDay: 150, MaxTotal: 150 }
+    Buying: { Enabled: true, MaxFare: 140, MaxPerDay: 150, MaxTotal: 150 }
 
 api:
   appSettings: *settings
