@@ -129,7 +129,7 @@ api:
   resources:
     requests: { memory: 512Mi }
   image:
-    tag: 1.122.0 # image-tag:zinc (scripts/set-image-tags --env staging)
+    tag: 1.123.0 # image-tag:zinc (scripts/set-image-tags --env staging)
   ingress:
     annotations:
       # A dead server leaves the load balancer after ~20 s (2 failures x 10 s), not ~30 s (15 s x 2) as before (owner 2026-12-24, two pods).
@@ -145,4 +145,4 @@ api:
 migration:
   appSettings: *settings
   image:
-    tag: 1.122.0 # image-tag:zinc (scripts/set-image-tags --env staging)
+    tag: 1.123.0 # image-tag:zinc (scripts/set-image-tags --env staging)
