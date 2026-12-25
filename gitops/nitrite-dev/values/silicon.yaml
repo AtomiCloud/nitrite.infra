@@ -9,7 +9,7 @@ serviceTree:
   module: web
 image:
   repository: ghcr.io/atomicloud/nitrite.silicon/nitrite-silicon
-  tag: 85c6d3-ets # branch ets of silicon (an image <sha6>-ets on every push); the daily push sets it
+  tag: e995e2-ets # branch ets of silicon (an image <sha6>-ets on every push); the daily push sets it
 # Its own Secret (ExternalSecret silicon, ../secrets/silicon): LOGTO_APP_ID, LOGTO_APP_SECRET, and its OWN LOGTO_COOKIE_SECRET
 # (secret silicon-generated, never argon's: a customer-site cookie must not open the back office).
 envFromSecret: silicon
@@ -26,9 +26,8 @@ env:
   ERROR_PORTAL_URL: https://errors.atomi.cloud
   # Next.js closes an idle connection after 5 s, the load balancer after 60 s (rare 502): 65 s is longer than the balancer's.
   KEEP_ALIVE_TIMEOUT: "65000"
-  # Asked for by the order of the day. The ets build of silicon does not read it today (no ETS_PAGES in its code: tried) - it is harmless
-  # and is the one place to set it when silicon grows the switch. silicon has no noindex / test-banner switch either: its pages are always
-  # "robots: noindex, nofollow" (meta tag in src/app/layout.tsx); a banner would need a change in silicon.
+  # The ETS staff pages (/ets-orders with Stop / Start buying, /ets-timetable) exist only where this is exactly "true".
+  # silicon has no noindex / test-banner switch: its pages are always "robots: noindex, nofollow" (src/app/layout.tsx).
   ETS_PAGES: "true"
 ingress: { enabled: false } # the chart's own Ingress stays OFF: dev's Ingress is on main (gitops/nitrite-dev-ingress/silicon.yaml)
 resources:
