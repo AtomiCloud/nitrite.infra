@@ -264,6 +264,43 @@ prometheus.relabel "disks" {
 	}
 }
 
+// ---------------------------------------------------------------- CPU and memory of every container (the same servers)
+prometheus.scrape "usage" {
+	targets                    = discovery.relabel.servers.output
+	scheme                     = "https"
+	metrics_path               = "/metrics/cadvisor"
+	bearer_token_file          = "/var/run/secrets/kubernetes.io/serviceaccount/token"
+	scrape_interval            = "15s" // a pollee lives 125 s
+	track_timestamps_staleness = true // these numbers bring their own time: without this a pod that ended stays for minutes
+	forward_to                 = [prometheus.relabel.usage.receiver]
+
+	tls_config {
+		ca_file = "/var/run/secrets/kubernetes.io/serviceaccount/ca.crt"
+	}
+}
+
+prometheus.relabel "usage" {
+	forward_to = [prometheus.relabel.store.receiver]
+
+	rule { // two of its many numbers; without a container = the sum of the pod or its empty frame: it would count twice
+		action        = "keep"
+		source_labels = ["__name__", "container"]
+		regex         = "container_(cpu_usage_seconds_total|memory_working_set_bytes);.+"
+	}
+
+	rule { // the service = the pod's name without its endings; worked out in a panel it would be too much for the store over a week
+		source_labels = ["pod"]
+		regex         = "(helium-pollee)-.*|(.+?)(?:-[0-9a-f]{6,12})?-[0-9a-z]+|([^-]+)"
+		target_label  = "service"
+		replacement   = "$1$2$3"
+	}
+
+	rule {
+		action = "labelkeep"
+		regex  = "__name__|namespace|service|pod|container"
+	}
+}
+
 // ---------------------------------------------------------------- Postgres: CloudNativePG's default numbers
 discovery.relabel "postgres" {
 	targets = discovery.kubernetes.pods.targets

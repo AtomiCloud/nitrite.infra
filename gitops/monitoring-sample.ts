@@ -52,6 +52,11 @@ export function samples(namespace: string): Sample[] {
   for (const pod of ['zinc-api-7d9f', 'nitrite-argon-55c1', 'tin-poller-9a2b', 'tin-buyer-1c4e']) { s('pod_ready', pod.startsWith('tin-buyer') ? 0 : 1, { pod }); c('pod_restarts_total', pod.startsWith('tin') ? 0.2 : 0.01, { pod }); }
   s('pod_ready', 0, { pod: 'helium-scheduler-1' }); flat('kube_pod_status_phase', 1, { pod: 'helium-scheduler-1', phase: 'Succeeded' });
   for (const job of ['helium-scheduler', 'helium-refunder', 'quote-retrain-nightly']) s('job_last_good_run_seconds', (h) => now - h * 3600 - job.length * 30, { job, cronjob: job });
+  // two pollees at the same time
+  for (const [service, pod, container, cpus, mb] of [['zinc-api', 'zinc-api-66c8947fbb-7h5t5', 'zinc', 0.05, 310], ['zinc-api', 'zinc-api-66c8947fbb-zzx64', 'zinc', 0.04, 290], ['nitrite-argon', 'nitrite-argon-58cdcc85b-8gfs8', 'argon', 0.02, 210], ['zinc-maindb', 'zinc-maindb-1', 'postgres', 0.03, 260], ['helium-pollee', 'helium-pollee-made1-a', 'helium-pollee', 0.11, 38], ['helium-pollee', 'helium-pollee-made2-b', 'helium-pollee', 0.3, 52]] as const) {
+    flat('container_cpu_usage_seconds_total', (h) => (200 - h) * 3600 * cpus, { service, pod, container });
+    flat('container_memory_working_set_bytes', (h) => wave(h, mb * 1e6), { service, pod, container });
+  }
   for (const [disk, free] of [['zinc-maindb-1', 71], ['lithium-maindb-1', 12]] as const) { s('disk_free_bytes', free * 1e8, { disk }); s('disk_size_bytes', 1e10, { disk }); }
   for (const [disk, free] of [['victoria-metrics', 88], ['victoria-logs', 40], ['alloy', 97], ['grafana', 60]] as const) { flat('snatcherseal_disk_free_bytes', free * 1e8, { namespace: 'monitoring', disk }); flat('snatcherseal_disk_size_bytes', 1e10, { namespace: 'monitoring', disk }); }
   flat('loki_process_dropped_lines_by_label_total', (h) => Math.floor((200 - h) * 3), { namespace: 'monitoring', label_name: 'part', label_value: `${namespace}/tin` });
