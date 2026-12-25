@@ -54,6 +54,10 @@ for kv in "${specs[@]}"; do
   esac
 done
 
+# 1b. the copies in this repo must be whole BEFORE anything is fetched or written (a damaged copy makes the last step, --prune,
+# refuse after the values were already changed)
+"$REPO_ROOT/scripts/vendor-chart" --check >/dev/null || { echo "REFUSED: a vendored chart copy differs from its CHECKSUMS (hand-edited or damaged); look with: scripts/vendor-chart --check. Nothing was written." >&2; exit 1; }
+
 # 2. charts (tin / helium / lithium: a copy in this repo; vendor the version, or build it from your checkout)
 fetched=()
 undo() { for f in ${fetched[@]+"${fetched[@]}"}; do "$REPO_ROOT/scripts/vendor-chart" "${f%% *}" --remove "${f#* }" >/dev/null 2>&1 || true; done; }

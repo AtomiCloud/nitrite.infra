@@ -16,11 +16,12 @@ beforeEach(() => {
   mkdirSync(join(t, 'scripts'));
   cpSync(join(repo, 'scripts/set-image-tags'), join(t, 'scripts/set-image-tags'));
   // the stub: records the call, makes the directory like the real one would, and --prune is recorded only
-  writeFileSync(join(t, 'scripts/vendor-chart'), `#!/usr/bin/env bash\necho "$*" >> "$(dirname "$0")/../calls"\ncase "$1" in --prune) exit 0;; esac\n[[ "$2" == --remove ]] && exit 0\ncase "$1" in tin) d=nitrite-tin;; helium) d=nitrite-helium;; lithium) d=aldehyde-lithium;; esac\n[[ "$FAIL" == 1 || "$FAIL_ON" == "$1" ]] && exit 1\nmkdir -p "$(dirname "$0")/../gitops/charts/$d/$2"; touch "$(dirname "$0")/../gitops/charts/$d/$2/Chart.yaml"\n`);
+  writeFileSync(join(t, 'scripts/vendor-chart'), `#!/usr/bin/env bash\ncase "$1" in --check) [[ "$FAIL_CHECK" == 1 ]] && exit 1; exit 0;; esac\necho "$*" >> "$(dirname "$0")/../calls"\ncase "$1" in --prune) exit 0;; esac\n[[ "$2" == --remove ]] && exit 0\ncase "$1" in tin) d=nitrite-tin;; helium) d=nitrite-helium;; lithium) d=aldehyde-lithium;; esac\n[[ "$FAIL" == 1 || "$FAIL_ON" == "$1" ]] && exit 1\nmkdir -p "$(dirname "$0")/../gitops/charts/$d/$2"; touch "$(dirname "$0")/../gitops/charts/$d/$2/Chart.yaml"\n`);
   for (const f of ['set-image-tags', 'vendor-chart']) chmodSync(join(t, 'scripts', f), 0o755);
   mkdirSync(join(t, 'gitops/nitrite-staging/values'), { recursive: true });
   mkdirSync(join(t, 'gitops/clusters/raichu-emerald/staging'), { recursive: true });
   writeFileSync(join(t, 'gitops/nitrite-staging/values/tin.yaml'), 'image:\n  tag: 1.0.0 # image-tag:tin\n');
+  writeFileSync(join(t, 'gitops/nitrite-staging/values/silicon.yaml'), 'image:\n  tag: v1.0.0 # image-tag:silicon (scripts/set-image-tags --env staging)\n');
   writeFileSync(join(t, 'gitops/clusters/raichu-emerald/staging/apps.yaml'), 'a:\n  path: gitops/charts/nitrite-tin/1.0.0\nb:\n  path: gitops/charts/aldehyde-lithium/v1.6.0 # note\n');
   for (const [d, v] of [['nitrite-tin', '1.0.0'], ['aldehyde-lithium', 'v1.6.0']]) { mkdirSync(join(t, 'gitops/charts', d!, v!), { recursive: true }); writeFileSync(join(t, 'gitops/charts', d!, v!, 'Chart.yaml'), ''); }
 });
@@ -77,10 +78,27 @@ describe('set-image-tags and the vendored charts', () => {
     expect(apps()).toContain('path: gitops/charts/nitrite-tin/0.0.0-abc123-my-branch\n');
     expect(tinYaml()).toContain('tag: abc123-my_branch');
   });
-  test('silicon (L) is known and dormant: no line to write yet is said, nothing fails', () => {
-    const p = run(['silicon=1.0.0']);
+  test('silicon (L) is known in staging: its mark in values/silicon.yaml is rewritten', () => {
+    const p = run(['silicon=v1.2.0']);
+    expect(p.exitCode).toBe(0);
+    expect(readFileSync(join(t, 'gitops/nitrite-staging/values/silicon.yaml'), 'utf8')).toContain('tag: v1.2.0 # image-tag:silicon');
+    expect(out(p)).not.toContain('not in the gitops yet');
+  });
+  test('a service with no mark in the values (argon here) still says it is not in the gitops: nothing is written, exit 0', () => {
+    const p = run(['argon=1.0.0']);
     expect(p.exitCode).toBe(0);
     expect(out(p)).toContain('not in the gitops yet');
+  });
+  test('a damaged vendored copy (J): refused BEFORE any write, even for a service with no chart (zinc)', () => {
+    writeFileSync(join(t, 'gitops/nitrite-staging/values/zinc.yaml'), 'image:\n  tag: 1.0.0 # image-tag:zinc\n');
+    const before = [tinYaml(), apps(), readFileSync(join(t, 'gitops/nitrite-staging/values/zinc.yaml'), 'utf8')];
+    for (const args of [['zinc=1.2.3'], ['tin=1.2.3']]) {
+      const p = run(args, { FAIL_CHECK: '1' });
+      expect(p.exitCode).toBe(1);
+      expect(out(p)).toContain('Nothing was written');
+      expect([tinYaml(), apps(), readFileSync(join(t, 'gitops/nitrite-staging/values/zinc.yaml'), 'utf8')]).toEqual(before);
+      expect(calls()).toEqual([]); // nothing fetched, no prune
+    }
   });
   test('an Application path in quotes is found and kept in quotes', () => {
     writeFileSync(join(t, 'gitops/clusters/raichu-emerald/staging/apps.yaml'), 'a:\n  path: "gitops/charts/nitrite-tin/1.0.0"\n');
