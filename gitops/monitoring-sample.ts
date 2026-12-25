@@ -40,7 +40,7 @@ export function samples(namespace: string): Sample[] {
     s('ktmb_wallet_limit_ringgit', limit, { account }); s('ktmb_wallet_limit_own', own, { account });
     s('ktmb_wallet_ringgit', (h) => ringgit + h * 9, { account });
     s('ktmb_wallet_read_seconds', (h) => now - h * 3600 - 900, { account });
-    c('ktmb_login', 0.2, { account, result: 'ok' }); c('ktmb_login', 0.03, { account, result: 'refused' });
+    c('ktmb_login', 0.2, { account, result: 'ok' }); if (account === '1') { c('ktmb_login', 0.03, { account, result: 'refused' }); c('ktmb_login', 0.01, { account, result: 'failed' }); c('ktmb_login', 0.01, { account, result: 'lost' }); }
   }
   s('ktmb_wallet_bought_seconds', now - 3 * 86400, { account: '5' });
   c('payment_message_failed_total', 0.1);

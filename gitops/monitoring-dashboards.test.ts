@@ -61,6 +61,15 @@ test('names beside a bar are short: Grafana cuts them after about 25 characters'
   for (const p of panels.filter((x) => x.type === 'bargauge')) for (const o of p.fieldConfig.overrides) expect([o.properties[0].value, o.properties[0].value.length <= 24]).toEqual([o.properties[0].value, true]);
 });
 
+test('KTMB wallets: an account is a name, not money, and each of the five has its own colour', () => {
+  const [accounts] = panels.filter((p) => p.type === 'table');
+  expect(accounts.fieldConfig.defaults.unit).toBe('string'); // the column of the names has no unit of its own and takes this one
+  expect(accounts.fieldConfig.overrides.map((o: any) => o.properties.find((x: any) => x.id === 'unit').value)).toEqual(['prefix:RM ', 'dateTimeFromNow', 'prefix:RM ', 'dateTimeFromNow']);
+  const colours = panels.find((p) => p.title === 'Wallets').fieldConfig.overrides.map((o: any) => [o.matcher.options, o.properties[0].value.fixedColor]);
+  expect(colours.map(([name]: string[]) => name)).toEqual([1, 2, 3, 4, 5].map((n) => `account ${n}`));
+  expect(new Set(colours.map(([, c]: string[]) => c)).size).toBe(5);
+});
+
 test('plain words: the names of our parts, never "robot" or "program"', () => {
   expect(JSON.stringify(dashboards).match(/\b(robot|program)\w*/gi) ?? []).toEqual([]);
 });

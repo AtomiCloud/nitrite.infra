@@ -146,7 +146,7 @@
    ],
    "fieldConfig": {
     "defaults": {
-     "unit": "prefix:RM ",
+     "unit": "string",
      "noValue": "no number yet",
      "custom": {
       "align": "left",
@@ -294,7 +294,7 @@
    "gridPos": {
     "x": 0,
     "y": 10,
-    "w": 12,
+    "w": 24,
     "h": 8
    },
    "datasource": {
@@ -332,7 +332,83 @@
       "axisSoftMax": 1
      }
     },
-    "overrides": []
+    "overrides": [
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "account 1"
+      },
+      "properties": [
+       {
+        "id": "color",
+        "value": {
+         "mode": "fixed",
+         "fixedColor": "#257de0"
+        }
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "account 2"
+      },
+      "properties": [
+       {
+        "id": "color",
+        "value": {
+         "mode": "fixed",
+         "fixedColor": "#e76624"
+        }
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "account 3"
+      },
+      "properties": [
+       {
+        "id": "color",
+        "value": {
+         "mode": "fixed",
+         "fixedColor": "#00a888"
+        }
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "account 4"
+      },
+      "properties": [
+       {
+        "id": "color",
+        "value": {
+         "mode": "fixed",
+         "fixedColor": "#b87a00"
+        }
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "account 5"
+      },
+      "properties": [
+       {
+        "id": "color",
+        "value": {
+         "mode": "fixed",
+         "fixedColor": "#e24d8b"
+        }
+       }
+      ]
+     }
+    ]
    },
    "options": {
     "legend": {
@@ -348,13 +424,13 @@
   },
   {
    "id": 4,
-   "type": "bargauge",
-   "title": "Logins",
-   "description": "Last 7 days. \"SESSION LOST\" = KTMB has a session open that we do not know any more: the next login will be refused.",
+   "type": "table",
+   "title": "Logins, last 7 days",
+   "description": "\"SESSION LOST\" = KTMB has a session open that we do not know any more: the next login will be refused.",
    "gridPos": {
-    "x": 12,
-    "y": 10,
-    "w": 12,
+    "x": 0,
+    "y": 18,
+    "w": 16,
     "h": 8
    },
    "datasource": {
@@ -368,64 +444,189 @@
       "type": "prometheus",
       "uid": "numbers"
      },
-     "expr": "label_map(sum(increase(snatcherseal_ktmb_login{namespace=\"$namespace\"}[7d])) by (account, result) > 0, \"result\", \"ok\", \"worked\", \"refused\", \"refused\", \"failed\", \"no answer\", \"lost\", \"SESSION LOST\")",
-     "legendFormat": "account {{account}}: {{result}}",
+     "expr": "sum(increase(snatcherseal_ktmb_login{namespace=\"$namespace\", result=\"ok\"}[7d])) by (account) > 0",
+     "legendFormat": "worked",
      "instant": true,
-     "range": false
+     "range": false,
+     "format": "table"
+    },
+    {
+     "refId": "B",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "numbers"
+     },
+     "expr": "sum(increase(snatcherseal_ktmb_login{namespace=\"$namespace\", result=\"refused\"}[7d])) by (account) > 0",
+     "legendFormat": "refused",
+     "instant": true,
+     "range": false,
+     "format": "table"
+    },
+    {
+     "refId": "C",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "numbers"
+     },
+     "expr": "sum(increase(snatcherseal_ktmb_login{namespace=\"$namespace\", result=\"failed\"}[7d])) by (account) > 0",
+     "legendFormat": "no answer",
+     "instant": true,
+     "range": false,
+     "format": "table"
+    },
+    {
+     "refId": "D",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "numbers"
+     },
+     "expr": "sum(increase(snatcherseal_ktmb_login{namespace=\"$namespace\", result=\"lost\"}[7d])) by (account) > 0",
+     "legendFormat": "SESSION LOST",
+     "instant": true,
+     "range": false,
+     "format": "table"
     }
    ],
    "fieldConfig": {
     "defaults": {
-     "unit": "suffix: times",
+     "unit": "string",
      "noValue": "no number yet",
-     "color": {
-      "mode": "fixed",
-      "fixedColor": "blue"
-     },
-     "thresholds": {
-      "mode": "absolute",
-      "steps": [
+     "custom": {
+      "align": "left",
+      "filterable": false
+     }
+    },
+    "overrides": [
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "Value #A"
+      },
+      "properties": [
        {
-        "color": "text",
-        "value": null
+        "id": "displayName",
+        "value": "worked"
+       },
+       {
+        "id": "unit",
+        "value": "suffix: times"
+       },
+       {
+        "id": "noValue",
+        "value": "none"
+       },
+       {
+        "id": "decimals",
+        "value": 0
        }
       ]
      },
-     "min": 0,
-     "mappings": [
-      {
-       "type": "value",
-       "options": {
-        "1": {
-         "text": "1 time"
-        }
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "Value #B"
+      },
+      "properties": [
+       {
+        "id": "displayName",
+        "value": "refused"
+       },
+       {
+        "id": "unit",
+        "value": "suffix: times"
+       },
+       {
+        "id": "noValue",
+        "value": "none"
+       },
+       {
+        "id": "decimals",
+        "value": 0
        }
-      }
-     ]
-    },
-    "overrides": []
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "Value #C"
+      },
+      "properties": [
+       {
+        "id": "displayName",
+        "value": "no answer"
+       },
+       {
+        "id": "unit",
+        "value": "suffix: times"
+       },
+       {
+        "id": "noValue",
+        "value": "none"
+       },
+       {
+        "id": "decimals",
+        "value": 0
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "Value #D"
+      },
+      "properties": [
+       {
+        "id": "displayName",
+        "value": "SESSION LOST"
+       },
+       {
+        "id": "unit",
+        "value": "suffix: times"
+       },
+       {
+        "id": "noValue",
+        "value": "none"
+       },
+       {
+        "id": "decimals",
+        "value": 0
+       }
+      ]
+     }
+    ]
    },
    "options": {
-    "text": {
-     "titleSize": 13,
-     "valueSize": 14
+    "showHeader": true,
+    "cellHeight": "sm",
+    "sortBy": [
+     {
+      "displayName": "account",
+      "desc": false
+     }
+    ]
+   },
+   "transformations": [
+    {
+     "id": "merge",
+     "options": {}
     },
-    "orientation": "horizontal",
-    "sizing": "manual",
-    "displayMode": "basic",
-    "showUnfilled": false,
-    "valueMode": "text",
-    "namePlacement": "left",
-    "minVizHeight": 14,
-    "maxVizHeight": 24,
-    "reduceOptions": {
-     "calcs": [
-      "lastNotNull"
-     ],
-     "fields": "",
-     "values": false
+    {
+     "id": "organize",
+     "options": {
+      "excludeByName": {
+       "Time": true
+      },
+      "indexByName": {
+       "account": 0,
+       "Value #A": 1,
+       "Value #B": 2,
+       "Value #C": 3,
+       "Value #D": 4
+      },
+      "renameByName": {}
+     }
     }
-   }
+   ]
   },
   {
    "id": 5,
@@ -433,10 +634,10 @@
    "title": "KTMB refused to pay",
    "description": "How often the wallet was empty in the last 7 days. The sure sign, unlike the number above.",
    "gridPos": {
-    "x": 0,
+    "x": 16,
     "y": 18,
-    "w": 24,
-    "h": 4
+    "w": 8,
+    "h": 8
    },
    "datasource": {
     "type": "prometheus",
@@ -515,7 +716,7 @@
    "description": "The newest lines first.",
    "gridPos": {
     "x": 0,
-    "y": 22,
+    "y": 26,
     "w": 24,
     "h": 10
    },

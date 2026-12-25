@@ -39,6 +39,7 @@ interface Panel {
   datasource?: typeof NUMBERS;
 }
 interface Options {
+  colours?: typeof ACCOUNTS;
   w?: number;
   h?: number;
   /** red from this value on. Only for things that need a person */
@@ -52,6 +53,8 @@ interface Options {
 }
 const renamed = (names: Record<string, string> = {}) =>
   Object.entries(names).map(([id, value]) => ({ matcher: { id: 'byName', options: id }, properties: [{ id: 'displayName', value }] }));
+/** our accounts at KTMB: five colours that also a colour-blind person tells apart, on white and on black; no plain red */
+const ACCOUNTS = ['#257de0', '#e76624', '#00a888', '#b87a00', '#e24d8b'].map((fixedColor, i) => ({ matcher: { id: 'byName', options: `account ${i + 1}` }, properties: [{ id: 'color', value: { mode: 'fixed', fixedColor } }] }));
 const steps = (redFrom?: number) => ({
   mode: 'absolute',
   steps: [{ color: 'text', value: null }, ...(redFrom === undefined ? [] : [{ color: 'red', value: redFrom }])],
@@ -82,7 +85,7 @@ const lines = (title: string, unit: string, queries: Query[], about: string, o: 
     fieldConfig: {
       // the colour follows the name, so a line keeps its colour when another one comes or goes
       defaults: { color: { mode: 'palette-classic-by-name' }, decimals: o.decimals ?? whole(unit), min: 0, max: o.max, custom: { lineWidth: 2, fillOpacity: 0, showPoints: 'auto', pointSize: 4, spanNulls: 300_000, axisSoftMax: o.softMax ?? 1 } },
-      overrides: renamed(o.names),
+      overrides: [...renamed(o.names), ...(o.colours ?? [])],
     },
     options: { legend: { displayMode: 'list', placement: 'bottom', showLegend: queries.length > 1 || Boolean(queries[0]![1]) }, tooltip: { mode: 'multi', sort: 'desc' } },
   },
@@ -96,10 +99,10 @@ const bars = (title: string, unit: string, queries: Query[], about: string, o: O
 });
 interface Column { title: string; unit: string; query: string; none: string; decimals?: number; mappings?: unknown[] }
 /** one row for each value of the label `by`, one column for each question */
-const table = (title: string, by: string, columns: Column[], about: string, h: number): Panel => {
+const table = (title: string, by: string, columns: Column[], about: string, h: number, w = 24): Panel => {
   const field = (k: number) => `Value #${String.fromCharCode(65 + k)}`;
   return {
-    type: 'table', title, unit: columns[0]!.unit, about, w: 24, h, instant: true, queries: columns.map((c) => [c.query, c.title]),
+    type: 'table', title, unit: 'string', about, w, h, instant: true, queries: columns.map((c) => [c.query, c.title]),
     more: {
       fieldConfig: {
         defaults: { custom: { align: 'left', filterable: false } },
@@ -234,9 +237,9 @@ export const DASHBOARDS: Record<string, { title: string; about: string; panels: 
         { title: 'limit', unit: 'prefix:RM ', none: 'no alarm: it only logs in', mappings: [{ type: 'value', options: { 0: { text: 'no alarm: off, or no limit set' } } }], query: `max(${lately('ktmb_wallet_limit_ringgit')}) by (account) and on (account) ((max(${lately('ktmb_wallet_limit_own')}) by (account) > 0) or on (account) (max(${lately('ktmb_wallet_bought_seconds')}) by (account) > time() - 7 * 86400))` },
         { title: 'last payment refused', unit: AGO, none: 'not in 14 days', query: `max(${lately('ktmb_wallet_refused_seconds')}) by (account) * 1000` },
       ], 'One row for each account we have at KTMB, 1 = the main one. Read = how old the money is. Limit = below it the alarm comes. Refused = KTMB did not let us pay, because the wallet was empty.', 8),
-      lines('Wallets', 'prefix:RM ', [[`max(${n('ktmb_wallet_ringgit')}) by (account)`, 'account {{account}}']], 'One line for each account.', { decimals: 2 }),
-      bars('Logins', 'suffix: times', [[`label_map(${grew('ktmb_login', '7d', 'account, result')} > 0, "result", "ok", "worked", "refused", "refused", "failed", "no answer", "lost", "SESSION LOST")`, 'account {{account}}: {{result}}']], 'Last 7 days. "SESSION LOST" = KTMB has a session open that we do not know any more: the next login will be refused.'),
-      stat('KTMB refused to pay', 'suffix: times', grew('ktmb_wallet_low', '7d'), 'How often the wallet was empty in the last 7 days. The sure sign, unlike the number above.', { w: 24, redFrom: 1 }),
+      lines('Wallets', 'prefix:RM ', [[`max(${n('ktmb_wallet_ringgit')}) by (account)`, 'account {{account}}']], 'One line for each account.', { w: 24, decimals: 2, colours: ACCOUNTS }),
+      table('Logins, last 7 days', 'account', ([['worked', 'ok'], ['refused', 'refused'], ['no answer', 'failed'], ['SESSION LOST', 'lost']] as const).map(([title, result]) => ({ title, unit: 'suffix: times', decimals: 0, none: 'none', query: `${grew('ktmb_login', '7d', 'account', `result="${result}"`)} > 0` })), '"SESSION LOST" = KTMB has a session open that we do not know any more: the next login will be refused.', 8, 16),
+      stat('KTMB refused to pay', 'suffix: times', grew('ktmb_wallet_low', '7d'), 'How often the wallet was empty in the last 7 days. The sure sign, unlike the number above.', { w: 8, h: 8, redFrom: 1 }),
       logs('What tin wrote about logins and wallets', '{namespace="$namespace", service="tin"} _msg:~"KTMB (login|refused the login|SESSION LOST|wallet)"', 'The newest lines first.'),
     ],
   },
