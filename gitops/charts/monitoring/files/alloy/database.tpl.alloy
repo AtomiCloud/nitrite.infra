@@ -1,0 +1,73 @@
+{{- $on := include "monitoring.namespaces" . | fromJsonArray }}
+// The numbers from zinc's database: ONE reader per namespace, its queries in files/database/*.yaml (rendered into
+// /etc/alloy/zinc-<namespace>.yaml). Names: the column of a query IS the metric (cut after `snatcherseal_sql_<query>_`).
+// Never a silent 0: a query that fails gives no series and snatcherseal_database_scrape_error = 1; a reader that cannot
+// connect gives snatcherseal_database_up = 0 and no other number. Dashboards show "no data" for both.
+{{- range $ns := $on }}
+{{- if (index $.Values.collect $ns).database }}
+{{- $id := $ns | replace "-" "_" }}
+
+prometheus.exporter.postgres "zinc_{{ $id }}" {
+	data_source_names          = [sys.env("ZINC_DB_{{ upper $id }}")]
+	disable_default_metrics    = true // only our own queries: the default ones read the statistics of every table
+	disable_settings_metrics   = true
+	custom_queries_config_path = "/etc/alloy/zinc-{{ $ns }}.yaml"
+}
+
+prometheus.scrape "zinc_{{ $id }}" {
+	targets         = [{
+		"__address__"      = prometheus.exporter.postgres.zinc_{{ $id }}.targets[0]["__address__"],
+		"__metrics_path__" = prometheus.exporter.postgres.zinc_{{ $id }}.targets[0]["__metrics_path__"],
+		"__scheme__"       = "http",
+		"job"              = "zinc-database",
+		"instance"         = "zinc-maindb",
+		"namespace"        = "{{ $ns }}",
+	}]
+	honor_labels    = true
+	scrape_interval = "1m"
+	scrape_timeout  = "30s"
+	forward_to      = [prometheus.relabel.database.receiver]
+
+	basic_auth { // Alloy's own readers sit behind the login of its page
+		username = "monitoring"
+		password = sys.env("ALLOY_PASSWORD")
+	}
+}
+{{- end }}
+{{- end }}
+
+prometheus.relabel "database" {
+	forward_to = [prometheus.relabel.store.receiver]
+
+	rule {
+		action        = "keep"
+		source_labels = ["__name__"]
+		regex         = "snatcherseal_sql_.+|pg_up|pg_exporter_last_scrape_error|up"
+	}
+
+	rule { // snatcherseal_sql_<query>_<metric> -> snatcherseal_<metric>
+		source_labels = ["__name__"]
+		regex         = "snatcherseal_sql_[a-z]+_(.+)"
+		target_label  = "__name__"
+		replacement   = "snatcherseal_$1"
+	}
+
+	rule {
+		source_labels = ["__name__"]
+		regex         = "pg_up"
+		target_label  = "__name__"
+		replacement   = "snatcherseal_database_up"
+	}
+
+	rule {
+		source_labels = ["__name__"]
+		regex         = "pg_exporter_last_scrape_error"
+		target_label  = "__name__"
+		replacement   = "snatcherseal_database_scrape_error"
+	}
+
+	rule { // the address of the database and its version are not needed
+		action = "labeldrop"
+		regex  = "server"
+	}
+}

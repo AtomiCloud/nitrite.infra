@@ -1634,8 +1634,8 @@ describe.skipIf(!R || !existsSync(join(R ?? '', 'staging')))('rendered: quote se
   test('DB: a strictly read-only role on staging zinc-maindb; the URL uses that role on the -rw Service (one instance)', () => {
     const cluster = docsIn('staging', 'nitrite-staging-data').find((d) => d.kind === 'Cluster' && d.metadata.name === 'zinc-maindb');
     const roles = cluster.spec.managed.roles;
-    expect(roles).toHaveLength(1);
-    const r = roles[0];
+    expect(roles.map((x: any) => x.name)).toEqual(['quote_ro', 'monitoring_ro']); // the second one: the monitoring reader, single columns only (monitoring-database.test.ts)
+    const r = roles.find((x: any) => x.name === 'quote_ro');
     expect({ name: r.name, login: r.login, inRoles: r.inRoles, su: r.superuser, db: r.createdb, cr: r.createrole, rep: r.replication, rls: r.bypassrls, pw: r.passwordSecret })
       .toEqual({ name: 'quote_ro', login: true, inRoles: ['pg_read_all_data'], su: false, db: false, cr: false, rep: false, rls: false, pw: { name: 'quote-maindb-role' } });
     expect(r.connectionLimit).toBe(10); // service pool 4 x 2 (rolling update) + 2 retrain ticks

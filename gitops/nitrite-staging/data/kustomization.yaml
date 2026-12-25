@@ -86,6 +86,23 @@ patches:
               connectionLimit: 10
               inRoles: [pg_read_all_data]
               passwordSecret: { name: quote-maindb-role }
+            # SnatcherSeal monitoring (Alloy's own reader, charts/monitoring). NOT in pg_read_all_data and no role at all: it
+            # reads only the single columns that the monitoring chart's grant Job names. Its password: made in this
+            # namespace by that chart (Secret monitoring-maindb-role). CNPG cannot set role parameters, so the read-only
+            # session and the time limit are in the reader's connection string; the real wall is that it has no right
+            # to write anywhere.
+            - name: monitoring_ro
+              comment: SnatcherSeal monitoring, reads single columns only (staging)
+              ensure: present
+              login: true
+              inherit: false
+              superuser: false
+              createdb: false
+              createrole: false
+              replication: false
+              bypassrls: false
+              connectionLimit: 10
+              passwordSecret: { name: monitoring-maindb-role }
   # Two zinc pods (Npgsql default pool: 100 per pod) and two Logto pods (20 per pool, several pools) can ask for more
   # than Postgres' default 100 connections in total: 200 for both. A change NEEDS A RESTART of each database (CNPG:
   # the second copy first, then a switchover = some seconds of "database down"); say so before the sync. Logto's own pool is also cut

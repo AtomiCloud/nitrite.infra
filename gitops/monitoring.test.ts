@@ -29,7 +29,7 @@ const get = (kind: string, name: string, from = docs) => from.find((d) => d.kind
 
 /** every pod this app starts: { name, spec, annotations } */
 const podsOf = (list: any[]) =>
-  list.flatMap((d) => {
+  list.filter((d) => d.kind !== 'Job').flatMap((d) => { // the grant Job of the database reader is a short hook, not one of the pods: monitoring-database.test.ts
     const t = d.kind === 'Grafana' ? d.spec.deployment.spec.template : d.spec?.template;
     return t?.spec?.containers ? [{ name: d.metadata.name, kind: d.kind, spec: t.spec, meta: t.metadata }] : [];
   });
@@ -207,7 +207,7 @@ describe.skipIf(!on)('rendered', () => {
       { role: 'monitoring-kube-state-metrics', apiGroups: [''], resources: ['pods', 'persistentvolumeclaims'], verbs: ['list', 'watch'] },
       { role: 'monitoring-kube-state-metrics', apiGroups: ['batch'], resources: ['jobs', 'cronjobs'], verbs: ['list', 'watch'] },
       { role: 'monitoring-kube-state-metrics', apiGroups: ['apps'], resources: ['deployments', 'statefulsets'], verbs: ['list', 'watch'] },
-      { role: 'monitoring-eso-reader', apiGroups: [''], resources: ['secrets'], resourceNames: ['nitrite-cache-passwords', 'nitrite-statecache-password'], verbs: ['get'] },
+      { role: 'monitoring-eso-reader', apiGroups: [''], resources: ['secrets'], resourceNames: ['nitrite-cache-passwords', 'nitrite-statecache-password', 'monitoring-maindb-role'], verbs: ['get'] },
       { role: 'monitoring-eso-reader', apiGroups: ['authorization.k8s.io'], resources: ['selfsubjectrulesreviews'], verbs: ['create'] },
     ]);
     // no pod runs with the account that may read those Secrets
@@ -283,7 +283,7 @@ describe.skipIf(!on)('rendered', () => {
       ['monitoring-kube-state-metrics', ['pods', 'persistentvolumeclaims'], undefined],
       ['monitoring-kube-state-metrics', ['jobs', 'cronjobs'], undefined],
       ['monitoring-kube-state-metrics', ['deployments', 'statefulsets'], undefined],
-      ['monitoring-eso-reader', ['secrets'], ['nitrite-cache-passwords', 'nitrite-statecache-password']],
+      ['monitoring-eso-reader', ['secrets'], ['nitrite-cache-passwords', 'nitrite-statecache-password', 'monitoring-maindb-role']],
       ['monitoring-eso-reader', ['selfsubjectrulesreviews'], undefined],
     ]);
     const cfg = get('ConfigMap', 'alloy', both).data['collect.tpl.alloy'];

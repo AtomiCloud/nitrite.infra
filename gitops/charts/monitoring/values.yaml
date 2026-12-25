@@ -8,6 +8,11 @@ collect:
     # Only these services (label durian.cloud/service, else atomi.cloud/service). Databases are always left out:
     # Postgres quotes row values in its error lines.
     logs: [tin, helium, zinc, argon, lithium, quote]
+    # the numbers from zinc's database (database.tpl.alloy), query files of files/database/<group>.yaml
+    database:
+      host: zinc-maindb-rw # the one instance of staging; the service always follows the primary
+      name: nitrite-zinc
+      groups: [bookings, groups, paynow, withdrawals, cards]
     sites:
       website: https://staging.snatcherseal.com/api/health
       api: https://api.staging.snatcherseal.com/health/ready
@@ -18,10 +23,28 @@ collect:
     enabled: false
     # tin and helium only; another service is a decision of its own
     logs: [tin, helium]
+    database:
+      host: zinc-maindb-rw
+      name: nitrite-zinc
+      # no `cards`: production's zinc 1.97.0 has no card holds (CardHolds, HoldForeignRefunds, CardCharges.HoldId);
+      # add it in the PR that follows zinc's upgrade there
+      groups: [bookings, groups, paynow, withdrawals]
     sites:
       website: https://snatcherseal.com/api/health
       api: https://api.snatcherseal.com/health/ready
       sign-in: https://auth.snatcherseal.com/api/status
+
+# Alloy's own reader of zinc's database: its own user, rights on single COLUMNS only (files/database/grants/*.sql), made by
+# CloudNativePG as a managed role (gitops/nitrite-staging/data/kustomization.yaml; for production: gitops/nitrite/data/
+# monitoring-role.patch.yaml, NOT wired in while `collect.nitrite.enabled` is false). The password is made once inside the
+# cluster of each namespace (never in git).
+database:
+  role: monitoring_ro
+  secret: monitoring-maindb-role
+  connectionLimit: 10
+  # in the connection string of the reader: read-only sessions, and no query may run longer than this
+  statementTimeoutMs: 3000
+  grantImage: ghcr.io/cloudnative-pg/postgresql:17.11-minimal-trixie@sha256:eb06deb9dab3706c9dc8dce4b24677f0b55a8887918cd26d2a3cc59b2c12c3ee # psql only; same major as zinc-maindb
 
 # The spot pool of gitops/platform/nodes/spot.yaml, by name: production's servers and the pinned ones are out.
 nodeSelector:

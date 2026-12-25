@@ -1,0 +1,107 @@
+snatcherseal_sql_bookings:
+  query: |
+    SELECT s.name AS status, COALESCE(b.n, 0)::float8 AS bookings
+    FROM (VALUES (0,'pending'),(1,'buying'),(2,'completed'),(3,'cancelled'),(4,'refunded'),(5,'terminated'),
+      (6,'recovering'),(7,'duplicate'),(8,'manual_intervention'),(9,'awaiting_payment'),(10,'payment_needed'),(11,'payment_expired')) s(id,name)
+    LEFT JOIN (SELECT "Status", count(*) n FROM "Bookings" GROUP BY 1) b ON b."Status" = s.id
+  metrics:
+    - status: { usage: LABEL, description: "One of the 12 booking statuses" }
+    - bookings: { usage: GAUGE, description: "Bookings now in that status" }
+
+snatcherseal_sql_live:
+  query: |
+    SELECT COALESCE(EXTRACT(EPOCH FROM now() - min("CreatedAt") FILTER (WHERE "Status" = 0)), 0)::float8 AS queue_oldest_seconds,
+      count(*) FILTER (WHERE "Status" = 1 AND ("LastBuyingAt" IS NULL OR "LastBuyingAt" < now() - interval '10 minutes'))::float8 AS bookings_buying_stuck,
+      COALESCE(EXTRACT(EPOCH FROM now() - min(COALESCE("LastBuyingAt","CreatedAt")) FILTER (WHERE "Status" = 1)), 0)::float8 AS bookings_buying_oldest_seconds
+    FROM "Bookings" WHERE "Status" IN (0,1)
+  metrics:
+    - queue_oldest_seconds: { usage: GAUGE, description: "Age of the oldest waiting booking; 0 = nobody waits" }
+    - bookings_buying_stuck: { usage: GAUGE, description: "Bookings in Buying for more than 10 minutes" }
+    - bookings_buying_oldest_seconds: { usage: GAUGE, description: "Age of the oldest booking in Buying; 0 = none" }
+
+snatcherseal_sql_boosted:
+  query: |
+    SELECT 'waiting' AS state, count(*)::float8 AS bookings_boosted FROM "Bookings" WHERE "Status" = 0 AND "Priority"
+    UNION ALL SELECT 'ever', count(*)::float8 FROM "Bookings" WHERE "Priority"
+  metrics:
+    - state: { usage: LABEL, description: "waiting = boosted and in the queue now; ever = ever boosted" }
+    - bookings_boosted: { usage: GAUGE, description: "Boosted bookings" }
+
+snatcherseal_sql_tickets:
+  query: |
+    SELECT count(*) FILTER (WHERE "TicketCompletedAt" IS NOT NULL OR "Status" IN (2,5,10,11))::float8 AS tickets_bought_total FROM "Bookings"
+  metrics:
+    - tickets_bought_total: { usage: GAUGE, description: "Tickets ever delivered, also when given back later (same rule as the success rate). Can fall a little (a hard delete): use delta_prometheus(), not increase()" }
+
+# the 7 full travel days before today (Singapore); the same rule for the success rate and together_groups
+snatcherseal_sql_success:
+  query: |
+    SELECT count(*)::float8 AS success_counted,
+      count(*) FILTER (WHERE b."TicketCompletedAt" IS NOT NULL OR b."Status" IN (2,5,10,11))::float8 AS success_bought
+    FROM "Bookings" b
+    WHERE b."Date" >= (now() AT TIME ZONE 'Asia/Singapore')::date - 7
+      AND b."Date" <  (now() AT TIME ZONE 'Asia/Singapore')::date
+      AND b."Status" NOT IN (7, 9)
+      AND NOT (b."Status" = 3 AND b."CancelSource" = 1 AND b."TicketCompletedAt" IS NULL)
+      AND NOT EXISTS (SELECT 1 FROM "PayNowOrders" o WHERE o."Id" = b."SubmissionId" AND o."Status" IN (2,3,4))
+      AND NOT EXISTS (SELECT 1 FROM "GuaranteedGroups" g WHERE g."Id" = b."SubmissionId"
+        AND (g."DecisionReason" = 'hold_refused' OR (g."DecisionReason" = 'hold_unpaid' AND b."BookingNo" IS NULL)))
+  metrics:
+    - success_counted: { usage: GAUGE, description: "Bookings that really had their chance (travel date in the last 7 full days)" }
+    - success_bought: { usage: GAUGE, description: "Of those, the ones that got a ticket (also when given back later)" }
+
+snatcherseal_sql_queue:
+  query: |
+    SELECT "Date"::text AS date, CASE "Direction" WHEN 0 THEN 'JToW' ELSE 'WToJ' END AS direction, count(*)::float8 AS queue_bookings
+    FROM "Bookings" WHERE "Status" = 0
+      AND "Date" BETWEEN (now() AT TIME ZONE 'Asia/Singapore')::date AND (now() AT TIME ZONE 'Asia/Singapore')::date + 14
+    GROUP BY 1, 2
+  metrics:
+    - date: { usage: LABEL, description: "Travel date" }
+    - direction: { usage: LABEL, description: "JToW or WToJ" }
+    - queue_bookings: { usage: GAUGE, description: "Waiting bookings; only dates and directions that have some" }
+
+# groups that ride together WITHOUT a guarantee (a guaranteed group's id is its bookings' SubmissionId); a party that
+# is down to one booking after the left-out ones is no group
+snatcherseal_sql_together:
+  query: |
+    WITH base AS (
+      SELECT b."PartyId", (b."TicketCompletedAt" IS NOT NULL OR b."Status" IN (2,5,10,11)) AS bought
+      FROM "Bookings" b
+      WHERE b."PartyId" IS NOT NULL
+        AND b."Date" >= (now() AT TIME ZONE 'Asia/Singapore')::date - 7
+        AND b."Date" <  (now() AT TIME ZONE 'Asia/Singapore')::date
+        AND b."Status" NOT IN (7, 9)
+        AND NOT (b."Status" = 3 AND b."CancelSource" = 1 AND b."TicketCompletedAt" IS NULL)
+        AND NOT EXISTS (SELECT 1 FROM "PayNowOrders" o WHERE o."Id" = b."SubmissionId" AND o."Status" IN (2,3,4))
+        AND NOT EXISTS (SELECT 1 FROM "GuaranteedGroups" g WHERE g."Id" = b."SubmissionId")
+    ), party AS (
+      SELECT count(*) n, count(*) FILTER (WHERE bought) k FROM base GROUP BY "PartyId" HAVING count(*) >= 2
+    )
+    SELECT r.result, COALESCE(c.n, 0)::float8 AS together_groups
+    FROM (VALUES ('all'),('some'),('none')) r(result)
+    LEFT JOIN (SELECT CASE WHEN k = n THEN 'all' WHEN k = 0 THEN 'none' ELSE 'some' END AS result, count(*) n FROM party GROUP BY 1) c USING (result)
+  metrics:
+    - result: { usage: LABEL, description: "all = everybody got a ticket; some; none" }
+    - together_groups: { usage: GAUGE, description: "Groups without guarantee that rode on the last 7 full travel days" }
+
+snatcherseal_sql_needsbookings:
+  query: |
+    SELECT kind, n::float8 AS needs_person FROM (
+      SELECT 'booking_manual' AS kind, count(*) AS n FROM "Bookings" WHERE "Status" = 8
+      UNION ALL SELECT 'booking_buying_stuck', count(*) FROM "Bookings"
+        WHERE "Status" = 1 AND ("LastBuyingAt" IS NULL OR "LastBuyingAt" < now() - interval '10 minutes')
+      UNION ALL SELECT 'booking_recovering_overdue', count(*) FROM "Bookings"
+        WHERE "Status" = 6 AND "FirstRecoveringAt" < now() - interval '130 minutes'
+      UNION ALL SELECT 'ktmb_payment_unclear', count(*) FROM "Bookings"
+        WHERE "PayStartedAt" < now() - interval '60 minutes' AND "FenceResolvedAt" IS NULL AND "BookingNo" IS NULL
+      UNION ALL SELECT 'ticket_file_missing', count(*) FROM "Bookings"
+        WHERE "Ticket" IS NULL AND "Status" IN (2,10)
+          AND COALESCE("TicketCompletedAt","CompletedAt") < now() - interval '60 minutes'
+          AND "Date" >= (now() AT TIME ZONE 'Asia/Singapore')::date
+      UNION ALL SELECT 'termination_unconfirmed', count(*) FROM "BookingCancellations"
+        WHERE "ConfirmedAt" IS NULL AND "CreatedAt" < now() - interval '60 minutes'
+    ) t
+  metrics:
+    - kind: { usage: LABEL, description: "What waits for a person" }
+    - needs_person: { usage: GAUGE, description: "How many; one row for every kind, 0 when none" }
