@@ -1203,6 +1203,26 @@ describe.skipIf(!R || !existsSync(join(R ?? '', 'staging')))('rendered envs', ()
     expect(names('staging').some((n) => n.includes('buyer'))).toBe(false);
   });
 
+  // tin reads Secret 'tin' as its environment, and that beats every settings file: "payEnabled: false" in the values is worth
+  // nothing without this. A new key here is a new setting that no other check sees: add its name to the list on purpose.
+  test("staging can't pay by its Secret: Pay is off in Secret 'tin' too, only the known keys, no KTMB address", () => {
+    const KNOWN = [
+      'ATOMI_BUYER__CONTACTNUMBER', 'ATOMI_BUYER__PAYENABLED', 'ATOMI_CACHE__LIVE__PASSWORD', 'ATOMI_CACHE__MAIN__PASSWORD', 'ATOMI_CACHE__STATE__PASSWORD',
+      'ATOMI_CACHE__STREAM__PASSWORD', 'ATOMI_ENCRYPTOR__KEY', 'ATOMI_ENRICHER__EMAIL', 'ATOMI_ENRICHER__PASSWORD', 'ATOMI_KTMB__REQUESTSIGNATURE', 'ATOMI_POOL__LOGINS',
+      'NITRITE_AUTH__CLIENT_ID', 'NITRITE_AUTH__CLIENT_SECRET', 'NITRITE_AUTH__RESOURCE', 'NITRITE_AUTH__SCOPES', 'NITRITE_AUTH__TIMEOUT_SECONDS', 'NITRITE_AUTH__TOKEN_ENDPOINT',
+      'ktmbEmail', 'ktmbPassword', 'm2mId', 'm2mSecret',
+    ];
+    const secrets = docsOf(rendered('staging').find(({ app }) => app.endsWith('tin.yaml'))!.text).filter((d) => /Secret$/.test(d.kind));
+    expect(secrets.map((d) => `${d.kind}/${d.metadata.name} -> ${d.spec?.target?.name}`)).toEqual(['ExternalSecret/tin -> tin']);
+    const { data = [], dataFrom, target } = secrets[0].spec;
+    // boolean only, so a failing check never prints what is in there
+    expect({ payIsOff: target.template.data.ATOMI_BUYER__PAYENABLED === 'false' }).toEqual({ payIsOff: true });
+    // each key from one place, so nobody has to know which one wins
+    expect([...Object.keys(target.template.data), ...data.map((d: any) => d.secretKey)].sort()).toEqual([...KNOWN].sort());
+    expect({ dataFrom: !!dataFrom, templateFrom: !!target.template.templateFrom }).toEqual({ dataFrom: false, templateFrom: false });
+    expect({ namesKtmb: /ktmb\.com/i.test(JSON.stringify(secrets)) }).toEqual({ namesKtmb: false });
+  });
+
   // Needs nitrite.zinc main to carry api.configChecksum (zinc chart PR merged first).
   test('zinc api: the pod template carries checksum/config (sha256) in both envs', () => {
     const apiDeploy = (env: 'prod' | 'staging') =>
