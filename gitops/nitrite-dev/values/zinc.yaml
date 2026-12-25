@@ -100,7 +100,7 @@ api:
   appSettings: *appSettings
   image:
     repository: ghcr.io/atomicloud/nitrite.zinc/api
-    tag: 5a9d9a-ets # branch ets of zinc; the daily push sets it
+    tag: 7d324f-ets # branch ets of zinc; the daily push sets it
   configChecksum: { enabled: true }
   securityContext: *securityContext
   podSecurityContext: *podSecurityContext
@@ -131,7 +131,7 @@ migration:
     App: { Landscape: pichu, Mode: Migration }
   image:
     repository: ghcr.io/atomicloud/nitrite.zinc/migrate
-    tag: 5a9d9a-ets # branch ets of zinc; the daily push sets it
+    tag: 7d324f-ets # branch ets of zinc; the daily push sets it
   securityContext:
     <<: *securityContext
     readOnlyRootFilesystem: false
