@@ -318,7 +318,7 @@ describe.if(there)('OFF is green and starts nothing', () => {
   test('while off the zinc and argon env Secrets are not rendered (nothing waits for a Secret only the provisioner makes)', () => {
     if (on) return;
     expect(all().filter((x) => x.d.kind === 'ExternalSecret' && ['zinc', 'argon'].includes(x.d.metadata.name))).toEqual([]);
-    expect(all().filter((x) => x.d.kind === 'ConfigMap' && /^dev-switch-/.test(x.d.metadata.name)).map((x) => x.d.data.state)).toEqual(['off', 'off']);
+    expect(all().filter((x) => x.d.kind === 'ConfigMap' && /^dev-switch-/.test(x.d.metadata.name)).map((x) => x.d.data.state)).toEqual(['off', 'off', 'off']);
   });
   test('the only thing OFF still creates is the database cluster, hibernated, and the Secrets it needs', () => {
     if (on) return;
