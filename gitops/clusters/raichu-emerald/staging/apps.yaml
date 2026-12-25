@@ -258,17 +258,17 @@ metadata:
 spec:
   project: default
   sources:
-    - repoURL: https://github.com/AtomiCloud/nitrite.infra.git
+    - repoURL: git@github.com:AtomiCloud/nitrite.infra.git
       targetRevision: main
       path: gitops/charts/argon
       helm:
         releaseName: silicon
         valueFiles: [$values/gitops/nitrite-staging/values/silicon.yaml] # its OWN values file only
-    - repoURL: https://github.com/AtomiCloud/nitrite.infra.git
+    - repoURL: git@github.com:AtomiCloud/nitrite.infra.git
       targetRevision: main
       ref: values
     # Its sign-in Job (Sync hook, wave -2) and its env Secret (ExternalSecret, wave -1), kept with it.
-    - repoURL: https://github.com/AtomiCloud/nitrite.infra.git
+    - repoURL: git@github.com:AtomiCloud/nitrite.infra.git
       targetRevision: main
       path: gitops/nitrite-staging/lithium/silicon # its sign-in Job (Sync hook, wave -2) + its ExternalSecret (wave -1)
   destination:

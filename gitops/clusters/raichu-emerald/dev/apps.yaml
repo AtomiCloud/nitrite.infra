@@ -161,20 +161,20 @@ metadata:
 spec:
   project: nitrite-dev
   sources:
-    - repoURL: https://github.com/AtomiCloud/nitrite.infra.git
+    - repoURL: git@github.com:AtomiCloud/nitrite.infra.git
       targetRevision: ets
       path: gitops/charts/argon
       helm:
         releaseName: silicon
         valueFiles: [$values/gitops/nitrite-dev/values/silicon.yaml, $values/gitops/nitrite-dev/switch/values.yaml] # its OWN values only (never argon's: no customer key reaches it)
-    - repoURL: https://github.com/AtomiCloud/nitrite.infra.git
+    - repoURL: git@github.com:AtomiCloud/nitrite.infra.git
       targetRevision: ets
       ref: values
-    - repoURL: https://github.com/AtomiCloud/nitrite.infra.git
+    - repoURL: git@github.com:AtomiCloud/nitrite.infra.git
       targetRevision: ets
       path: gitops/nitrite-dev/secrets/silicon
     # its sign-in step (a Sync hook, wave -2, off while dev is OFF): makes the Logto app "nitrite-silicon" in dev's own Logto
-    - repoURL: https://github.com/AtomiCloud/nitrite.infra.git
+    - repoURL: git@github.com:AtomiCloud/nitrite.infra.git
       targetRevision: ets
       path: gitops/nitrite-dev/lithium/silicon
   destination:
