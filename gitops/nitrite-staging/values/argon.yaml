@@ -22,6 +22,8 @@ env:
   KEEP_ALIVE_TIMEOUT: "65000"
   # ETS (KTMB express trains), STAGING ONLY: the ETS pages of the website (prod: unset = no page). Together with zinc's Ets settings.
   ETS_ENABLED: "true"
+  # Old links to staff pages (bookings, users ...) go to the back office of this site; unset = off. Staging only until production has one.
+  BACKOFFICE_SITE_URL: https://backoffice.staging.snatcherseal.com
 # TWO PODS OR MORE (owner 2026-12-24: "topospread for prod SS, at least 2 pods, autoscaling"). STAGING FIRST; prod by its own PR.
 # - CPU only, never memory: the pods always use ~80-110% of the memory they ask for, so a memory target would pin the count at the max.
 # - The HPA owns the count (replicaCount is left out of the Deployment). Start 2, at most 4 (staging spot servers hold 15 pods each).
