@@ -51,8 +51,8 @@ appSettings: &settings
     # Admission also needs the database passport guard turned on by an admin after the PassportKey backfill (runbook).
     MultiSlotEnabled: true
     PartyTogetherEnabled: true
-    # 24 = every train of a day, the same limit for 1 to 6 people. Guarantee and boost stay at 3 times (zinc). Prod stays 3.
-    MaxSlotsPerLine: 24
+    # At most 3 times per booking, the same as prod (owner, 25 Dec 2026).
+    MaxSlotsPerLine: 3
     SlotAwareBuyerConfirmed: true
     # Priority boost on a multi-time booking (one boost covers every chosen time, one fee = the highest). Multi-time
     # boosts count in a separate per-train pool (MultiSlotPriorityCap; unset = the train's single-time cap), so
