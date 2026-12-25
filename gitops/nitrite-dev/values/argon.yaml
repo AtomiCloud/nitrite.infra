@@ -6,7 +6,7 @@ serviceTree:
   module: web
 image:
   repository: ghcr.io/atomicloud/nitrite.argon/nitrite-argon
-  tag: e71473-ets # branch ets of argon (noindex + banner are only in there); the daily push sets it
+  tag: 509726-ets # branch ets of argon (noindex + banner are only in there); the daily push sets it
 envFromSecret: argon
 env:
   GUARANTEE_FAQ_PREVIEW: "false"
