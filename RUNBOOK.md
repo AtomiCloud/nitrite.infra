@@ -844,6 +844,26 @@ Staging's Postgres was one copy without backups; it now has prod's setup (2 copi
 3. After: `scripts/ss kubectl -n nitrite-staging get cluster` (2 ready), run a backup (`cnpg backup zinc-maindb -n nitrite-staging --method plugin --plugin-name barman-cloud.cloudnative-pg.io`) and wait for phase `completed`.
 4. **Practise a restore here, not in prod:** new Cluster from the staging backup (`bootstrap.recovery` + `externalClusters` with the barman plugin, `serverName` = the old cluster name) in a scratch name. It needs `serviceAccountName: zinc-maindb` (or `lithium-maindb`), else it has no right to read the bucket, and NO `isWALArchiver` plugin of its own (it would write into the real archive). Check the data, delete it. `quote-store` stays one copy, no backups.
 
+### silicon (backoffice, STAGING ONLY): pin an image, switch it off
+silicon is the staff site: https://backoffice.staging.snatcherseal.com, one pod, namespace nitrite-staging, Argo app
+`nitrite-staging-silicon`. Files: `gitops/nitrite-staging/values/silicon.yaml`, `gitops/nitrite-staging/secrets/silicon`,
+and its small sign-in step in `gitops/nitrite-staging/lithium/silicon` (a Sync hook of the silicon app, wave -2; staging only; the shared
+provisioner and the sign-in app's render are untouched).
+Its cookie secret is its own (SSM `/nitrite-staging/raichu/silicon/LOGTO_COOKIE_SECRET`), never argon's.
+
+- **Merge it ONLY when both are true:** (1) the certificate for `backoffice.staging.snatcherseal.com` is **ISSUED** (terraform
+  applied, ACM status `ISSUED`): an Ingress host with no certificate stops the shared load balancer from applying changes for ALL
+  sites; (2) `values/silicon.yaml` has a **real image tag**. The tag `unset` cannot be pulled: with a pod the app,
+  `nitrite-staging` and root go red. So `replicaCount` is 0 until a real tag is pinned.
+- **Pin an image** (public image `ghcr.io/atomicloud/nitrite.silicon/nitrite-silicon`): in `gitops/nitrite-staging/values/silicon.yaml`
+  set `image.tag` to the release tag (never `latest`) AND `replicaCount: 1`, open a PR.
+- **Switch it off**: `replicaCount: 0` in the same values file (Ingress, Secret and certificate stay).
+- **Remove it completely, in this order:** (1) set `replicaCount: 0` and delete the Ingress first (remove the app from
+  `gitops/clusters/raichu-emerald/staging/apps.yaml`; its finalizer makes Argo delete its objects, the Ingress included), wait until
+  the Ingress is gone; (2) only then remove the certificate in terraform (a certificate still used by a listener cannot be deleted
+  and a removed one with a live rule breaks the shared load balancer); (3) the Logto app by hand last. Its sign-in step is a Sync
+  hook of the same app (`gitops/nitrite-staging/lithium/silicon`); the sign-in app `nitrite-staging-lithium` is not involved.
+
 ### Quote service (STAGING ONLY): the internal quote service zinc calls
 
 zinc (`Guarantee:Mode`, staging `Shadow`) calls an internal quote service at
