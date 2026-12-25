@@ -35,6 +35,7 @@ export function samples(namespace: string): Sample[] {
   histogram('buy_seconds', 5, [1, 2, 3, 5, 7, 10, 15, 20, 30, 60, 120], 9);
   histogram('seat_age_at_buy_seconds', 5, [0.5, 1, 2, 5, 10, 20, 30, 60, 120, 300], 3);
   for (const [result, n] of [['bought', 4.5], ['sent_back', 0.4], ['duplicate_passenger', 0.1], ['ticket_missing', 0.05], ['failed_before_payment', 0.2], ['payment_unclear', 0.05], ['not_reported', 0.05], ['failed', 0.1]] as const) c('buy_result_total', n, { result });
+  for (const queue of ['terminator', 'recover', 'reserver']) s('other_route_waiting', queue === 'recover' ? 1 : 0, { queue });
   c('ktmb_wallet_low', 0.05, { account: '3' });
   s('ktmb_wallet_refused_seconds', now - 26 * 3600, { account: '3' });
   s('ktmb_wallet_bought_seconds', (h) => now - h * 3600 - 900, { account: '1' });

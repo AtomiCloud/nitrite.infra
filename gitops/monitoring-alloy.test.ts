@@ -113,6 +113,9 @@ const STAGING: Record<string, string[]> = {
   tin: [
     tin('Diff received', { diff: { Direction: 'JToW', Date: '28-12-2026', Time: '05:00', Delta: { Count: 5, Prev: 2, Delta: 3 } } }),
     tin('Diff received', { diff: { Direction: 'JToW', Date: '28-12-2026', Time: '05:00', Delta: { Count: 0, Prev: 5, Delta: -5 } } }),
+    tin('Other route waiting', { queue: 'recover', waiting: 3 }),
+    tin('Other route waiting', { queue: 'recover', waiting: 2 }),
+    tin('Other route waiting', { queue: 'terminator', waiting: 0 }), // 0 is a number, a list without a line is not
     tin('Successfully booked', { ...train, call: 1, sinceSeenMs: 900, sinceRiseMs: 800, reserveMs: 700 }),
     tin('Successfully booked', { ...train, attempt: 0, replica: 1, reserveMs: 650 }), // not started by a free seat
     // one failed try = two lines
@@ -212,6 +215,8 @@ const COUNTED: Record<string, number> = {
   ...Object.fromEntries(
     ['bought', 'sent_back', 'duplicate_passenger', 'ticket_missing', 'failed_before_payment', 'payment_unclear', 'not_reported', 'failed'].map((r) => [`buy_result_total{namespace="nitrite-staging",result="${r}"}`, 1]),
   ),
+  'other_route_waiting{namespace="nitrite-staging",queue="recover"}': 2,
+  'other_route_waiting{namespace="nitrite-staging",queue="terminator"}': 0,
   'ktmb_wallet_low{namespace="nitrite-staging"}': 1,
   'ktmb_wallet_low{account="3",namespace="nitrite-staging"}': 1,
   'ktmb_wallet_refused_seconds{namespace="nitrite-staging"}': 0, // 0 = the time of the test, checked below

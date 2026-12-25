@@ -475,6 +475,35 @@ loki.process "counters" {
 		}
 	}
 
+	// ------------------------------------------------------------ work of a route tin does not know (tin-recoverer)
+	// After every drain (5 min) one line per list, also for 0. A list it cannot read has no line: that is not 0.
+	stage.match {
+		selector = `{service="tin"} |= "\"message\":\"Other route waiting\""`
+
+		stage.label_keep {
+			values = ["namespace"]
+		}
+
+		stage.json {
+			expressions = {queue = "", waiting = ""}
+		}
+
+		stage.labels {
+			values = {queue = ""}
+		}
+
+		stage.metrics {
+			metric.gauge {
+				name              = "other_route_waiting"
+				prefix            = "snatcherseal_"
+				description       = "Messages of a route this tin does not know, set aside for a person, per list"
+				source            = "waiting"
+				action            = "set"
+				max_idle_duration = "15m"
+			}
+		}
+	}
+
 	// ------------------------------------------------------------ messages of Airwallex that failed on our side (zinc-api)
 	stage.match {
 		selector = `{service="zinc"} |~ "POST \\S*/webhook 5[0-9][0-9] [0-9]+ms|Could not record Airwallex refund progress|carries no captured amount; not crediting"`
