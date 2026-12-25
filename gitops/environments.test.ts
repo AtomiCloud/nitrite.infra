@@ -1729,7 +1729,7 @@ describe.skipIf(!R || !existsSync(join(R ?? '', 'staging')))('rendered: quote se
         .flatMap((d) => Object.values(d.data ?? {}).map((v) => (Bun.YAML.parse(String(v)) as any)?.Logs?.Exporter?.Console?.Enabled))
         .filter((v) => v !== undefined);
     const res = (env: 'prod' | 'staging') => api(env).spec.template.spec.containers[0].resources;
-    expect(res('staging')).toEqual({ limits: { cpu: '2', memory: '1Gi' }, requests: { cpu: '200m', memory: '384Mi' } });
+    expect(res('staging')).toEqual({ limits: { cpu: '2', memory: '1Gi' }, requests: { cpu: '200m', memory: '512Mi' } });
     expect(res('prod')).toEqual({ limits: { cpu: '2', memory: '1Gi' }, requests: { cpu: '200m', memory: '384Mi' } });
     expect(consoleExporter('staging').length).toBeGreaterThan(0);
     expect(new Set(consoleExporter('staging'))).toEqual(new Set([false]));

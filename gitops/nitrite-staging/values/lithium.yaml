@@ -27,6 +27,11 @@ ingress:
         - path: /
           pathType: Prefix
 
+# What sign-in really uses (346-370 MiB, measured 2026-12-23; the base asks 256Mi), so it is not the first to go
+# when a server runs out of memory.
+resources:
+  requests: { memory: 384Mi }
+
 # Asks only for what it uses (11-16 MB, measured 2026-12-23); the base asks 256Mi. Its 512Mi limit stays.
 maincache:
   resources:
