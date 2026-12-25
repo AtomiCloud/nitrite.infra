@@ -574,19 +574,13 @@ describe('rollout safety (both envs)', () => {
   });
 });
 
-describe('two pods or more (staging first, owner 2026-12-24)', () => {
+describe('two pods or more (both envs, owner 2026-12-24)', () => {
   const sv = (svc: string) => effective('staging', svc);
   const parts = { argon: sv('argon'), zinc: sv('zinc').api };
   test('zinc and argon: prod is the same as staging', () => {
     for (const [n, p] of [['zinc', effective('prod', 'zinc').api], ['argon', effective('prod', 'argon')]] as const)
       for (const k of ['autoscaling', 'topologySpreadConstraints', 'rollingUpdate', 'resources', 'podDisruptionBudget', 'preStopSleepSeconds', 'terminationGracePeriodSeconds']) expect({ n, k, v: p[k] }).toEqual({ n, k, v: parts[n][k] });
     expect(effective('prod', 'argon').env.KEEP_ALIVE_TIMEOUT).toBe('65000');
-  });
-  test('lithium in prod: one pod, no autoscaling, no spread (prod follows by its own PR)', () => {
-    for (const f of ['lithium']) {
-      const t = read(`gitops/nitrite/values/${f}.yaml`);
-      expect(t).not.toMatch(/topologySpreadConstraints|podDisruptionBudget|enabled: true, minReplicas/);
-    }
   });
   test.each(['argon', 'zinc'] as const)('%s: HPA on CPU only, 2 to 4, hard spread by server, two new pods at once', (n) => {
     const p = parts[n];
@@ -617,8 +611,8 @@ describe('two pods or more (staging first, owner 2026-12-24)', () => {
     const base = Bun.YAML.parse(read('gitops/nitrite/values/zinc.yaml')).api;
     expect(base.terminationGracePeriodSeconds).toBeGreaterThanOrEqual(base.preStopSleepSeconds + 15);
   });
-  test('zinc and argon in prod and the three staging Ingress drop a dead server after ~20 s', () => {
-    for (const v of [effective('prod', 'zinc').api.ingress.annotations, effective('prod', 'argon').ingress.annotations, parts.argon.ingress.annotations, parts.zinc.ingress.annotations, sv('lithium').ingress.annotations]) {
+  test('the three Ingress of both envs drop a dead server after ~20 s', () => {
+    for (const v of BOTH.flatMap((env) => [effective(env, 'argon').ingress.annotations, effective(env, 'zinc').api.ingress.annotations, effective(env, 'lithium').ingress.annotations])) {
       expect(v['alb.ingress.kubernetes.io/healthcheck-interval-seconds']).toBe('10');
       expect(v['alb.ingress.kubernetes.io/healthcheck-timeout-seconds']).toBe('5');
       expect(v['alb.ingress.kubernetes.io/unhealthy-threshold-count']).toBe('2');
@@ -627,17 +621,16 @@ describe('two pods or more (staging first, owner 2026-12-24)', () => {
   test('tin and helium stay at one pod', () => {
     for (const f of ['tin', 'helium']) expect(read(`gitops/nitrite-staging/values/${f}.yaml`)).not.toMatch(/topologySpreadConstraints|minReplicas|autoscaling:\s*\{?\s*enabled: true/);
   });
-  test('lithium (needs chart v1.9.0): HPA 2-3 on CPU only, hard spread, PDB, drain, pool 10', () => {
-    const l = sv('lithium');
+  test.each(BOTH)('lithium in %s (needs chart v1.9.0): HPA 2-3 on CPU only, hard spread, PDB, drain, pool 10', (env) => {
+    const l = effective(env, 'lithium');
     expect(l.autoscaling).toEqual({ enabled: true, minReplicas: 2, maxReplicas: 3, targetCPUUtilizationPercentage: 200 });
     expect(l.topologySpreadConstraints[0]).toEqual({ maxSkew: 1, topologyKey: 'kubernetes.io/hostname', whenUnsatisfiable: 'DoNotSchedule', minDomains: 2, nodeTaintsPolicy: 'Honor', matchLabelKeys: ['pod-template-hash'] });
     expect(l.podDisruptionBudget).toEqual({ enabled: true, maxUnavailable: 1 });
     expect(l.terminationGracePeriodSeconds).toBeGreaterThanOrEqual(l.preStopSleepSeconds + 15);
     expect(l.rollingUpdate).toEqual({ maxSurge: 2, maxUnavailable: 0 });
     expect(l.app.databasePoolSize).toBe(10);
-    const rev = (env: string, f: string) => read(f).match(/path: gitops\/charts\/aldehyde-lithium\/(v[\d.]+)/)?.[1]; // the chart is a copy in this repo: the directory is the version
-    expect(rev('staging', 'gitops/clusters/raichu-emerald/staging/apps.yaml')).toBe('v1.9.0');
-    expect(rev('prod', 'gitops/clusters/raichu-emerald/nitrite.yaml')).toBe('v1.6.0'); // prod follows by its own PR
+    // the chart is a copy in this repo: the directory is the version
+    expect(read(`gitops/clusters/raichu-emerald/${env === 'prod' ? 'nitrite' : 'staging/apps'}.yaml`).match(/path: gitops\/charts\/aldehyde-lithium\/(v[\d.]+)/)?.[1]).toBe('v1.9.0');
   });
   test('zinc (needs a zinc with MaxPoolSize): pool 30 per pod; zinc and Logto each stay under their OWN 200 connections', () => {
     for (const env of BOTH) {
@@ -1087,13 +1080,11 @@ describe.skipIf(!R || !existsSync(join(R ?? '', 'staging')))('rendered envs', ()
     expect({ prod: es('prod').spec.secretStoreRef.name, staging: es('staging').spec.secretStoreRef.name }).toEqual({ prod: 'aws-ssm', staging: 'aws-ssm-staging' });
   });
 
-  // Logto fork image (RUNBOOK "Logto fork image"): both envs run the same commit build (owner prod batch 2026-12-21).
-  test('lithium image: one pinned sha-<commit> per env, with 1.46.0 migrations; staging has the standard loader first', () => {
+  // Logto fork image (RUNBOOK "Logto fork image"): both envs run the same commit build.
+  test('lithium image: the same pinned sha-<commit> in both envs, with 1.46.0 migrations', () => {
     const images = (env: 'prod' | 'staging') => [...new Set(rendered(env).filter((r) => r.app.endsWith('-lithium.yaml'))
       .flatMap((r) => r.text.match(/ghcr\.io\/atomicloud\/aldehyde\.logto:[^\s"']+/g) ?? []))];
-    // prod follows on production day: then both lists are equal again
-    expect(images('staging')).toEqual(['ghcr.io/atomicloud/aldehyde.logto:sha-c20b0043ae280662ff953872c206d732b7c6a558']);
-    expect(images('prod')).toEqual(['ghcr.io/atomicloud/aldehyde.logto:sha-bd9b30560a07688e655648ae7040abf8bfae535d']);
+    for (const env of BOTH) expect({ env, i: images(env) }).toEqual({ env, i: ['ghcr.io/atomicloud/aldehyde.logto:sha-c20b0043ae280662ff953872c206d732b7c6a558'] });
     for (const env of ['prod', 'staging'] as const) {
       const text = rendered(env).filter((r) => r.app.endsWith('-lithium.yaml')).map((r) => r.text).join('\n');
       expect({ env, alt: /db alt deploy 1\.46\.0"/.test(text) }).toEqual({ env, alt: true }); // migrations target upstream 1.46.0
@@ -1239,11 +1230,9 @@ describe.skipIf(!R || !existsSync(join(R ?? '', 'staging')))('rendered envs', ()
       'ExternalSecret/quote-deploy-key',
       'ExternalSecret/quote-maindb-role',
       'ExternalSecret/silicon',
-      'HorizontalPodAutoscaler/lithium', // two pods or more: staging first
       'Ingress/nitrite-silicon',
       'Job/lithium-silicon-app',
       'Job/quote-db-grant',
-      'PodDisruptionBudget/lithium',
       'Service/nitrite-silicon',
       'Service/quote',
     ]);
