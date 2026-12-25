@@ -209,7 +209,7 @@ describe.if(there)('rendered dev', () => {
     const cm = all().find((x) => x.d.kind === 'ConfigMap' && x.d.metadata.name === 'zinc-api-config')!.d;
     const settings = Object.values(cm.data as Record<string, string>).map((v) => Bun.YAML.parse(v) as any).find((s) => s && typeof s === 'object' && s.ErrorPortal)!;
     // Buying (orders for REAL tickets): the decided limits in RM; turning it on is a commit that changes this line too
-    expect(settings.Ets).toEqual({ Enabled: true, Source: 'ktmb', Buying: { Enabled: false, MaxFare: 140, MaxPerDay: 150, MaxTotal: 150 } });
+    expect(settings.Ets).toEqual({ Enabled: true, Source: 'ktmb', Buying: { Enabled: true, MaxFare: 140, MaxPerDay: 150, MaxTotal: 150 } });
     // CONSUMERS = exactly the ExternalSecrets the provisioner's Role (on main) may patch: any other name is a 403 and fails every run
     const role = docsOf(readFileSync(join(root, 'gitops/platform/config/dev.yaml'), 'utf8')).find((d) => d.kind === 'Role' && d.metadata.name === 'lithium-provisioner')!;
     const allowed = role.rules.find((r: any) => r.resources.includes('externalsecrets')).resourceNames;
