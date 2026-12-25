@@ -541,7 +541,8 @@ describe('two pods or more (staging first, owner 2026-12-24)', () => {
     const p = parts[n];
     expect(p.autoscaling.enabled).toBe(true);
     expect(p.autoscaling.minReplicas).toBeGreaterThanOrEqual(2);
-    expect(p.autoscaling.targetCPUUtilizationPercentage).toBe(80);
+    // of what a pod ASKS for (0.1 and 0.2 CPU), far below its limit (1 and 2 CPU)
+    expect(p.autoscaling.targetCPUUtilizationPercentage).toBe({ argon: 250, zinc: 300 }[n]);
     expect(p.autoscaling.targetMemoryUtilizationPercentage).toBeUndefined(); // memory is always ~80-110% used
     const c = p.topologySpreadConstraints[0];
     expect([c.maxSkew, c.topologyKey, c.whenUnsatisfiable, c.matchLabelKeys]).toEqual([1, 'kubernetes.io/hostname', 'DoNotSchedule', ['pod-template-hash']]);
@@ -577,7 +578,7 @@ describe('two pods or more (staging first, owner 2026-12-24)', () => {
   });
   test('lithium (needs chart v1.9.0): HPA 2-3 on CPU only, hard spread, PDB, drain, pool 10', () => {
     const l = sv('lithium');
-    expect(l.autoscaling).toEqual({ enabled: true, minReplicas: 2, maxReplicas: 3, targetCPUUtilizationPercentage: 80 });
+    expect(l.autoscaling).toEqual({ enabled: true, minReplicas: 2, maxReplicas: 3, targetCPUUtilizationPercentage: 200 });
     expect(l.topologySpreadConstraints[0]).toEqual({ maxSkew: 1, topologyKey: 'kubernetes.io/hostname', whenUnsatisfiable: 'DoNotSchedule', minDomains: 2, nodeTaintsPolicy: 'Honor', matchLabelKeys: ['pod-template-hash'] });
     expect(l.podDisruptionBudget).toEqual({ enabled: true, maxUnavailable: 1 });
     expect(l.terminationGracePeriodSeconds).toBeGreaterThanOrEqual(l.preStopSleepSeconds + 15);

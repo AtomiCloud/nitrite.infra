@@ -25,8 +25,11 @@ env:
 # - The HPA owns the count (replicaCount is left out of the Deployment). Start 2, at most 4 (staging spot servers hold 15 pods each).
 # - Never two pods on one server (maxSkew 1 by hostname, hard); matchLabelKeys counts the pods of a new rollout apart from the old ones.
 # - A rollout starts two new pods at once (else a "stop sales" restart takes twice as long) and never takes a ready one away.
+# - One more pod at 250% of what it asks for = 0.25 CPU (its limit is 1). It asks for little (0.1) so that it fits on small
+#   servers; at 80% (0.08 CPU) its own warm-up plus about 2 page views a second made 4 pods (measured 2026-12-24). Not
+#   higher: on a full 2-CPU server a pod may get only ~0.35-0.5 CPU and would never reach the mark.
 # - Drain: 15 s sleep before SIGTERM so the ALB drops the pod first; grace 45 = 15 + Next's own stop + margin.
-autoscaling: { enabled: true, minReplicas: 2, maxReplicas: 4, targetCPUUtilizationPercentage: 80 }
+autoscaling: { enabled: true, minReplicas: 2, maxReplicas: 4, targetCPUUtilizationPercentage: 250 }
 # nodeTaintsPolicy Honor: servers our pods may not use (tainted) are IGNORED; minDomains 2: two pods stay on two servers. With 3 usable servers a 4th pod may share one.
 topologySpreadConstraints:
   - { maxSkew: 1, topologyKey: kubernetes.io/hostname, whenUnsatisfiable: DoNotSchedule, minDomains: 2, nodeTaintsPolicy: Honor, matchLabelKeys: [pod-template-hash] }

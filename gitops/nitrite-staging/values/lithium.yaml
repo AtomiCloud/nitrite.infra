@@ -22,8 +22,9 @@ image:
   tag: sha-c20b0043ae280662ff953872c206d732b7c6a558
 # TWO PODS OR MORE (owner 2026-12-24), needs chart v1.9.0. CPU only (Logto uses ~80-110% of its memory request: a memory target
 # would pin it at the max). The HPA owns the count. Two new pods at once, never fewer ready.
+# One more pod at 200% of what it asks for = 0.2 CPU (limit 1), for the same reason as argon.
 # Drain: 15 s sleep, grace 45.
-autoscaling: { enabled: true, minReplicas: 2, maxReplicas: 3, targetCPUUtilizationPercentage: 80 }
+autoscaling: { enabled: true, minReplicas: 2, maxReplicas: 3, targetCPUUtilizationPercentage: 200 }
 rollingUpdate: { maxSurge: 2, maxUnavailable: 0 }
 minReadySeconds: 10
 preStopSleepSeconds: 15
