@@ -13,12 +13,12 @@ const read = (p: string) => readFileSync(p, 'utf8');
 const ingresses = () => readdirSync(DIR).filter((f) => f.endsWith('.yaml') && f !== 'kustomization.yaml').flatMap((f) => docsOf(read(join(DIR, f))));
 
 describe.if(there)('the Ingress of dev (M2)', () => {
-  test('every Ingress of nitrite-dev has only the hosts dev. and auth.dev., class alb, and nothing else in the folder', () => {
+  test('every Ingress of nitrite-dev has only the hosts dev., auth.dev. and backoffice.dev., class alb, and nothing else in the folder', () => {
     const all = ingresses();
-    expect(all.map((d) => d.kind)).toEqual(['Ingress', 'Ingress']);
-    expect(all.map((d) => d.metadata.name).sort()).toEqual(['lithium', 'nitrite-argon']);
+    expect(all.map((d) => d.kind)).toEqual(['Ingress', 'Ingress', 'Ingress']);
+    expect(all.map((d) => d.metadata.name).sort()).toEqual(['lithium', 'nitrite-argon', 'nitrite-silicon']);
     const hosts = all.flatMap((d) => d.spec.rules.map((r: any) => r.host)).sort();
-    expect(hosts).toEqual(['auth.dev.snatcherseal.com', 'dev.snatcherseal.com']);
+    expect(hosts).toEqual(['auth.dev.snatcherseal.com', 'backoffice.dev.snatcherseal.com', 'dev.snatcherseal.com']);
     for (const d of all) {
       expect(d.spec.ingressClassName).toBe('alb');
       expect(d.spec.tls).toBeUndefined(); // the certificate is found by hostname (ACM discovery), no ARN in git
@@ -37,6 +37,8 @@ describe.if(there)('the Ingress of dev (M2)', () => {
     for (const [f, n] of [['nitrite-staging-argon.yaml', 'nitrite-argon'], ['nitrite-staging-lithium.yaml', 'lithium']]) expect(staging(f, n).metadata.annotations['alb.ingress.kubernetes.io/group.order']).toBeUndefined();
     expect(keep(mine['nitrite-argon'].metadata.annotations)).toEqual(keep(staging('nitrite-staging-argon.yaml', 'nitrite-argon').metadata.annotations));
     expect(keep(mine['lithium'].metadata.annotations)).toEqual(keep(staging('nitrite-staging-lithium.yaml', 'lithium').metadata.annotations));
+    // silicon: the same keys as staging's back office Ingress, except the group order (dev 1000, staging 900)
+    if (existsSync(join(r, 'nitrite-staging-silicon.yaml'))) expect(keep(mine['nitrite-silicon'].metadata.annotations)).toEqual(keep(staging('nitrite-staging-silicon.yaml', 'nitrite-silicon').metadata.annotations));
     expect(staging('nitrite-staging-argon.yaml', 'nitrite-argon').spec.rules[0].http.paths[0].backend.service.port).toEqual(mine['nitrite-argon'].spec.rules[0].http.paths[0].backend.service.port);
     expect(staging('nitrite-staging-lithium.yaml', 'lithium').spec.rules[0].http.paths[0].backend.service.port).toEqual(mine['lithium'].spec.rules[0].http.paths[0].backend.service.port);
   });
