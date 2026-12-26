@@ -70,14 +70,19 @@ test('who may order: both lists of zinc are the same, and no id stands in this r
   for (const f of ['gitops/nitrite-staging/values/zinc.yaml', 'gitops/nitrite/values/zinc.yaml']) expect(read(f)).not.toMatch(/OtherTrainAccounts|UserIds/i);
 });
 
-const maySell = (s: any, pods: any) => s.Booking?.OtherTrainTypes !== true || (s.Ets?.Enabled === true && s.Ets?.Buying?.Enabled === true && pods.enabled === true);
-test('zinc sells other trains only while they can be bought: buying on and the pods enabled; production never', () => {
+// The first zinc that may sell them: its SECOND release with the booking engine. Not released yet: no number = nothing may be sold = red on purpose.
+const ENGINE_ZINC = '';
+const newEnough = (tag: string, least: string) => least !== '' && Bun.semver.order(tag.split('@')[0]!, least) >= 0; // a tag may carry its digest
+const maySell = (s: any, pods: any, tag: string, least: string) => s.Booking?.OtherTrainTypes !== true || (newEnough(tag, least) && s.Ets?.Enabled === true && s.Ets?.Buying?.Enabled === true && pods.enabled === true);
+test('zinc sells other trains only while they can be bought: a zinc with the engine, buying on, the pods enabled; production never', () => {
   const v = yaml('gitops/nitrite-staging/values/zinc.yaml');
-  for (const s of [v.appSettings, v.api.appSettings, v.migration.appSettings]) expect(maySell(s, values)).toBe(true);
+  for (const s of [v.appSettings, v.api.appSettings, v.migration.appSettings]) for (const tag of [v.api.image.tag, v.migration.image.tag]) expect(maySell(s, values, tag, ENGINE_ZINC)).toBe(true);
   expect(read('gitops/nitrite/values/zinc.yaml') + read('gitops/nitrite/secrets/zinc/externalsecret.yaml')).not.toMatch(/OtherTrain(Types|Accounts)/i);
   const s = (sell: boolean, buy: boolean) => ({ Booking: { OtherTrainTypes: sell }, Ets: { Enabled: true, Buying: { Enabled: buy } } });
-  expect([maySell(s(true, true), { enabled: true }), maySell(s(false, false), { enabled: false })]).toEqual([true, true]);
-  expect([maySell(s(true, false), { enabled: true }), maySell(s(true, true), { enabled: false })]).toEqual([false, false]);
+  const [y, n] = [{ enabled: true }, { enabled: false }];
+  expect([maySell(s(true, true), y, '1.9.0@sha256:0', '1.9.0'), maySell(s(false, false), n, '1.8.0', '1.9.0')]).toEqual([true, true]);
+  expect([maySell(s(true, false), y, '1.9.0', '1.9.0'), maySell(s(true, true), n, '1.9.0', '1.9.0')]).toEqual([false, false]);
+  expect([maySell(s(true, true), y, '1.8.9', '1.9.0'), maySell(s(true, true), y, '1.9.0', '')]).toEqual([false, false]);
 });
 
 test('Secret: a key of its own, made-up login, nothing of the Shuttle but a number made from its key', () => {

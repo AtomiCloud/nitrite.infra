@@ -42,7 +42,7 @@ appSettings: &settings
   # Payment:Card:BookingsEnabled (true above), else the cart answers 404 and argon hides it.
   Booking:
     # Ceilings of the four limits for buying a train other than the Shuttle, RM: a ticket, a day, 7 days, in all. Higher only with the play KTMB.
-    # Always all four: one that is left out counts as 200 / 300 / 500 / 500 in the code. gitops/ets-limits.test.ts keeps them.
+    # Always all four: one that is left out counts as 140 / 150 / 150 / 150 in a zinc with the booking engine. gitops/ets-limits.test.ts keeps them.
     TrainBuying: { CeilingTicket: 200, CeilingDay: 300, CeilingWeek: 500, CeilingTotal: 500 }
     # ON = zinc sells other trains than the Shuttle through the cart (which ones: the staff page). The last of zinc's settings, only
     # when the pods of values/ets.yaml run and every zinc pod has the booking engine: after the first such order zinc must not go back
