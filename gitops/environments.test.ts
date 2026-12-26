@@ -40,6 +40,19 @@ const effective = (env: 'prod' | 'staging', svc: string): any => {
 };
 const BOTH = ['prod', 'staging'] as const;
 
+// PayNow rule: stop SELLING with BookingsEnabled=false in the zinc ExternalSecret (or the staff stop button); Payment:PayNow:Enabled stays true once PayNow was sold,
+// because false stops ALL of PayNow: no new refunds are sent and paid orders are no longer checked. The value zinc really gets is the Secret's env var,
+// else the values file, else zinc's default (false). A line deleted or set to false anywhere that decides = red.
+test('PayNow: Enabled is true in prod and in staging (the value zinc really gets)', () => {
+  const data = { ...find('gitops/nitrite/secrets/zinc/externalsecret.yaml', 'ExternalSecret', 'zinc').spec.target.template.data } as Record<string, unknown>;
+  const k = Bun.YAML.parse(read('gitops/nitrite-staging/secrets/zinc/kustomization.yaml')) as any;
+  const ops = Bun.YAML.parse(k.patches.find((x: any) => x.target.name === 'zinc' && x.target.kind === 'ExternalSecret').patch) as { op: string; path: string; value: any }[];
+  const stagingData = { ...data };
+  for (const o of ops) if (o.path.startsWith('/spec/target/template/data/')) stagingData[o.path.split('/').pop()!] = o.value;
+  for (const [env, d] of [['prod', data], ['staging', stagingData]] as const)
+    expect([env, String(d['ATOMI_Payment__PayNow__Enabled'] ?? effective(env, 'zinc').appSettings?.Payment?.PayNow?.Enabled ?? false)]).toEqual([env, 'true']);
+});
+
 test('guarantee: FAQ preview and paid sales are on in staging only', () => {
   const prod = Bun.YAML.parse(read('gitops/nitrite/values/argon.yaml')) as any;
   const staging = Bun.YAML.parse(read('gitops/nitrite-staging/values/argon.yaml')) as any;

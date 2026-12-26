@@ -88,14 +88,16 @@ describe('the Argo CD project', () => {
     for (const a of apps) for (const s of a.spec.sources ?? [a.spec.source]) if (s.repoURL === THIS && s.path) expect(s.path).not.toBe('gitops/clusters/raichu-emerald/dev'); // the branch cannot rewrite its own children
   });
 
-  test('every dev Application is in the project, in nitrite-dev, and follows the branch ets (and only dev does)', () => {
+  test('every dev Application is in the project, in nitrite-dev, and follows the branch ets (and only dev does); zinc stands on ONE commit while dev is closed', () => {
     expect(apps.map((a) => a.metadata.name).sort()).toEqual(['nitrite-dev-argon', 'nitrite-dev-data', 'nitrite-dev-lithium', 'nitrite-dev-silicon', 'nitrite-dev-zinc']);
     for (const a of apps) {
       expect(a.spec.project).toBe('nitrite-dev');
       expect(a.spec.destination).toEqual({ server: 'https://kubernetes.default.svc', namespace: 'nitrite-dev' });
       expect(a.metadata.labels['durian.cloud/environment']).toBe('dev');
       for (const s of a.spec.sources ?? [a.spec.source]) {
-        if (s.repoURL === THIS || s.repoURL.endsWith('nitrite.zinc.git')) expect({ app: a.metadata.name, rev: s.targetRevision }).toEqual({ app: a.metadata.name, rev: DEV_BRANCH });
+        if (s.repoURL === THIS) expect({ app: a.metadata.name, rev: s.targetRevision }).toEqual({ app: a.metadata.name, rev: DEV_BRANCH });
+        // a full sha, never the branch: a push to it would start zinc's migration against a database that is off
+        if (s.repoURL.endsWith('nitrite.zinc.git')) expect(s.targetRevision).toMatch(/^[0-9a-f]{40}$/);
         expect(project.spec.sourceRepos).toContain(s.repoURL);
       }
     }
