@@ -118,7 +118,7 @@ api:
   configChecksum:
     enabled: true
   image:
-    tag: 1.134.0@sha256:909bc302143b667c5239af409baabdf7d8de1e88b05971fc4c9ec4585b9c6837 # image-tag:zinc (scripts/set-image-tags --env staging)
+    tag: 1.135.0@sha256:0aa78cde76382ab5163db907995201c79115980a5281b6313fc0dc97a1f2c216 # image-tag:zinc (scripts/set-image-tags --env staging)
   # Two pods, autoscaling, health checks, memory: from the base since the prod day (2026-12-25).
   ingress:
     hosts:
@@ -130,4 +130,4 @@ api:
 migration:
   appSettings: *settings
   image:
-    tag: 1.134.0@sha256:902b77f90838f9a2514b12fd57b79d765d7eeb44009b859453d30d8405b98984 # image-tag:zinc (scripts/set-image-tags --env staging)
+    tag: 1.135.0@sha256:2001cb7b51daa8a91148641f4dfaa4f48143efa8f3b1a275e637106e1d1dc9d9 # image-tag:zinc (scripts/set-image-tags --env staging)
