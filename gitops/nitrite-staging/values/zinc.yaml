@@ -40,6 +40,9 @@ appSettings: &settings
   # The cart (several trips, ONE checkout) ON in staging only; prod renders nothing here (zinc default: off). zinc also needs
   # Payment:Card:BookingsEnabled (true above), else the cart answers 404 and argon hides it.
   Booking:
+    # Ceilings of the four limits for buying a train other than the Shuttle, RM: a ticket, a day, 7 days, in all. Higher only with the play KTMB.
+    # Always all four: one that is left out counts as 200 / 300 / 500 / 500 in the code. gitops/ets-limits.test.ts keeps them.
+    TrainBuying: { CeilingTicket: 140, CeilingDay: 150, CeilingWeek: 150, CeilingTotal: 150 }
     MultiTripSubmitEnabled: true
     MaxLinesPerSubmit: 10
     # Multi-slot booking (several acceptable times on one trip; docs/plans/multi-slot-booking.md in nitrite.zinc)
