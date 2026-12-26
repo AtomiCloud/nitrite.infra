@@ -87,19 +87,22 @@ test('zinc sells other trains only while they can be bought: a zinc with the eng
 
 // read as the website reads it (parseFlag in nitrite.argon)
 const flag = (v: unknown) => ['1', 'true', 'yes', 'on'].includes(String(v ?? '').trim().toLowerCase());
-const websiteMay = (env: any, tag: string, pods: any, sells = true) => !flag(env.ETS_ENGINE) || (pods.enabled === true && sells && flag(env.ETS_ENABLED) && Bun.semver.order(tag.slice(1), '1.83.0') >= 0);
+// The first website whose train list shows the price in S$. Not released yet: no number = red on purpose.
+const LIST_WEBSITE = '';
+const websiteMay = (env: any, tag: string, pods: any, sells = true, least = '1.90.0') => !flag(env.ETS_ENGINE) || (pods.enabled === true && sells && flag(env.ETS_ENABLED) && newEnough(tag.slice(1), least));
 test('the website sends orders to these pods only while they are on; production never', () => {
   const [stg, prod] = ['gitops/nitrite-staging/values/argon.yaml', 'gitops/nitrite/values/argon.yaml'].map(yaml);
-  expect(websiteMay(stg.env, stg.image.tag, values, yaml('gitops/nitrite-staging/values/zinc.yaml').appSettings.Booking.OtherTrainTypes === true)).toBe(true);
+  expect(websiteMay(stg.env, stg.image.tag, values, yaml('gitops/nitrite-staging/values/zinc.yaml').appSettings.Booking.OtherTrainTypes === true, LIST_WEBSITE)).toBe(true);
   expect(prod.env.ETS_ENGINE).toBeUndefined(); // staging builds on this file
   const on = { ETS_ENABLED: 'true', ETS_ENGINE: 'true' };
-  expect(websiteMay(on, 'v1.83.0', { enabled: true })).toBe(true);
-  expect(websiteMay({ ETS_ENABLED: 'true' }, 'v1.82.0', { enabled: false })).toBe(true);
-  expect(websiteMay(on, 'v1.83.0', { enabled: false })).toBe(false);
-  expect(websiteMay(on, 'v1.82.0', { enabled: true })).toBe(false);
-  expect(websiteMay(on, 'v1.83.0', { enabled: true }, false)).toBe(false); // zinc would refuse every order
-  expect(websiteMay({ ...on, ETS_ENGINE: 'yes' }, 'v1.83.0', { enabled: false })).toBe(false);
-  expect(websiteMay({ ETS_ENGINE: ' TRUE ' }, 'v1.83.0', { enabled: true })).toBe(false); // no ETS pages at all
+  expect(websiteMay(on, 'v1.90.0', { enabled: true })).toBe(true);
+  expect(websiteMay({ ETS_ENABLED: 'true' }, 'v1.89.9', { enabled: false })).toBe(true);
+  expect(websiteMay(on, 'v1.90.0', { enabled: false })).toBe(false);
+  expect(websiteMay(on, 'v1.89.9', { enabled: true })).toBe(false);
+  expect(websiteMay(on, 'v1.90.0', { enabled: true }, false)).toBe(false); // zinc would refuse every order
+  expect(websiteMay({ ...on, ETS_ENGINE: 'yes' }, 'v1.90.0', { enabled: false })).toBe(false);
+  expect(websiteMay({ ETS_ENGINE: ' TRUE ' }, 'v1.90.0', { enabled: true })).toBe(false); // no ETS pages at all
+  expect(websiteMay(on, 'v1.90.0', { enabled: true }, true, '')).toBe(false); // no number yet
 });
 
 test('Secret: a key of its own, made-up login, nothing of the Shuttle but a number made from its key', () => {
