@@ -8,6 +8,12 @@
 # boost, KtmbNotPaid), Notification + Smtp and api.configChecksum settings in the base. They are repeated below
 # (same values, harmless); the "prod stays off" notes below are history. Staging-only: hosts, bucket, issuer, Guarantee.
 appSettings: &settings
+  # Ending trips whose train KTMB does not run, and the mails about it: BOTH OFF (they go on only together, after a real test mail).
+  # Written out to be seen; zinc's own settings say false too. A false here cannot beat a true in the chart (gap G12 in the base file).
+  App:
+    NotRunning:
+      AutoCancel: false
+      Email: false
   Cors:
     - Name: AllowAll
       Origins: [https://staging.snatcherseal.com]
@@ -106,7 +112,7 @@ api:
   configChecksum:
     enabled: true
   image:
-    tag: 1.130.0 # image-tag:zinc (scripts/set-image-tags --env staging)
+    tag: 1.131.0@sha256:6b3fe8d0867973167a5ff39a9484805082953b09db038e89ffe990e3b7a13e2e # image-tag:zinc (scripts/set-image-tags --env staging)
   # Two pods, autoscaling, health checks, memory: from the base since the prod day (2026-12-25).
   ingress:
     hosts:
@@ -118,4 +124,4 @@ api:
 migration:
   appSettings: *settings
   image:
-    tag: 1.130.0 # image-tag:zinc (scripts/set-image-tags --env staging)
+    tag: 1.131.0@sha256:3c0f06c10112fcc025a70e87fa85a085e22f4d8f7408d86a15a57a1d30c670fd # image-tag:zinc (scripts/set-image-tags --env staging)

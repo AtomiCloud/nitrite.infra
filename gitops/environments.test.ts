@@ -143,7 +143,8 @@ describe('Argo apps: staging mirrors prod', () => {
 
 describe('image pins are per env', () => {
   const tagIn = (rel: string, svc: string) =>
-    [...read(rel).matchAll(new RegExp(`^\\s*(?:tag|version): (\\S+) # image-tag:${svc}\\b`, 'gm'))].map((m) => m[1]);
+    // a pin may also name the exact image (tag@sha256:...): the api's and the migration's differ, the version in front is the same
+    [...read(rel).matchAll(new RegExp(`^\\s*(?:tag|version): (\\S+?)(?:@sha256:[0-9a-f]{64})? # image-tag:${svc}\\b`, 'gm'))].map((m) => m[1]);
   for (const [env, dir, apps] of [
     ['prod', 'gitops/nitrite/values', 'gitops/clusters/raichu-emerald/nitrite.yaml'],
     ['staging', 'gitops/nitrite-staging/values', 'gitops/clusters/raichu-emerald/staging/apps.yaml'],
