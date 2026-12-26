@@ -96,9 +96,9 @@ describe('provisioner Job + RBAC', () => {
     expect(job.spec.template.spec.serviceAccountName).toBe('lithium-provisioner');
   });
 
-  test('prod sign-up is open (SIGN_IN_MODE SignInAndRegister, owner decision 2026-12-17)', () => {
-    // staging sets SignInAndRegister too in its overlay; gitops/environments.test.ts checks both rendered envs
-    expect(env.SIGN_IN_MODE).toBe('SignInAndRegister');
+  test('prod sign-up is CLOSED until the real tickets are tested (SIGN_IN_MODE SignIn, 25 Dec 2026)', () => {
+    // staging stays open in its overlay; gitops/environments.test.ts checks both rendered envs
+    expect(env.SIGN_IN_MODE).toBe('SignIn');
   });
 
   test('email: both envs (owner prod batch 2026-12-21): EMAIL=ses + SES env from lithium-email; the base ExternalSecret reads the prod tree', () => {

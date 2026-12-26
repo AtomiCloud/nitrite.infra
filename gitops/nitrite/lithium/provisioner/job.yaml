@@ -47,11 +47,11 @@ spec:
             - { name: LOGTO_ENDPOINT, value: http://lithium.nitrite.svc }
             - { name: API_RESOURCE, value: https://api.snatcherseal.com }
             - { name: SITE_URL, value: https://snatcherseal.com }
-            # THE sign-up switch (PROD). SignInAndRegister = sign-up OPEN (owner
-            # decision 2026-12-17): username + password, new users tick the Terms
-            # (agreeToTermsPolicy ManualRegistrationOnly). SignIn = existing users only.
-            # Staging sets SignInAndRegister too in its overlay (gitops/nitrite-staging/lithium, 2026-12-19).
-            - { name: SIGN_IN_MODE, value: SignInAndRegister }
+            # THE sign-up switch (PROD). CLOSED since 25 Dec 2026, until the real tickets are tested there:
+            # SignIn = existing users only, no new account. SignInAndRegister = sign-up open (as from 2026-12-17:
+            # new users tick the Terms, agreeToTermsPolicy ManualRegistrationOnly). OWNER ONLY.
+            # Staging keeps SignInAndRegister in its overlay (gitops/nitrite-staging/lithium).
+            - { name: SIGN_IN_MODE, value: SignIn }
             - { name: TARGET_SECRET, value: nitrite-logto-apps }
             - { name: CONSUMERS, value: "zinc,argon,tin,helium" }
             # ---- Owner prod batch (2026-12-21): the staging-tested sign-in features, BOTH envs ----

@@ -46,7 +46,7 @@ patches:
                   - { name: LOGTO_ENDPOINT, value: http://lithium.nitrite-staging.svc }
                   - { name: API_RESOURCE, value: https://api.staging.snatcherseal.com }
                   - { name: SITE_URL, value: https://staging.snatcherseal.com }
-                  - { name: SIGN_IN_MODE, value: SignInAndRegister } # staging: sign-up OPEN (2026-12-19), like prod
+                  - { name: SIGN_IN_MODE, value: SignInAndRegister } # staging: sign-up OPEN (2026-12-19); prod is closed since 25 Dec 2026
                   - { name: ZINC_APP, value: "on" } # staging: nitrite-zinc (prod: unset = off)
                   - { name: SIGN_IN_ASSETS, value: light } # staging: light sign-in page (prod: unset = classic)
                   - { name: LOGTO_I18N, value: "on" } # staging: Malay sign-in pages + emails in en/ms-MY/zh-CN, SnatcherSeal email theme (prod: unset = off)

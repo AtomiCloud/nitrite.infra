@@ -1031,7 +1031,7 @@ describe.skipIf(!R || !existsSync(join(R ?? '', 'staging')))('rendered envs', ()
         .find((d: any) => d?.kind === 'Job' && d.metadata.name === 'lithium-provisioner');
       return job.spec.template.spec.containers[0].env.find((e: any) => e.name === name)?.value;
     };
-    expect({ prod: jobEnv('prod', 'SIGN_IN_MODE'), staging: jobEnv('staging', 'SIGN_IN_MODE') }).toEqual({ prod: 'SignInAndRegister', staging: 'SignInAndRegister' });
+    expect({ prod: jobEnv('prod', 'SIGN_IN_MODE'), staging: jobEnv('staging', 'SIGN_IN_MODE') }).toEqual({ prod: 'SignIn', staging: 'SignInAndRegister' });
     for (const env of ['prod', 'staging'] as const) {
       const dep = rendered(env).filter((r) => r.app.endsWith('-argon.yaml')).flatMap((r) => docsOf(r.text))
         .find((d: any) => d?.kind === 'Deployment');
