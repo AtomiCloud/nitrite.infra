@@ -949,6 +949,38 @@ Its cookie secret is its own (SSM `/nitrite-staging/raichu/silicon/LOGTO_COOKIE_
   and a removed one with a live rule breaks the shared load balancer); (3) the Logto app by hand last. Its sign-in step is a Sync
   hook of the same app (`gitops/nitrite-staging/lithium/silicon`); the sign-in app `nitrite-staging-lithium` is not involved.
 
+### ETS and night pods with a play KTMB (STAGING ONLY)
+
+App `nitrite-staging-ets`, one values file: `gitops/nitrite-staging/values/ets.yaml`. Eight pods, one of each, never two: the play
+KTMB, five of tin (counter, enricher, recoverer, returner, buyer), helium's poller and reserver. The chart refuses the real KTMB, any
+account but `play` and any other namespace. Tickets of the play KTMB have numbers that begin with `PLAY`; no money moves there.
+No automated sync. **After the first merge press Sync at once** (0 pods, harmless): the root waits for an app that is `Missing`.
+
+On, in this order:
+
+1. zinc of staging is a release whose refund list knows `trainType` (none up to v1.131.0: an older one ignores the word and gives
+   the Shuttle's list), sells ets and night for the listed test accounts, and its passport guard is on.
+2. One pull request: helium's refund job with the same train types (`refunder.appSettings.zinc.refundTrainTypes: "ets,night"` in
+   `values/helium.yaml`, release v1.31.0 or newer), `ets.tag` 1.87.0 or newer (the play KTMB is in it) and `enabled: true`.
+   `gitops/ets.test.ts` is red when the refund job is missing.
+3. The old small buyer of the REAL KTMB has the same name, and the keys of step 4 are its locks. So first:
+   `scripts/ss kubectl -n nitrite-staging get deploy,configmap,pod -l app=ets-buyer` shows nothing. Else end it (its tool with
+   `MODE=stop`) and wait until its pod is gone. The Sync would fail on it too.
+4. On STATE, before the Sync: `SET ets:buyer:spent 0` (without it the buyer does not pay; an older number is of the old small
+   buyer, whose books are written down), `SET ets:reserver:engine rust` (without it the reserver calls nobody), and
+   `DEL ets:buyer:stop` after a look at why it is there. **Leave `ets:reader:stop` alone**: no pod here reads it, it holds back the
+   fares reader, which calls the REAL KTMB.
+5. Sync `nitrite-staging-ets`. The pods start in order: play KTMB, counter, enricher, then the others, the buyer last.
+
+The buyer stops at its limits, RM 150 a day, a week and in all, also with play money. To go on: `SET ets:buyer:spent 0` (that is
+only the sum in all) and `DEL ets:buyer:day:<day>` for each of the last 7 days, Malaysia's date, as `ets:buyer:day:2027-02-23`.
+Stop everything at once: `SET ets:ktmb:stop <why>` on STATE. The fares reader of the real KTMB obeys the same key: before you delete
+it, read who wrote it and why, for deleting frees that reader too. After a refusal the pods themselves write BOTH `ets:ktmb:stop`
+and `ets:buyer:stop`: read why, then delete both. Then restart the pods to go on. Pods to 0:
+`enabled: false` and Sync; buyer, returner and recoverer may take 11 minutes to end, that is right.
+Rules in `templates/network.yaml` count only while the cluster enforces them (EKS Auto Mode: ConfigMap `amazon-vpc-cni` in
+`kube-system` with `enable-network-policy-controller: "true"`). Without it the programs' own check of the address is the lock.
+
 ### Two reservers: tin-reserver in Go, helium-reserver in Rust
 
 Only one of them calls KTMB. The key `reserver:engine` on STATE says which: no key or `go` = tin-reserver, `rust` =

@@ -1,0 +1,11 @@
+{{- /* Refused here, so that a wrong mix never reaches a pod. Nothing is rendered by this file. */}}
+{{- $e := .Values.ets }}
+{{- $play := printf "http://play-ktmb.%s.svc:8080" .Release.Namespace }}
+{{- if ne .Release.Namespace "nitrite-staging" }}{{ fail "this chart is for nitrite-staging only" }}{{ end }}
+{{- if ne .Values.ktmbUrl $play }}{{ fail (printf "ktmbUrl must be the play KTMB, %s: the real one needs a Secret with a real login, which this chart does not have" $play) }}{{ end }}
+{{- if or (ne (len .Values.accounts) 1) (ne (get (first .Values.accounts | default dict) "loginKey") "play") }}{{ fail "accounts must be the one account of the play KTMB: play" }}{{ end }}
+{{- if not (has $e.trainTypes (list "ets" "night" "ets,night")) }}{{ fail "ets.trainTypes must be ets, night or ets,night" }}{{ end }}
+{{- if ne (toString .Values.line) "ets" }}{{ fail "line must be ets: the reserver reads the same file" }}{{ end }}
+{{- if semverCompare "<1.86.1" (required "ets.tag is required" $e.tag) }}{{ fail "ets.tag: older than 1.86.1, the release of the test of the whole line" }}{{ end }}
+{{- if semverCompare "<1.33.0" (required "ets.pollerTag is required" $e.pollerTag) }}{{ fail "ets.pollerTag: only v1.33.0 and newer know the ETS line" }}{{ end }}
+{{- if and .Values.enabled (semverCompare "<1.87.0" $e.tag) }}{{ fail "enabled needs ets.tag 1.87.0 or newer: the play KTMB is not in an older one" }}{{ end }}

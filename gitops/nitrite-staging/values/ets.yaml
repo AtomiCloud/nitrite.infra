@@ -1,0 +1,23 @@
+# STAGING: the pods of the ETS and night trains, with a PLAY KTMB: search, hold, pay, PDF and cancel without a real account
+# and without a call to the real one. OFF: 0 pods. Both charts of the app read this file (gitops/charts/ets, gitops/charts/reserver).
+#
+# To switch on (RUNBOOK "ETS and night pods"): ets.tag 1.87.0 or newer, the refund job with the same train types, two start
+# values on STATE, enabled: true, Sync by hand. Stop at once: SET ets:ktmb:stop on STATE.
+enabled: false
+ktmbUrl: http://play-ktmb.nitrite-staging.svc:8080
+accounts:
+  - { loginKey: play, number: "1" } # a name, never an address. Never the name of a real account beside a play KTMB
+ets:
+  tag: 1.86.1
+  pollerTag: v1.33.1
+  trainTypes: "ets,night"
+  pay: true # paid at the play KTMB: no money
+# ---- the reserver (gitops/charts/reserver)
+fullname: ets-reserver
+line: ets
+onePod: true
+serviceTree: { module: ets-reserver }
+image:
+  tag: v1.33.1
+several: { stopAfterWin: true, maxPods: 1 }
+encryptor: { secret: ets, key: ATOMI_ETS__KEY } # never the Shuttle's key
