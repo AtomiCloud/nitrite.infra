@@ -24,6 +24,8 @@ locals {
   staging_primary = "${var.staging_hostnames["site"]}.${var.brand_domain}"
   # silicon (staff site), staging: ONE name on its own certificate
   backoffice_staging_fqdn = "${var.backoffice_staging_hostname}.${var.brand_domain}"
+  # silicon (staff site), prod: ONE name on its own certificate
+  backoffice_fqdn = "${var.backoffice_hostname}.${var.brand_domain}"
   # Grafana (monitoring of both environments): ONE name on its own certificate
   grafana_fqdn = "${var.grafana_hostname}.${var.brand_domain}"
 }
@@ -85,6 +87,27 @@ resource "aws_acm_certificate" "backoffice_staging" {
 resource "aws_acm_certificate_validation" "backoffice_staging" {
   certificate_arn         = aws_acm_certificate.backoffice_staging.arn
   validation_record_fqdns = [for r in cloudflare_dns_record.acm_validation_backoffice_staging : r.name]
+
+  timeouts {
+    create = "30m"
+  }
+}
+
+# silicon (backoffice), prod: its OWN certificate, so the brand certificate does not change (the ALB finds it by hostname).
+resource "aws_acm_certificate" "backoffice" {
+  domain_name       = local.backoffice_fqdn
+  validation_method = "DNS"
+
+  tags = { Name = "${local.cluster_name}-backoffice" }
+
+  lifecycle {
+    create_before_destroy = true
+  }
+}
+
+resource "aws_acm_certificate_validation" "backoffice" {
+  certificate_arn         = aws_acm_certificate.backoffice.arn
+  validation_record_fqdns = [for r in cloudflare_dns_record.acm_validation_backoffice : r.name]
 
   timeouts {
     create = "30m"

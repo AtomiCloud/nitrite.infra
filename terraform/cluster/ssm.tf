@@ -66,8 +66,9 @@ locals {
     "staging:zinc/ATOMI_Booking__PassportKeySecret" = { length = 64, derived = ["staging_zinc", "passport_key_secret"] }
     "staging:tin/ATOMI_ENCRYPTOR__KEY"              = { length = 32, derived = ["staging_tin", "encryptor_key"] }
     "staging:argon/LOGTO_COOKIE_SECRET"             = { length = 48, derived = ["staging_argon", "logto_cookie_secret"] }
-    # silicon (the staff site), STAGING ONLY for now: its OWN cookie secret, never argon's (a customer-site cookie must not open the backoffice).
+    # silicon (the staff site): its OWN cookie secret, never argon's (a customer-site cookie must not open the backoffice). Prod's own: below.
     "staging:silicon/LOGTO_COOKIE_SECRET" = { length = 48, derived = ["staging_silicon", "logto_cookie_secret"] }
+    "silicon/LOGTO_COOKIE_SECRET"         = { length = 48, derived = ["silicon", "logto_cookie_secret"] }
     # quote: the internal quote service (gitops/charts/quote). STAGING ONLY for now.
     # QUOTE_TOKEN: the shared X-Quote-Token header. The staging zinc ExternalSecret reads the SAME
     # parameter as Guarantee:QuoteToken, so both sides always hold one value (rotate it once, then

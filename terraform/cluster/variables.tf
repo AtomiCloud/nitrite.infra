@@ -95,6 +95,16 @@ variable "backoffice_staging_hostname" {
   }
 }
 
+variable "backoffice_hostname" {
+  description = "PROD name of silicon (the staff site), relative to brand_domain. On its OWN ACM certificate (acm.tf), so the brand certificate the ALB uses never changes. The DNS record comes from external-dns (its Ingress host)."
+  type        = string
+  default     = "backoffice"
+  validation {
+    condition     = can(regex("^[a-z0-9-]+$", var.backoffice_hostname)) && !contains(concat(values(var.brand_hostnames), values(var.staging_hostnames), ["www", var.grafana_hostname]), var.backoffice_hostname)
+    error_message = "backoffice_hostname must be one plain name that no site uses (never the apex, www, auth, api or grafana)."
+  }
+}
+
 variable "grafana_hostname" {
   description = "Public name of Grafana (monitoring), relative to brand_domain. On its OWN ACM certificate (acm.tf). The DNS record comes from external-dns (its Ingress host)."
   type        = string
