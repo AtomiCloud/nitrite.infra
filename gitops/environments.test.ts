@@ -1063,6 +1063,15 @@ describe.skipIf(!R || !existsSync(join(R ?? '', 'staging')))('rendered envs', ()
     for (const env of ['prod', 'staging'] as const) expect({ env, live: zincFlags(env).allowLive.some(truthy) }).toEqual({ env, live: false });
   });
 
+  test('prod: the limits for buying ETS and night trains are all named, and never above RM 140 / 150 / 150 / 150', () => {
+    const v = Bun.YAML.parse(read('gitops/nitrite/values/zinc.yaml')) as any;
+    const low = { CeilingTicket: 140, CeilingDay: 150, CeilingWeek: 150, CeilingTotal: 150 };
+    // one that is left out counts as 200 / 300 / 500 / 500 in zinc; its own Max* only under the same roof
+    const ok = (t: any) => Object.entries(low).every(([k, most]) => t?.[k] > 0 && t[k] <= most && (t[k.replace('Ceiling', 'Max')] ?? 0) <= most);
+    for (const s of [v.appSettings, v.api.appSettings, v.migration.appSettings]) expect(ok(s.Booking.TrainBuying)).toBe(true);
+    for (const bad of [undefined, {}, { ...low, CeilingWeek: undefined }, { ...low, CeilingDay: 151 }, { ...low, MaxTicket: 141 }]) expect(ok(bad)).toBe(false);
+  });
+
   test('zinc email over SES from noreply@snatcherseal.com: ON in staging, OFF in prod for the production day (the ES env wins)', () => {
     const docs = (env: 'prod' | 'staging') => rendered(env).filter((r) => r.app.endsWith('-zinc.yaml')).flatMap((r) => docsOf(r.text));
     const es = (env: 'prod' | 'staging') => docs(env).find((d: any) => d?.kind === 'ExternalSecret' && d.metadata.name === 'zinc');
@@ -1076,11 +1085,10 @@ describe.skipIf(!R || !existsSync(join(R ?? '', 'staging')))('rendered envs', ()
       // zinc rejects every recipient when AllowAnyRecipient is false (empty allowlists)
       expect({ env, any: es(env).spec.target.template.data.ATOMI_Notification__AllowAnyRecipient }).toEqual({ env, any: 'true' });
     }
-    const st = [...api('staging'), ...api('prod')];
     expect(api('staging').length).toBeGreaterThan(0);
     expect(api('prod').length).toBeGreaterThan(0);
-    for (const s of st) {
-      expect(s.Notification.Enabled).toBe(true);
+    for (const env of ['prod', 'staging'] as const) for (const s of api(env)) {
+      expect({ env, on: s.Notification.Enabled }).toEqual({ env, on: env === 'staging' }); // the file says what the ES says
       expect(s.Notification.AllowAnyRecipient).toBe(true);
       expect(s.Smtp.TRANSACTIONAL.Transport).toBe('Ses');
       // zinc refuses to start SES without a Region; IAM pins the sender address

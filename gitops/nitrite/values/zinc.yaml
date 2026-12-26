@@ -139,6 +139,9 @@ appSettings: &appSettings
   # OFF in both envs, together with tin recoverer.walletCheckEnable. KTMB's wallet number can stay the same after a purchase
   # (values/tin.yaml), so a paid ticket could be bought twice.
   Booking:
+    # Ceilings of the four limits for buying a train other than the Shuttle, RM: a ticket, a day, 7 days, in all. Never higher here.
+    # Always all four: one that is left out counts as 200 / 300 / 500 / 500 in the code. environments.test.ts keeps them. A zinc without that code ignores them.
+    TrainBuying: { CeilingTicket: 140, CeilingDay: 150, CeilingWeek: 150, CeilingTotal: 150 }
     MultiTripSubmitEnabled: true
     MaxLinesPerSubmit: 10
     MultiSlotEnabled: true
@@ -149,12 +152,13 @@ appSettings: &appSettings
     MaxOpenMultiSlotBookings: 3
     KtmbNotPaidEnabled: false
   # ---- email ----
-  # Customer email (receipts, refunds, card notices) ON in both envs since the owner prod batch (2026-12-21), over
+  # Customer email (receipts, refunds, card notices). OFF in production since 25 Dec 2026, until the owner turns it on: here and
+  # in the ExternalSecret, which wins. Staging has its own `true`. Over
   # AWS SES (production access granted): Pod Identity role zinc_api may only ses:SendEmail From
   # noreply@snatcherseal.com (= Brand:SenderEmail). zinc only mails a user's VERIFIED address. Also pinned in the
   # ES env (G12). Brand support email / legal entity / WhatsApp are still zinc's placeholders (owner to supply).
   Notification:
-    Enabled: true
+    Enabled: false
     AllowAnyRecipient: true
   Smtp:
     TRANSACTIONAL:
