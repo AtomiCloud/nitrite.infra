@@ -78,7 +78,7 @@ spec:
   project: nitrite-dev
   sources:
     - repoURL: git@github.com:AtomiCloud/nitrite.zinc.git
-      targetRevision: ets # the zinc branch with the ETS code (and a chart that knows the Ets settings)
+      targetRevision: d51e9d97bfe72f630d4bcefb7714f25dffb155e9 # a commit of the zinc branch ets, NOT the branch: dev is closed, a push there must start nothing here
       path: infra/root_chart
       helm:
         releaseName: zinc
