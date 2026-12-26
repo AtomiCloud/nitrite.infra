@@ -1,4 +1,4 @@
-# STAGING ONLY. A Sync hook of the app nitrite-staging-silicon, wave -2 (before its ExternalSecret, wave -1): makes the Logto
+# A Sync hook of the app nitrite-silicon (staging: nitrite-staging-silicon), wave -2 (before its ExternalSecret, wave -1): makes the Logto
 # app "nitrite-silicon" and writes SILICON_APP_ID / SILICON_APP_SECRET into Secret nitrite-logto-apps (silicon-app.ts).
 # It waits for Logto and the bootstrap M2M (the sign-in app, wave 1, is synced before this app, wave 3), and the app retries.
 # Same service account, bootstrap M2M and hardening as the provisioner Job (gitops/nitrite/lithium/provisioner/job.yaml).
@@ -6,7 +6,7 @@ apiVersion: batch/v1
 kind: Job
 metadata:
   name: lithium-silicon-app
-  namespace: nitrite-staging
+  namespace: nitrite
   labels:
     durian.cloud/landscape: raichu
     durian.cloud/platform: nitrite
@@ -41,8 +41,8 @@ spec:
           imagePullPolicy: IfNotPresent
           command: ["bun", "/silicon/silicon-app.ts"]
           env:
-            - { name: LOGTO_ENDPOINT, value: http://lithium.nitrite-staging.svc }
-            - { name: BACKOFFICE_URL, value: https://backoffice.staging.snatcherseal.com }
+            - { name: LOGTO_ENDPOINT, value: http://lithium.nitrite.svc }
+            - { name: BACKOFFICE_URL, value: https://backoffice.snatcherseal.com }
             - { name: TARGET_SECRET, value: nitrite-logto-apps }
             - { name: LOGTO_M2M_APP_ID, valueFrom: { secretKeyRef: { name: lithium-bootstrap-m2m, key: LOGTO_M2M_APP_ID } } }
             - { name: LOGTO_M2M_APP_SECRET, valueFrom: { secretKeyRef: { name: lithium-bootstrap-m2m, key: LOGTO_M2M_APP_SECRET } } }

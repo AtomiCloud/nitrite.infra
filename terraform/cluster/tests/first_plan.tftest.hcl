@@ -50,8 +50,8 @@ run "first_build_plans" {
     error_message = "staging params go under /nitrite-staging/raichu, prod ones stay under /nitrite/raichu"
   }
   assert {
-    condition     = length(aws_ssm_parameter.generated) == 18 && aws_ssm_parameter.generated["staging:zinc/ATOMI_Encryption__Secret"].name == "/nitrite-staging/raichu/zinc/ATOMI_Encryption__Secret" && aws_ssm_parameter.generated["zinc/ATOMI_Encryption__Secret"].name == "/nitrite/raichu/zinc/ATOMI_Encryption__Secret"
-    error_message = "staging has its OWN 10 generated keys (prod 8 with Argo CD's 2 read keys) (incl. its multi-slot passport key, the 3 quote service keys and silicon's cookie secret), prod has 8 (incl. its own passport key and the 2 Argo CD read keys); the prod keys keep their names (and addresses)"
+    condition     = length(aws_ssm_parameter.generated) == 19 && aws_ssm_parameter.generated["staging:zinc/ATOMI_Encryption__Secret"].name == "/nitrite-staging/raichu/zinc/ATOMI_Encryption__Secret" && aws_ssm_parameter.generated["zinc/ATOMI_Encryption__Secret"].name == "/nitrite/raichu/zinc/ATOMI_Encryption__Secret"
+    error_message = "staging has its OWN 10 generated keys (incl. its multi-slot passport key, the 3 quote service keys and silicon's cookie secret), prod has 9 (incl. its own passport key, silicon's cookie secret and the 2 Argo CD read keys); the prod keys keep their names (and addresses)"
   }
   assert {
     condition     = aws_acm_certificate.brand.domain_name == "snatcherseal.com" && toset(aws_acm_certificate.brand.subject_alternative_names) == toset(["www.snatcherseal.com", "auth.snatcherseal.com", "api.snatcherseal.com"])
@@ -76,6 +76,14 @@ run "first_build_plans" {
   }
   assert {
     condition = (
+      aws_acm_certificate.backoffice.domain_name == "backoffice.snatcherseal.com" &&
+      length(cloudflare_dns_record.acm_validation_backoffice) == 1 &&
+      length(cloudflare_dns_record.acm_validation) == 4
+    )
+    error_message = "silicon (backoffice) prod has its OWN certificate with one name and one record; the brand certificate and its records do not change"
+  }
+  assert {
+    condition = (
       aws_acm_certificate.grafana.domain_name == "grafana.snatcherseal.com" &&
       length(cloudflare_dns_record.acm_validation_grafana) == 1 &&
       length(cloudflare_dns_record.acm_validation) == 4
@@ -86,10 +94,11 @@ run "first_build_plans" {
     condition = (
       aws_ssm_parameter.generated["staging:silicon/LOGTO_COOKIE_SECRET"].name == "/nitrite-staging/raichu/silicon/LOGTO_COOKIE_SECRET" &&
       random_password.generated["staging:silicon/LOGTO_COOKIE_SECRET"].length == 48 &&
-      length([for k in keys(aws_ssm_parameter.generated) : k if strcontains(k, "silicon/")]) == 1 &&
-      length([for k in keys(aws_ssm_parameter.generated) : k if strcontains(k, "silicon/") && !startswith(k, "staging:")]) == 0
+      aws_ssm_parameter.generated["silicon/LOGTO_COOKIE_SECRET"].name == "/nitrite/raichu/silicon/LOGTO_COOKIE_SECRET" &&
+      random_password.generated["silicon/LOGTO_COOKIE_SECRET"].length == 48 &&
+      length([for k in keys(aws_ssm_parameter.generated) : k if strcontains(k, "silicon/")]) == 2
     )
-    error_message = "silicon's cookie secret is in the STAGING tree only, its own value (never argon's), 48 characters"
+    error_message = "silicon's cookie secret: one per environment, each in its own tree, its own value (never argon's), 48 characters"
   }
   assert {
     condition = (
@@ -196,6 +205,7 @@ run "rotation_of_one_key_plans" {
       staging_argon   = { logto_cookie_secret = "h00000000000000000000000000000000000000000000000" }
       staging_silicon = { logto_cookie_secret = "s00000000000000000000000000000000000000000000000" }
       argocd          = { repo_key = "not-a-real-key", repo_key_zinc = "not-a-real-key" }
+      silicon         = { logto_cookie_secret = "l00000000000000000000000000000000000000000000000" }
       staging_quote   = { quote_token = "t00000000000000000000000000000000000000000000000", db_password = "w000000000000000000000000000000000000000", deploy_key = "not-a-real-key" }
     }
   }
@@ -226,6 +236,7 @@ run "restore_with_derived_plans" {
       staging_argon   = { logto_cookie_secret = "h00000000000000000000000000000000000000000000000" }
       staging_silicon = { logto_cookie_secret = "s00000000000000000000000000000000000000000000000" }
       argocd          = { repo_key = "not-a-real-key", repo_key_zinc = "not-a-real-key" }
+      silicon         = { logto_cookie_secret = "l00000000000000000000000000000000000000000000000" }
       staging_quote   = { quote_token = "t00000000000000000000000000000000000000000000000", db_password = "w000000000000000000000000000000000000000", deploy_key = "not-a-real-key" }
     }
   }
@@ -375,6 +386,7 @@ run "adding_pii_reference_key_needs_the_explicit_flag" {
       staging_argon   = { logto_cookie_secret = "h00000000000000000000000000000000000000000000000" }
       staging_silicon = { logto_cookie_secret = "s00000000000000000000000000000000000000000000000" }
       argocd          = { repo_key = "not-a-real-key", repo_key_zinc = "not-a-real-key" }
+      silicon         = { logto_cookie_secret = "l00000000000000000000000000000000000000000000000" }
     }
   }
   override_data {
@@ -401,6 +413,7 @@ run "adding_pii_reference_key_with_the_flag_keeps_live_keys" {
       staging_argon   = { logto_cookie_secret = "h00000000000000000000000000000000000000000000000" }
       staging_silicon = { logto_cookie_secret = "s00000000000000000000000000000000000000000000000" }
       argocd          = { repo_key = "not-a-real-key", repo_key_zinc = "not-a-real-key" }
+      silicon         = { logto_cookie_secret = "l00000000000000000000000000000000000000000000000" }
     }
   }
   override_data {
@@ -631,6 +644,7 @@ run "adding_staging_passport_key_needs_the_explicit_flag" {
       staging_argon   = { logto_cookie_secret = "h00000000000000000000000000000000000000000000000" }
       staging_silicon = { logto_cookie_secret = "s00000000000000000000000000000000000000000000000" }
       argocd          = { repo_key = "not-a-real-key", repo_key_zinc = "not-a-real-key" }
+      silicon         = { logto_cookie_secret = "l00000000000000000000000000000000000000000000000" }
     }
   }
   override_data {
@@ -657,6 +671,7 @@ run "adding_staging_passport_key_with_the_flag_keeps_live_keys" {
       staging_argon   = { logto_cookie_secret = "h00000000000000000000000000000000000000000000000" }
       staging_silicon = { logto_cookie_secret = "s00000000000000000000000000000000000000000000000" }
       argocd          = { repo_key = "not-a-real-key", repo_key_zinc = "not-a-real-key" }
+      silicon         = { logto_cookie_secret = "l00000000000000000000000000000000000000000000000" }
     }
   }
   override_data {
@@ -695,6 +710,7 @@ run "adding_staging_quote_keys_needs_the_explicit_flag" {
       staging_argon   = { logto_cookie_secret = "h00000000000000000000000000000000000000000000000" }
       staging_silicon = { logto_cookie_secret = "s00000000000000000000000000000000000000000000000" }
       argocd          = { repo_key = "not-a-real-key", repo_key_zinc = "not-a-real-key" }
+      silicon         = { logto_cookie_secret = "l00000000000000000000000000000000000000000000000" }
     }
   }
   override_data {
@@ -721,6 +737,7 @@ run "adding_staging_quote_keys_with_the_flag_keeps_live_keys" {
       staging_argon   = { logto_cookie_secret = "h00000000000000000000000000000000000000000000000" }
       staging_silicon = { logto_cookie_secret = "s00000000000000000000000000000000000000000000000" }
       argocd          = { repo_key = "not-a-real-key", repo_key_zinc = "not-a-real-key" }
+      silicon         = { logto_cookie_secret = "l00000000000000000000000000000000000000000000000" }
     }
   }
   override_data {
@@ -766,6 +783,7 @@ run "live_quote_deploy_key_missing_from_derived_fails" {
       staging_argon   = { logto_cookie_secret = "h00000000000000000000000000000000000000000000000" }
       staging_silicon = { logto_cookie_secret = "s00000000000000000000000000000000000000000000000" }
       argocd          = { repo_key = "not-a-real-key", repo_key_zinc = "not-a-real-key" }
+      silicon         = { logto_cookie_secret = "l00000000000000000000000000000000000000000000000" }
       staging_quote   = { quote_token = "t00000000000000000000000000000000000000000000000", db_password = "w000000000000000000000000000000000000000" }
     }
   }
@@ -789,6 +807,7 @@ run "rotating_the_quote_deploy_key_takes_the_fresh_key" {
       staging_argon   = { logto_cookie_secret = "h00000000000000000000000000000000000000000000000" }
       staging_silicon = { logto_cookie_secret = "s00000000000000000000000000000000000000000000000" }
       argocd          = { repo_key = "not-a-real-key", repo_key_zinc = "not-a-real-key" }
+      silicon         = { logto_cookie_secret = "l00000000000000000000000000000000000000000000000" }
       staging_quote   = { quote_token = "t00000000000000000000000000000000000000000000000", db_password = "w000000000000000000000000000000000000000", deploy_key = "old-key-from-derived" }
     }
   }

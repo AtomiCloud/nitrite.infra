@@ -930,24 +930,31 @@ Staging's Postgres was one copy without backups; it now has prod's setup (2 copi
 3. After: `scripts/ss kubectl -n nitrite-staging get cluster` (2 ready), run a backup (`cnpg backup zinc-maindb -n nitrite-staging --method plugin --plugin-name barman-cloud.cloudnative-pg.io`) and wait for phase `completed`.
 4. **Practise a restore here, not in prod:** new Cluster from the staging backup (`bootstrap.recovery` + `externalClusters` with the barman plugin, `serverName` = the old cluster name) in a scratch name. It needs `serviceAccountName: zinc-maindb` (or `lithium-maindb`), else it has no right to read the bucket, and NO `isWALArchiver` plugin of its own (it would write into the real archive). Check the data, delete it. `quote-store` stays one copy, no backups.
 
-### silicon (backoffice, STAGING ONLY): pin an image, switch it off
-silicon is the staff site: https://backoffice.staging.snatcherseal.com, one pod, namespace nitrite-staging, Argo app
-`nitrite-staging-silicon`. Files: `gitops/nitrite-staging/values/silicon.yaml`, `gitops/nitrite-staging/secrets/silicon`,
-and its small sign-in step in `gitops/nitrite-staging/lithium/silicon` (a Sync hook of the silicon app, wave -2; staging only; the shared
-provisioner and the sign-in app's render are untouched).
-Its cookie secret is its own (SSM `/nitrite-staging/raichu/silicon/LOGTO_COOKIE_SECRET`), never argon's.
+### silicon (backoffice): pin an image, take it out
+silicon is the staff site: https://backoffice.snatcherseal.com (production, namespace nitrite, Argo app `nitrite-silicon`) and
+https://backoffice.staging.snatcherseal.com (nitrite-staging, `nitrite-staging-silicon`), one pod each. A full values file each
+(`gitops/nitrite/values/silicon.yaml`, `gitops/nitrite-staging/values/silicon.yaml`; a test compares them). The Secret and the small sign-in
+step (a Sync hook of the silicon app, wave -2): `gitops/nitrite/{secrets,lithium}/silicon`, staging patches its names in. The shared provisioner
+and the sign-in apps do not know it. Its cookie secret is its own (SSM `<tree>/silicon/LOGTO_COOKIE_SECRET`), never argon's.
 
-- **Before the first merge:** the image package `nitrite-silicon` must be **public** (no pull secret here: a private one turns the
-  app, `nitrite-staging` and root red). Its certificate is ISSUED (2026-12-24): an Ingress host with no certificate stops the
-  shared load balancer from applying changes for ALL sites.
-- **Pin an image** (public image `ghcr.io/atomicloud/nitrite.silicon/nitrite-silicon`): in `gitops/nitrite-staging/values/silicon.yaml`
-  set `image.tag` to the release tag (never `latest`) AND `replicaCount: 1`, open a PR.
-- **Switch it off**: `replicaCount: 0` in the same values file (Ingress, Secret and certificate stay).
-- **Remove it completely, in this order:** (1) set `replicaCount: 0` and delete the Ingress first (remove the app from
-  `gitops/clusters/raichu-emerald/staging/apps.yaml`; its finalizer makes Argo delete its objects, the Ingress included), wait until
-  the Ingress is gone; (2) only then remove the certificate in terraform (a certificate still used by a listener cannot be deleted
-  and a removed one with a live rule breaks the shared load balancer); (3) the Logto app by hand last. Its sign-in step is a Sync
-  hook of the same app (`gitops/nitrite-staging/lithium/silicon`); the sign-in app `nitrite-staging-lithium` is not involved.
+- **First time in an environment, in this order** (production: not done yet):
+  1. terraform: `scripts/tf cluster plan -var allow_new_generated_secrets=true`: exactly 5 to add for production (certificate, its check, its DNS record,
+     `random_password` + `aws_ssm_parameter` for the cookie key), 0 to change, 0 to destroy. Apply. It waits until the certificate is ISSUED.
+  2. `bun scripts/secrets/writeback.ts`, commit `secrets/derived.sops.yaml`.
+  3. Look, do not trust: `scripts/ss aws acm list-certificates --region ap-southeast-1 --query "CertificateSummaryList[?DomainName=='backoffice.snatcherseal.com'].Status" --output text`
+     must print exactly `ISSUED`. **Anything else, or nothing: STOP, do not merge.** An Ingress host with no certificate stops the shared load
+     balancer from applying changes for ALL sites. And the test "no Secret before its key" must be green (it is red until step 2 is committed).
+     Then merge the gitops part: its Job makes the sign-in app `nitrite-silicon` in that environment's Logto.
+  4. Staff accounts need the admin role in THAT environment's Logto and zinc.
+- The image package `nitrite-silicon` must be **public** (no pull secret here: a private one turns the app and root red).
+- **Pin an image** (public image `ghcr.io/atomicloud/nitrite.silicon/nitrite-silicon`): `image.tag` in the values file of that environment
+  = the release tag (never `latest`), open a PR. Staging first.
+- **Take it out** (there is no "0 pods" switch: the tests want exactly 1), in this order: (1) revert the staff links on the website
+  (`BACKOFFICE_SITE_URL` in that environment's `values/argon.yaml`), else they lead nowhere; (2) remove the app (production:
+  `gitops/clusters/raichu-emerald/nitrite.yaml`, staging: `staging/apps.yaml`): its finalizer makes Argo delete its objects, the Ingress included.
+  Wait until the Ingress is gone; (3) only then, if ever, remove the certificate in terraform (a certificate still used by a listener cannot be
+  deleted, and a removed one with a live rule breaks the shared load balancer; it may also just stay); (4) the Logto app by hand last. Its sign-in
+  step is a Sync hook of the same app; the sign-in app (`nitrite-lithium`, `nitrite-staging-lithium`) is not involved.
 
 ### ETS and night pods with a play KTMB (STAGING ONLY)
 

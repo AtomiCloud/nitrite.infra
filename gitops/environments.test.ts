@@ -23,9 +23,9 @@ const PROD_NS = 'nitrite';
 const STAGING_NS = 'nitrite-staging';
 const SVCS = ['zinc', 'tin', 'helium', 'argon'] as const;
 // Apps that exist in STAGING only (no prod twin yet). Everything else must mirror prod.
-const STAGING_ONLY = ['silicon', 'quote', 'ets'] as const;
+const STAGING_ONLY = ['quote', 'ets'] as const;
 // In both, but each env has ONE values file of its own: staging does not stand on prod's (one decides nothing for the other).
-const OWN_VALUES = ['reserver'] as const;
+const OWN_VALUES = ['silicon', 'reserver'] as const;
 const prod = appsOf('prod');
 const stagingAll = appsOf('staging');
 const isStagingOnly = (a: any) => (STAGING_ONLY as readonly string[]).includes(a.metadata.name.replace(/^nitrite-(staging-)?/, ''));
@@ -101,7 +101,7 @@ test('nothing syncs tin or the Rust reserver by itself: no automated block, in a
 describe('Argo apps: staging mirrors prod', () => {
   test('same apps, same waves, same sync mode (tin manual in both)', () => {
     expect(staging.map((a) => suffix(a.metadata.name))).toEqual(prod.map((a) => suffix(a.metadata.name)));
-    for (const s of OWN_VALUES) for (const p of ['nitrite-', 'nitrite-staging-']) expect([...prod, ...staging].find((a) => a.metadata.name === p + s)!.spec.syncPolicy?.automated).toBeUndefined(); // it holds real seats, as tin
+    for (const s of ['reserver']) for (const p of ['nitrite-', 'nitrite-staging-']) expect([...prod, ...staging].find((a) => a.metadata.name === p + s)!.spec.syncPolicy?.automated).toBeUndefined(); // it holds real seats, as tin
     for (const p of prod) {
       const s = staging.find((a) => suffix(a.metadata.name) === suffix(p.metadata.name))!;
       expect(s.metadata.name).toBe(`nitrite-staging-${suffix(p.metadata.name)}`);
@@ -774,7 +774,26 @@ describe.skipIf(!R || !existsSync(join(R ?? '', 'staging')))('rendered envs', ()
   });
 
   test('prod never points at staging', () => {
-    for (const { app, text } of rendered('prod')) expect({ app, staging: /staging/i.test(text) }).toEqual({ app, staging: false });
+    // One inert comment: LINE 1 of silicon's sign-in script in its generated ConfigMap, the same file as staging's (one changed letter would
+    // run staging's Job again: gitops/nitrite/lithium/silicon/kustomization.yaml). Only that line, only at that place.
+    const comment = '// STAGING ONLY. Makes the Logto sign-in app "nitrite-silicon" (the staff site, silicon) and puts its id and secret';
+    const said = (app: string, text: string) =>
+      text.split(/^---$/m).some((part) => {
+        const [d] = app === 'nitrite-silicon.yaml' ? docsOf(part) : [];
+        const own = d?.kind === 'ConfigMap' && /^lithium-silicon-app-[a-z0-9]{10}$/.test(d.metadata.name) && String(d.data?.['silicon-app.ts']).startsWith(`${comment}\n`);
+        return /staging/i.test(own ? part.replace(`  silicon-app.ts: |\n    ${comment}\n`, '') : part);
+      });
+    for (const { app, text } of rendered('prod')) expect({ app, staging: said(app, text) }).toEqual({ app, staging: false });
+    const cm = (name: string, body: string) => `kind: ConfigMap\nmetadata:\n  name: ${name}\ndata:\n  silicon-app.ts: |\n${body.split('\n').map((l) => `    ${l}`).join('\n')}\n`;
+    const [good, name] = [`${comment}\nconst a = 1;`, 'lithium-silicon-app-k258c4b92k'];
+    expect(said('nitrite-silicon.yaml', cm(name, good))).toBe(false);
+    for (const [app, text] of [
+      ['nitrite-argon.yaml', cm(name, good)], // another app
+      ['nitrite-silicon.yaml', cm('other', good)], // another ConfigMap
+      ['nitrite-silicon.yaml', cm(name, `const a = 1;\n${comment}`)], // not line 1
+      ['nitrite-silicon.yaml', cm(name, `${comment}\n${comment}`)], // twice
+      ['nitrite-silicon.yaml', `${cm(name, good)}---\nkind: Secret\nmetadata:\n  name: staging\n`], // another object beside it
+    ]) expect({ text, said: said(app!, text!) }).toEqual({ text, said: true });
   });
 
   // zinc Payment:Card:Require3ds (TEMPORARILY false on prod, the sandbox test bed).
@@ -1275,7 +1294,7 @@ describe.skipIf(!R || !existsSync(join(R ?? '', 'staging')))('rendered envs', ()
     expect(hosts('prod').some((h) => h.includes('staging'))).toBe(false);
   });
 
-  test('same objects in both envs, except: no www redirect in staging; the quote service and silicon (backoffice) staging-only', () => {
+  test('same objects in both envs, except: no www redirect in staging; the quote service staging-only', () => {
     const ids = (env: 'prod' | 'staging') =>
       new Set(
         rendered(env).flatMap(({ text }) =>
@@ -1289,13 +1308,11 @@ describe.skipIf(!R || !existsSync(join(R ?? '', 'staging')))('rendered envs', ()
     // helium-refunder: pays back bookings without a ticket; production waits for one word. helium-scheduler: reads KTMB, off in production
     // quote: the internal quote service (its app, its read-only DB role password, its private model store and the
     // retrain CronJobs), staging only
-    // silicon: the backoffice (staff site) and its sign-in app Job + ConfigMap, staging only
     // ets-*, play-ktmb: the ETS and night trains with a play KTMB, 0 pods, staging only
     expect([...s].filter((x) => !p.has(x)).sort()).toEqual([
       'Cluster/quote-store',
       'ConfigMap/helium-refunder-config',
       'ConfigMap/helium-scheduler-config',
-      'ConfigMap/lithium-silicon-app',
       'ConfigMap/quote-known-hosts',
       'CronJob/helium-refunder',
       'CronJob/helium-scheduler',
@@ -1308,26 +1325,43 @@ describe.skipIf(!R || !existsSync(join(R ?? '', 'staging')))('rendered envs', ()
       'Deployment/ets-recoverer',
       'Deployment/ets-reserver',
       'Deployment/ets-returner',
-      'Deployment/nitrite-silicon',
       'Deployment/play-ktmb',
       'Deployment/quote',
       'ExternalSecret/ets',
       'ExternalSecret/quote',
       'ExternalSecret/quote-deploy-key',
       'ExternalSecret/quote-maindb-role',
-      'ExternalSecret/silicon',
-      'Ingress/nitrite-silicon',
-      'Job/lithium-silicon-app',
       'Job/quote-db-grant',
       'NetworkPolicy/ets-no-way-out',
       'NetworkPolicy/play-ktmb',
-      'Service/nitrite-silicon',
       'Service/play-ktmb',
       'Service/quote',
     ]);
     expect([...p].filter((x) => !s.has(x)).sort()).toEqual([
       'Ingress/nitrite-argon-redirect',
     ]);
+  });
+
+  // The order "terraform first, then the Secret" as a test: a Secret whose key is not made yet fails in the cluster, its app turns
+  // Degraded and the root waits. The names in derived.sops.yaml are readable; the writeback after the apply puts them there.
+  test('no Secret before its key: every terraform-made key a Secret reads is written back in derived.sops.yaml', () => {
+    const made = new Map([...read('terraform/cluster/ssm.tf').matchAll(/^\s*"((?:staging:)?[\w-]+\/\w+)"\s*=\s*\{[^}\n]*derived = \["(\w+)", "(\w+)"\]/gm)].map((m) => [m[1], [m[2], m[3]]]));
+    expect(made.size).toBeGreaterThanOrEqual(19);
+    const kept = Bun.YAML.parse(read('secrets/derived.sops.yaml')) as any;
+    const missing = new Set<string>();
+    let seen = 0;
+    for (const env of ['prod', 'staging'] as const)
+      for (const d of rendered(env).flatMap(({ text }) => docsOf(text)).filter((x) => x.kind === 'ExternalSecret'))
+        for (const x of d.spec.data ?? []) {
+          const store = (x.sourceRef?.storeRef ?? d.spec.secretStoreRef)?.name;
+          const key = { 'aws-ssm': x.remoteRef?.key, 'aws-ssm-staging': `staging:${x.remoteRef?.key}` }[store as string];
+          const at = key && made.get(key);
+          if (!at) continue;
+          seen++;
+          if (!String(kept[at[0]]?.[at[1]] ?? '').startsWith('ENC[')) missing.add(key);
+        }
+    expect(seen).toBeGreaterThan(10);
+    expect([...missing]).toEqual([]);
   });
 
   test('tin replicas follow each env\'s switch; cdc always runs', () => {
