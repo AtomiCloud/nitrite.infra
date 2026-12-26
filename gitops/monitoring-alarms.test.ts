@@ -339,6 +339,7 @@ describe.skipIf(!run)('rendered', () => {
     expect(a.means).toContain('change_refused = a staff change could not be saved with its audit line, so it was not saved; the staff member saw the error');
     expect(a.means).toContain('act_fails = the database connection or transaction was broken, so the act itself (purchase, cancel, refund, boost) did not go through either; it was not the audit that stopped it');
     expect(a.do).toContain('late, lost, act_fails or change_refused');
+    expect(a.do).toContain('For change_refused look at the kind and the SQL state');
   });
 
   test('5b looks back 14 days at each number: a quiet account logs in once in days, and Alloy forgets at a restart', () => {
