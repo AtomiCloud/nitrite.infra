@@ -624,10 +624,11 @@ A renamed CI job (`check`, `gitops`, `terraform`) blocks every merge until the r
 ### Emergency: stop selling
 
 > **Rule: stop SELLING, never switch PayNow OFF.**
-> To stop selling PayNow, use the staff stop button or `Payment:PayNow:BookingsEnabled=false` (below).
-> `Payment:PayNow:Enabled` stays `true` for good once PayNow was sold: `false` stops ALL of PayNow, also refunds and the check of
-> paid orders. `AutoRefundEnabled` is not a sales switch either. A test (`gitops/environments.test.ts`) is red when `Enabled` is
-> false while `BookingsEnabled` or `AutoRefundEnabled` is true, in the values and in the zinc ExternalSecret.
+> To stop selling PayNow, use the staff stop button or `Payment:PayNow:BookingsEnabled=false`, changed in the zinc ExternalSecret as
+> described below (in `values/zinc.yaml` that line does nothing: the Secret pins it and env vars win).
+> `Payment:PayNow:Enabled` stays `true` for good once PayNow was sold: `false` stops ALL of PayNow: no new refunds are sent and paid
+> orders are no longer checked. `AutoRefundEnabled` is not a sales switch either. A test (`gitops/environments.test.ts`) is red when
+> `Enabled` is not true in prod or in staging (the Secret value, else the values file, else zinc's default false).
 
 Two switches in zinc stop NEW orders: `Payment:Card:BookingsEnabled` (card) and `Payment:PayNow:BookingsEnabled`
 (PayNow). Everything already ordered goes on: tickets, card charges, refunds, "pay again". A PayNow QR that a customer

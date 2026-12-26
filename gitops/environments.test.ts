@@ -40,31 +40,17 @@ const effective = (env: 'prod' | 'staging', svc: string): any => {
 };
 const BOTH = ['prod', 'staging'] as const;
 
-// PayNow rule: stop SELLING with BookingsEnabled=false (or the staff stop button); Enabled stays true once PayNow was sold, because false stops
-// ALL of PayNow, also refunds and the check of paid orders. Looked at in the values of both envs and in the zinc ExternalSecret (env vars beat the settings file).
-test('PayNow: Enabled is never false while BookingsEnabled or AutoRefundEnabled is true', () => {
-  const asBool = (v: unknown) => (typeof v === 'string' ? v.trim().toLowerCase() === 'true' : v === true);
-  const offending = (enabled: unknown, bookings: unknown, autoRefund: unknown) => enabled !== undefined && !asBool(enabled) && (asBool(bookings) || asBool(autoRefund));
-  // the rule itself, so the test can be seen to be red
-  expect(offending(false, true, false)).toBe(true);
-  expect(offending('false', 'true', 'false')).toBe(true);
-  expect(offending(false, false, true)).toBe(true);
-  expect(offending(false, false, false)).toBe(false);
-  expect(offending(true, true, true)).toBe(false);
-  for (const env of BOTH) {
-    const p = effective(env, 'zinc').appSettings?.Payment?.PayNow ?? {};
-    expect([env, offending(p.Enabled, p.BookingsEnabled, p.AutoRefundEnabled)]).toEqual([env, false]);
-  }
-  // the env vars of the ExternalSecret (base = both envs; the staging overlay may replace single values)
+// PayNow rule: stop SELLING with BookingsEnabled=false in the zinc ExternalSecret (or the staff stop button); Payment:PayNow:Enabled stays true once PayNow was sold,
+// because false stops ALL of PayNow: no new refunds are sent and paid orders are no longer checked. The value zinc really gets is the Secret's env var,
+// else the values file, else zinc's default (false). A line deleted or set to false anywhere that decides = red.
+test('PayNow: Enabled is true in prod and in staging (the value zinc really gets)', () => {
   const data = { ...find('gitops/nitrite/secrets/zinc/externalsecret.yaml', 'ExternalSecret', 'zinc').spec.target.template.data } as Record<string, unknown>;
   const k = Bun.YAML.parse(read('gitops/nitrite-staging/secrets/zinc/kustomization.yaml')) as any;
   const ops = Bun.YAML.parse(k.patches.find((x: any) => x.target.name === 'zinc' && x.target.kind === 'ExternalSecret').patch) as { op: string; path: string; value: any }[];
   const stagingData = { ...data };
   for (const o of ops) if (o.path.startsWith('/spec/target/template/data/')) stagingData[o.path.split('/').pop()!] = o.value;
-  for (const [env, d] of [['prod', data], ['staging', stagingData]] as const) {
-    const g = (n: string) => d[`ATOMI_Payment__PayNow__${n}`];
-    expect([env, offending(g('Enabled'), g('BookingsEnabled'), g('AutoRefundEnabled'))]).toEqual([env, false]);
-  }
+  for (const [env, d] of [['prod', data], ['staging', stagingData]] as const)
+    expect([env, String(d['ATOMI_Payment__PayNow__Enabled'] ?? effective(env, 'zinc').appSettings?.Payment?.PayNow?.Enabled ?? false)]).toEqual([env, 'true']);
 });
 
 test('guarantee: FAQ preview and paid sales are on in staging only', () => {
