@@ -43,9 +43,9 @@ real Grafana with a made-up sign-in.
 - 15, audit-line-lost: zinc logged "ALERT audit trail: a line could not be written" in the last 5 minutes (a message, not a call).
   Grafana only until `alarms.send`. The lines are listed on the board Needs a person. Production collects the logs of tin and
   helium only (values.yaml `collect.nitrite.logs`): add `zinc` there when production collection goes on, or this alarm is blind there.
-  A staff change (prices, settings, switches, blocks, private doors) whose audit line cannot be saved is not saved at all: the staff
-  member sees the error at once, and there is no alarm. Only stopping an ETS fee also logs its own sentence, "The audit trail could
-  not be written", which this alarm does not look for.
+  A fourth word, `change_refused`, comes from the zinc release that has it: a staff change could not be saved with its audit line, so it was
+  not saved, and the staff member saw the error. `act_fails` stays for booking acts, exactly as it is. The other staff changes (prices, settings, switches, blocks, private doors) whose audit line cannot be saved are not
+  saved at all: the staff member sees the error at once, and there is no alarm. The panel on the board says "none" when no line came.
 - **The wallet limit works with `alarms.send` off too:** `KTMB_WALLET_LIMIT` (SSM, under `alarms.ssmPath`) goes into the Secret
   `ktmb-wallet-limit`, which Alloy reads (optional: while the Secret is missing there is no limit). Alarm 5b then shows in
   Grafana. Nothing is sent: contact points, the notification policy and the three ALARM_* addresses exist only with

@@ -836,7 +836,7 @@
    "id": 9,
    "type": "logs",
    "title": "Audit lines that could not be written",
-   "description": "The newest first. The word in brackets says what happened: late = the act went on and the line waits in the table AuditTrailLate until it is moved by hand (docs/ops/audit-trail.md of zinc); lost = the act went on, the line is gone; act_fails = the database connection or transaction was broken, so the act itself did not go through either (the audit did not stop it). Alarm audit-line-lost looks at the last 5 minutes.",
+   "description": "The newest first. The word in brackets says what happened: late = the act went on and the line waits in the table AuditTrailLate until it is moved by hand (docs/ops/audit-trail.md of zinc); lost = the act went on, the line is gone; act_fails = the database connection or transaction was broken, so the act itself did not go through either (the audit did not stop it); change_refused = a staff change could not be saved with its audit line, so it was not saved; the staff member saw the error. Alarm audit-line-lost looks at the last 5 minutes.",
    "gridPos": {
     "x": 0,
     "y": 30,
@@ -859,6 +859,12 @@
      "maxLines": 200
     }
    ],
+   "fieldConfig": {
+    "defaults": {
+     "noValue": "none"
+    },
+    "overrides": []
+   },
    "options": {
     "showTime": true,
     "wrapLogMessage": true,

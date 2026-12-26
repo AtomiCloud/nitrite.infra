@@ -107,6 +107,10 @@ test('the board texts: "none waiting" where nothing waits, a colour of its own f
   });
   expect(finalColours.every((c: unknown) => typeof c === 'string')).toBe(true); // every kind gets a colour, also after its rename
   expect(new Set(finalColours).size).toBe(15);
+  // the list of audit lines that could not be written says "none" when no line came (Grafana's own words are "No data")
+  const audit = panels.find((p: any) => p.title === 'Audit lines that could not be written');
+  expect([audit.type, audit.fieldConfig?.defaults?.noValue]).toEqual(['logs', 'none']);
+  expect(audit.description).toContain('change_refused = a staff change could not be saved with its audit line, so it was not saved; the staff member saw the error');
   const bought = panels.find((p: any) => p.title === 'Got a ticket');
   const status = panels.find((p: any) => p.title === 'Bookings by status');
   expect(bought.description).toContain('last 7 full days');
