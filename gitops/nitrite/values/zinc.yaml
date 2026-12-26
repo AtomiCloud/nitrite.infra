@@ -117,6 +117,7 @@ appSettings: &appSettings
     # PayNow (refund profile, pay at Buy by QR, automatic PayNow refunds): both envs since the owner prod batch
     # (2026-12-21), Airwallex DEMO sandbox only. Also pinned in the ES env (G12).
     PayNow:
+      # RULE: to stop SELLING PayNow, use the staff stop button or Payment:PayNow:BookingsEnabled=false. Payment:PayNow:Enabled stays true once PayNow was sold: false stops ALL of PayNow, also refunds and the check of paid orders.
       Enabled: true
       BookingsEnabled: true
       AutoRefundEnabled: true
