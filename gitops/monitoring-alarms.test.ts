@@ -188,8 +188,8 @@ const AUDIT = 'ALERT audit trail: a line could not be written';
 // the line as zinc writes it: the logger's first line, a line break, six blanks, the message (plain text, no fields)
 const AUDIT_REAL = 'fail: App.Modules.Audit.AuditTrailWriter[0]\n      ALERT audit trail: a line could not be written (act_fails): kind MadeUp, row 1, booking 2';
 // every word that tin 1.88.0 and helium 1.34.0 write in the field `alert`, and ets_wallet_empty, which comes with a later tin
-const ETS_PERSON = ['unclear', 'buyer_died', 'bought_not_reported', 'bought_for_staff', 'ticket_after_close', 'held_seat_is_paid', 'claim_lost', 'price', 'asked_before', 'return_unclear', 'return_refused', 'return_unheard', 'return_unreadable', 'ticket_gone', 'look_unreadable', 'wallet_empty', 'ktmb_refused', 'stopped', 'stop_not_written', 'no_login', 'no_demand', 'unknown_station', 'map_unreadable', 'map_unknown'].map((w) => `ets_${w}`);
-const ETS_LATER = ['enricher_waits', 'poller_blind', 'seat_not_given_back', 'seat_unreadable', 'hold_unclear', 'list_not_cleared', 'fault_before_claim', 'ledger_too_high', 'above_unreadable', 'train_twice', 'trip_incomplete', 'place_twice', 'map_incomplete'].map((w) => `ets_${w}`);
+const ETS_PERSON = ['unclear', 'buyer_died', 'bought_not_reported', 'bought_for_staff', 'ticket_after_close', 'held_seat_is_paid', 'claim_lost', 'price', 'asked_before', 'return_unclear', 'return_refused', 'return_unheard', 'return_unreadable', 'ticket_gone', 'look_unreadable', 'wallet_empty', 'ktmb_refused', 'stopped', 'stop_not_written', 'no_login', 'no_demand'].map((w) => `ets_${w}`);
+const ETS_LATER = ['enricher_waits', 'poller_blind', 'seat_not_given_back', 'seat_unreadable', 'hold_unclear', 'list_not_cleared', 'fault_before_claim', 'ledger_too_high', 'above_unreadable', 'train_twice', 'trip_incomplete', 'place_twice', 'map_incomplete', 'map_unreadable', 'map_unknown', 'unknown_station'].map((w) => `ets_${w}`);
 const ONE = '0a1b2c3d-1111-4222-8333-444455556666';
 const TWO = '9f8e7d6c-1111-4222-8333-444455556666';
 type Line = LogCase['lines'][number];
@@ -248,7 +248,7 @@ describe('the file', () => {
       const of = (no: string, kind: string) => said.find((s) => s.no === no && s.l.kind === kind).do;
       for (const w of ETS_PERSON) expect([w, of('2c', w) === of('2c', 'ets_made_up')]).toEqual([w, false]); // each has words of its own
       expect(of('2c', 'ets_unclear')).toContain('Do NOT send the booking back to waiting');
-      expect(of('2c', 'ets_wallet_empty')).toContain('Top up the KTMB wallet');
+      expect(of('2c', 'ets_wallet_empty')).toContain('delete the key ets:buyer:stop');
     } finally {
       rmSync(at, { recursive: true, force: true });
     }
