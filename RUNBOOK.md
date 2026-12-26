@@ -952,10 +952,10 @@ No automated sync. **After the first merge press Sync at once** (0 pods, harmles
 On, in this order:
 
 1. zinc of staging is a release whose refund list knows `trainType` (none up to v1.131.0: an older one ignores the word and gives
-   the Shuttle's list), sells ets and night for the listed test accounts, and its passport guard is on.
+   the Shuttle's list), sells only the kinds that are in `ets.trainTypes`, for the listed test accounts, and its passport guard is on.
 2. First a pull request with helium's refund job, with every train type of the pods, more is right (`refunder.appSettings.zinc.refundTrainTypes: "ets,night"` in
    `values/helium.yaml`, release v1.31.0 or newer), then one with
-   `ets.tag` 1.87.0 or newer (the play KTMB is in it; night needs 1.87.1) and `enabled: true`.
+   `ets.tag` 1.87.0 or newer (the play KTMB is in it; night needs 1.88.0) and `enabled: true`.
    `gitops/ets.test.ts` is red when the refund job is missing.
 3. The old small buyer of the REAL KTMB has the same name, and the keys of step 4 are its locks. So first:
    `scripts/ss kubectl -n nitrite-staging get deploy,configmap,pod -l app=ets-buyer` shows nothing. Else end it (its tool with
@@ -973,8 +973,9 @@ Stop everything at once: `SET ets:ktmb:stop <why>` on STATE. The fares reader of
 it, read who wrote it and why, for deleting frees that reader too. After a refusal the pods themselves write BOTH `ets:ktmb:stop`
 and `ets:buyer:stop`: read why, then delete both. Then restart the pods to go on. Pods to 0:
 `enabled: false` and Sync; buyer, returner and recoverer may take 11 minutes to end, that is right.
-**Off by hand, at once** (no pull request; no automated sync, so it stays until somebody presses Sync). The play KTMB goes last, so that
-a payment that is running can end:
+**Off by hand** (no pull request; no automated sync and no HPA, so it stays until somebody presses Sync). Begin 15 minutes before it
+must be off. With time, first `SET ets:buyer:stop <why>` on STATE: no new purchase begins. A pod that buys ends only when its purchase has
+its end, so "pod gone" also says "no purchase is running". The play KTMB goes last, so that a payment can end:
 
 ```bash
 scripts/ss kubectl -n nitrite-staging scale --replicas=0 deploy/ets-buyer deploy/ets-returner deploy/ets-recoverer deploy/ets-reserver deploy/ets-poller deploy/ets-enricher deploy/ets-counter
@@ -982,6 +983,9 @@ scripts/ss kubectl -n nitrite-staging get pod -l app.kubernetes.io/instance=ets 
 scripts/ss kubectl -n nitrite-staging scale --replicas=0 deploy/play-ktmb
 scripts/ss kubectl -n nitrite-staging get pod -l app.kubernetes.io/instance=ets   # "No resources found" = off
 ```
+
+**On again**: `DEL ets:buyer:stop` after a look at why it is there, then Sync `nitrite-staging-ets` (it puts back one pod of each). Leave
+`ets:buyer:spent` and `ets:reserver:engine` as they are.
 
 Rules in `templates/network.yaml` count only while the cluster enforces them (EKS Auto Mode: ConfigMap `amazon-vpc-cni` in
 `kube-system` with `enable-network-policy-controller: "true"`). Without it the programs' own check of the address is the lock.

@@ -12,4 +12,4 @@
 {{- if semverCompare "<1.86.1" (required "ets.tag is required" $e.tag) }}{{ fail "ets.tag: older than 1.86.1, the release of the test of the whole line" }}{{ end }}
 {{- if semverCompare "<1.33.0" (required "ets.pollerTag is required" $e.pollerTag) }}{{ fail "ets.pollerTag: only v1.33.0 and newer know the ETS line" }}{{ end }}
 {{- if and .Values.enabled (semverCompare "<1.87.0" $e.tag) }}{{ fail "enabled needs ets.tag 1.87.0 or newer: the play KTMB is not in an older one" }}{{ end }}
-{{- if and .Values.enabled (ne $e.trainTypes "ets") (semverCompare "<1.87.1" $e.tag) }}{{ fail "night needs ets.tag 1.87.1 or newer: the play KTMB of 1.87.0 names no coach, so every night order would go to staff" }}{{ end }}
+{{- if and .Values.enabled (ne $e.trainTypes "ets") (semverCompare "<1.88.0" $e.tag) }}{{ fail "night needs ets.tag 1.88.0 or newer: the play KTMB of an older one names no coach, so every night order would go to staff" }}{{ end }}

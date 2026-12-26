@@ -156,6 +156,7 @@ test.skipIf(!helm)('refused: the real KTMB, another account, another namespace, 
     ['ets', '1.87.0', ['enabled=true', 'ets.tag=1.86.1']],
     ['ets', 'night needs', ['enabled=true', 'ets.tag=1.87.0', 'ets.trainTypes=ets\\,night']],
     ['ets', 'night needs', ['enabled=true', 'ets.tag=1.87.0', 'ets.trainTypes=night']],
+    ['ets', 'night needs', ['enabled=true', 'ets.tag=1.87.1', 'ets.trainTypes=ets\\,night']],
     ['ets', 'pollerTag', ['ets.pollerTag=v1.32.1']],
     ['reserver', 'onePod', ['accounts[1].loginKey=b', 'several.maxPods=2']],
   ];
@@ -166,7 +167,7 @@ test.skipIf(!helm)('refused: the real KTMB, another account, another namespace, 
 });
 
 test.skipIf(!helm)('night: with a release whose play KTMB names the coach', () => {
-  const p = pods(both('enabled=true', 'ets.tag=1.87.1', 'ets.trainTypes=ets\\,night'));
+  const p = pods(both('enabled=true', 'ets.tag=1.88.0', 'ets.trainTypes=ets\\,night'));
   expect(env(p['ets-buyer']).ATOMI_ETS__TRAINTYPES).toBe('ets,night');
 });
 
