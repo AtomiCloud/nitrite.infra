@@ -973,8 +973,11 @@ Stop everything at once: `SET ets:ktmb:stop <why>` on STATE. The fares reader of
 it, read who wrote it and why, for deleting frees that reader too. After a refusal the pods themselves write BOTH `ets:ktmb:stop`
 and `ets:buyer:stop`: read why, then delete both. Then restart the pods to go on. Pods to 0:
 `enabled: false` and Sync; buyer, returner and recoverer may take 11 minutes to end, that is right.
-**Off by hand** (no pull request; no automated sync and no HPA, so it stays until somebody presses Sync). Begin 15 minutes before it
-must be off. With time, first `SET ets:buyer:stop <why>` on STATE: no new purchase begins. A pod that buys ends only when its purchase has
+**Off by hand** (no pull request; no automated sync and no HPA, so it stays until somebody presses Sync). **First the staff page of zinc: ets
+and night off**, and see one quote refused. That alone stops new orders at once, from open pages and the API too; the website's switch
+only hides the button and comes after the pods. An order that was paid before is not lost: it is bought when the pods are on again, or
+the money comes back after departure. Then the pods: begin 15 minutes before they must be off. With time, `SET ets:buyer:stop <why>`
+on STATE: no new purchase begins. A pod that buys ends only when its purchase has
 its end, so "pod gone" also says "no purchase is running". The play KTMB goes last, so that a payment can end:
 
 ```bash
@@ -985,7 +988,7 @@ scripts/ss kubectl -n nitrite-staging get pod -l app.kubernetes.io/instance=ets 
 ```
 
 **On again**: `DEL ets:buyer:stop` after a look at why it is there, then Sync `nitrite-staging-ets` (it puts back one pod of each). Leave
-`ets:buyer:spent` and `ets:reserver:engine` as they are.
+`ets:buyer:spent` and `ets:reserver:engine` as they are. Last, when the pods run: the kinds of `ets.trainTypes` on again on the staff page.
 
 Rules in `templates/network.yaml` count only while the cluster enforces them (EKS Auto Mode: ConfigMap `amazon-vpc-cni` in
 `kube-system` with `enable-network-policy-controller: "true"`). Without it the programs' own check of the address is the lock.
