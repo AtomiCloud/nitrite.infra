@@ -19,6 +19,7 @@ ets:
   tag: 1.87.0
   pollerTag: v1.33.1
   trainTypes: "ets" # "ets,night" with tag 1.88.0 or newer (the chart refuses it before)
+  playRules: "9442=now" # the seats of this train free up right after each other, for tests with several people
   pay: true # paid at the play KTMB: no money
 # ---- the reserver (gitops/charts/reserver)
 fullname: ets-reserver

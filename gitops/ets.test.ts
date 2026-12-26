@@ -141,6 +141,9 @@ test.skipIf(!helm)('each pod gets the login data it needs and no more; no passwo
     'ets-recoverer': ['EMAIL', 'KEY'], 'ets-reserver': ['KEY'], 'ets-returner': ['EMAIL', 'KEY', 'PASSWORD'], 'play-ktmb': ['EMAIL', 'PASSWORD'],
   });
   expect(of('play-ktmb', 'tin')).toEqual(['ATOMI_CACHE__STATE__PASSWORD']);
+  const rules = (set: string[] = []) => pods(both(...on, ...set)) as any;
+  for (const [k, d] of Object.entries<any>(rules())) expect([k, env(d).ATOMI_PLAYKTMB__RULES]).toEqual([k, k === 'play-ktmb' ? '9442=now' : undefined]);
+  expect(env(rules(['ets.playRules='])['play-ktmb'])).not.toHaveProperty('ATOMI_PLAYKTMB__RULES');
   // tin starts no command without these two; the play KTMB never signs in to zinc, so not the real ones
   expect(env(p['play-ktmb'])).toMatchObject({ NITRITE_AUTH__CLIENT_ID: 'made-up', NITRITE_AUTH__CLIENT_SECRET: 'made-up' });
   for (const k of NAMES) {
