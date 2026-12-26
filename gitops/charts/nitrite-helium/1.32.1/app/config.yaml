@@ -1,0 +1,68 @@
+# yaml-language-server: $schema=./schema.json
+$schema: ./schema.json
+
+app:
+  landscape: lapras
+  platform: nitrite
+  service: helium
+  module: pollee
+  version: '1.0'
+  searcher:
+    mode: web
+    apiUrl: 'https://shuttleonline-api.ktmb.com.my'
+    appUrl: 'https://online-api.ktmb.com.my'
+    requestSignature: '4dcc60f2-91ba-478b-a849-834202a1a542'
+  populator:
+    delay: 0.5
+    # open days with waiting bookings to read again, at most this many per run (0 = off; start with 5)
+    # each one every 3 h (next 28 days) or 6 h (later)
+    # one lower-case word, so ATOMI_APP__POPULATOR__RECHECK can set it
+    recheck: 0
+    # hours without a KTMB call for the recheck after KTMB answered 429 or 403 (0 = only that run ends)
+    recheckpause: 6
+    # seconds to listen for the lists our own pollers publish before asking KTMB (0 = off; 20 at most)
+    pollerlists: 0
+  watcher:
+    delay: 1
+  poller:
+    # the overlapping poller sets of a date take turns, about half a beat apart, instead of drifting
+    takeTurns: false
+auth:
+  logto:
+    tokenEndpoint: 'http://localhost:3001/oidc/token'
+    clientId: ''
+    clientSecret: ''
+    resource: 'https://api.nitrite.local'
+    scopes: 'tin'
+
+zinc:
+  domain: 'zinc-api'
+  scheme: http
+  # beside the Shuttle: '', 'ets', 'ets,night'. Must hold every kind that is on sale
+  refundTrainTypes: ''
+
+kv:
+  live:
+    autoResubscribe: true
+    commandTimeout: 3000
+    connectTimeout: 3000
+    enableAutoPipelining: false
+    endpoints:
+      0: tin-livecache-master:6379
+    keyPrefix: ''
+    password: supersecret
+    readOnly: false
+    tls: false
+otel:
+  logging:
+    enabled: true
+    level: info
+    prettify: false
+    safe: true
+  metrics:
+    exporter:
+      interval: 1000
+      use: none
+  trace:
+    exporter:
+      use: none

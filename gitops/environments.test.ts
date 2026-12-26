@@ -40,6 +40,25 @@ const effective = (env: 'prod' | 'staging', svc: string): any => {
 };
 const BOTH = ['prod', 'staging'] as const;
 
+// A chart that an app names must exist in this repo and stand in its CHECKSUMS. A change that MOVES a chart folder (1.29.0 to 1.32.1) would otherwise
+// delete the one that the other environment still uses, and git takes such a delete without any conflict.
+test('every chart path that an app names exists here and stands in its CHECKSUMS', () => {
+  const paths = new Set<string>();
+  for (const a of [...prod, ...stagingAll]) {
+    for (const s of a.spec?.sources ?? (a.spec?.source ? [a.spec.source] : [])) {
+      if (typeof s.path === 'string' && s.path.startsWith('gitops/charts/') && String(s.repoURL ?? '').includes('nitrite.infra')) paths.add(s.path);
+    }
+  }
+  expect([...paths].length).toBeGreaterThan(0);
+  for (const p of paths) {
+    const [, , chart, version] = p.split('/');
+    expect([p, existsSync(join(root, p))]).toEqual([p, true]);
+    if (!version || !existsSync(join(root, `gitops/charts/${chart}/CHECKSUMS`))) continue; // a chart that lives here unversioned has no list
+    const sums = read(`gitops/charts/${chart}/CHECKSUMS`).split('\n').filter((l) => l.includes(`  ${version}/`));
+    expect([p, sums.length > 0]).toEqual([p, true]);
+  }
+});
+
 // PayNow rule: stop SELLING with BookingsEnabled=false in the zinc ExternalSecret (or the staff stop button); Payment:PayNow:Enabled stays true once PayNow was sold,
 // because false stops ALL of PayNow: no new refunds are sent and paid orders are no longer checked. The value zinc really gets is the Secret's env var,
 // else the values file, else zinc's default (false). A line deleted or set to false anywhere that decides = red.
@@ -440,6 +459,26 @@ describe.skipIf(!process.env.RENDER_DIR)('refund job: on in staging, off in prod
     const base = Bun.YAML.parse(read('gitops/nitrite/values/helium.yaml')) as any;
     expect([base.scheduler.enabled, base.refunder.enabled, base.reverter.enabled]).toEqual([false, false, false]);
     expect(cronJobs('staging').map((d) => d.metadata.name).sort()).toEqual(['helium-refunder', 'helium-scheduler']);
+  });
+});
+
+describe('helium recheck of open days: "list only" in staging, nothing in prod', () => {
+  const values = (env: string) => Bun.YAML.parse(read(`gitops/${env}/values/helium.yaml`)) as any;
+
+  test('staging: the scheduler reads at most 5 open days per run and does not listen to the pollers', () => {
+    const populator = values('nitrite-staging').scheduler.appSettings.app.populator;
+    expect(populator).toEqual({ recheck: 5 });
+  });
+
+  test('only the scheduler gets it: not the pollee ConfigMap, the refunder or the reverter', () => {
+    const v = values('nitrite-staging');
+    expect(JSON.stringify(v.appSettings)).not.toMatch(/recheck|pollerlists/);
+    expect(JSON.stringify(v.refunder)).not.toMatch(/recheck|pollerlists/);
+    expect(JSON.stringify(v.reverter)).not.toMatch(/recheck|pollerlists/);
+  });
+
+  test('production does not set it (the image default is off)', () => {
+    expect(read('gitops/nitrite/values/helium.yaml')).not.toMatch(/recheck|pollerlists/);
   });
 });
 
