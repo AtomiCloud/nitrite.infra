@@ -23,7 +23,9 @@ const PROD_NS = 'nitrite';
 const STAGING_NS = 'nitrite-staging';
 const SVCS = ['zinc', 'tin', 'helium', 'argon'] as const;
 // Apps that exist in STAGING only (no prod twin yet). Everything else must mirror prod.
-const STAGING_ONLY = ['silicon', 'quote', 'reserver'] as const;
+const STAGING_ONLY = ['silicon', 'quote'] as const;
+// In both, but each env has ONE values file of its own: staging does not stand on prod's (one decides nothing for the other).
+const OWN_VALUES = ['reserver'] as const;
 const prod = appsOf('prod');
 const stagingAll = appsOf('staging');
 const isStagingOnly = (a: any) => (STAGING_ONLY as readonly string[]).includes(a.metadata.name.replace(/^nitrite-(staging-)?/, ''));
@@ -67,6 +69,7 @@ test('nothing syncs tin or the Rust reserver by itself: no automated block, in a
 describe('Argo apps: staging mirrors prod', () => {
   test('same apps, same waves, same sync mode (tin manual in both)', () => {
     expect(staging.map((a) => suffix(a.metadata.name))).toEqual(prod.map((a) => suffix(a.metadata.name)));
+    for (const s of OWN_VALUES) for (const p of ['nitrite-', 'nitrite-staging-']) expect([...prod, ...staging].find((a) => a.metadata.name === p + s)!.spec.syncPolicy?.automated).toBeUndefined(); // it holds real seats, as tin
     for (const p of prod) {
       const s = staging.find((a) => suffix(a.metadata.name) === suffix(p.metadata.name))!;
       expect(s.metadata.name).toBe(`nitrite-staging-${suffix(p.metadata.name)}`);
@@ -78,10 +81,10 @@ describe('Argo apps: staging mirrors prod', () => {
     expect(staging.find((a) => a.metadata.name === 'nitrite-staging-tin')!.spec.syncPolicy?.automated).toBeUndefined();
   });
 
-  test('staging-only apps: exactly the listed ones, auto-synced (not the reserver: it holds real seats, as tin), none of them in prod', () => {
+  test('staging-only apps: exactly the listed ones, auto-synced, none of them in prod', () => {
     expect(stagingAll.filter(isStagingOnly).map((a) => a.metadata.name)).toEqual(STAGING_ONLY.map((s) => `nitrite-staging-${s}`));
     for (const s of STAGING_ONLY) expect(prod.some((a) => a.metadata.name.endsWith(s))).toBe(false);
-    for (const a of stagingAll.filter(isStagingOnly)) expect({ app: a.metadata.name, automated: a.spec.syncPolicy?.automated }).toEqual({ app: a.metadata.name, automated: a.metadata.name === 'nitrite-staging-reserver' ? undefined : { prune: true, selfHeal: true } });
+    for (const a of stagingAll.filter(isStagingOnly)) expect({ app: a.metadata.name, automated: a.spec.syncPolicy?.automated }).toEqual({ app: a.metadata.name, automated: { prune: true, selfHeal: true } });
   });
 
   test('every app lands in its own namespace and reads its own overlay', () => {
@@ -94,7 +97,7 @@ describe('Argo apps: staging mirrors prod', () => {
       for (const s of a.spec.sources ?? [a.spec.source]) {
         if (s.path?.startsWith('gitops/nitrite')) expect(s.path).toStartWith('gitops/nitrite-staging/');
         const vf: string[] = s.helm?.valueFiles ?? [];
-        if (vf.length && isStagingOnly(a)) {
+        if (vf.length && (isStagingOnly(a) || (OWN_VALUES as readonly string[]).includes(suffix(a.metadata.name)))) {
           // no prod base: only the staging values of the SAME service
           expect(vf).toEqual([`\$values/gitops/nitrite-staging/values/${suffix(a.metadata.name)}.yaml`]);
         } else if (vf.length) {
@@ -1233,7 +1236,6 @@ describe.skipIf(!R || !existsSync(join(R ?? '', 'staging')))('rendered envs', ()
     // helium-refunder: pays back bookings without a ticket; production waits for one word. helium-scheduler: reads KTMB, off in production
     // quote: the internal quote service (its app, its read-only DB role password, its private model store and the
     // retrain CronJobs), staging only
-    // helium-reserver: the reserver in Rust, 0 pods, staging only
     // silicon: the backoffice (staff site) and its sign-in app Job + ConfigMap, staging only
     expect([...s].filter((x) => !p.has(x)).sort()).toEqual([
       'Cluster/quote-store',
@@ -1245,7 +1247,6 @@ describe.skipIf(!R || !existsSync(join(R ?? '', 'staging')))('rendered envs', ()
       'CronJob/helium-scheduler',
       'CronJob/quote-retrain-nightly',
       'CronJob/quote-retrain-requests',
-      'Deployment/helium-reserver',
       'Deployment/nitrite-silicon',
       'Deployment/quote',
       'ExternalSecret/quote',
