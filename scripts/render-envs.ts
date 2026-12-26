@@ -91,27 +91,38 @@ export function cloneEnv(env: Record<string, string | undefined> = process.env, 
   return out;
 }
 
-function gitChart(cache: string, repoURL: string, rev: string, path: string, valueFiles: string[], fallbackRev?: string): string {
+/**
+ * One revision of a git repo in `dir`: a branch or a tag, or a commit by its full sha (`git clone --branch` refuses a sha, so that one is
+ * fetched by itself). Never another revision instead: what cannot be fetched is an error, and nothing is left behind.
+ */
+export function cloneAt(repoURL: string, rev: string, dir: string): void {
+  const sha = /^[0-9a-f]{40}$/.test(rev);
+  const clone = (forceHttps: boolean) => {
+    const env = cloneEnv(process.env, forceHttps);
+    for (const k of ['GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE']) delete env[k]; // inside a git hook they point at THIS repo
+    const steps = sha
+      ? [['init', '-q', dir], ['-C', dir, 'fetch', '-q', '--depth', '1', repoURL, rev], ['-C', dir, 'checkout', '-q', '--detach', rev]]
+      : [['clone', '-q', '--depth', '1', '--branch', rev, repoURL, dir]];
+    let p!: { exitCode: number; stderr: Buffer };
+    for (const s of steps) if ((p = Bun.spawnSync(['git', ...s], { env, stdout: 'pipe', stderr: 'pipe' })).exitCode !== 0) break;
+    return p;
+  };
+  let p = clone(false);
+  if (p.exitCode !== 0 && !process.env.RENDER_SSH_ONLY) {
+    rmSync(dir, { recursive: true, force: true });
+    p = clone(true); // an ssh agent without a key for this repo: try https (public repos, or with a token). RENDER_SSH_ONLY=1 (CI with the zinc read key) turns this off
+  }
+  if (p.exitCode === 0) return;
+  rmSync(dir, { recursive: true, force: true }); // else the next run would take the half for the whole
+  throw new Error(`git clone ${repoURL} @ ${rev} failed (a private repo needs an ssh key in an agent, or RENDER_GITHUB_TOKEN / GH_TOKEN that can read it):\n${p.stderr.toString().replace(/AUTHORIZATION: basic \S+/g, 'AUTHORIZATION: basic ***')}`);
+}
+
+export function gitChart(cache: string, repoURL: string, rev: string, path: string, valueFiles: string[]): string {
   // Canonical clone, never modified. Each set of value files gets its OWN working
   // copy (keyed by their contents), because pruning edits Chart.yaml: one env's
   // pruning must never hide a dependency another env (or a later edit) enables.
   const canon = join(cache, `${repoURL.replace(/[^A-Za-z0-9]+/g, '_')}@${rev}`);
-  if (!existsSync(canon)) {
-    try {
-      const clone = (forceHttps: boolean) => Bun.spawnSync(['git', 'clone', '-q', '--depth', '1', '--branch', rev, repoURL, canon], { env: cloneEnv(process.env, forceHttps), stdout: 'pipe', stderr: 'pipe' });
-      let p = clone(false);
-      if (p.exitCode !== 0 && !process.env.RENDER_SSH_ONLY) {
-        rmSync(canon, { recursive: true, force: true });
-        p = clone(true); // an ssh agent without a key for this repo: try https (public repos, or with a token). RENDER_SSH_ONLY=1 (CI with the zinc read key) turns this off
-      }
-      if (p.exitCode !== 0) throw new Error(`git clone ${repoURL} @ ${rev} failed (a private repo needs an ssh key in an agent, or RENDER_GITHUB_TOKEN / GH_TOKEN that can read it):\n${p.stderr.toString().replace(/AUTHORIZATION: basic \S+/g, 'AUTHORIZATION: basic ***')}`);
-    } catch (e) {
-      // dev only: nitrite.zinc's branch `ets` may not be pushed yet; the chart of main stands in for the render
-      if (!fallbackRev) throw e;
-      console.error(`${repoURL}: branch ${rev} not found, rendering with ${fallbackRev} instead`);
-      return gitChart(cache, repoURL, fallbackRev, path, valueFiles);
-    }
-  }
+  if (!existsSync(canon)) cloneAt(repoURL, rev, canon);
   const key = createHash('sha256').update(valueFiles.map((f) => `${f}\0${readFileSync(f, 'utf8')}`).join('\0')).digest('hex').slice(0, 12);
   const dir = `${canon}__${key}`;
   if (!existsSync(dir)) cpSync(canon, dir, { recursive: true });
@@ -188,7 +199,7 @@ function renderSource(src: any, ns: string, cache: string, dev = false): string 
       .map((f) => readFileSync(join(dir, f), 'utf8'))
       .join('\n---\n');
   }
-  return helm(refuseOverrides(gitChart(cache, src.repoURL, src.targetRevision, src.path, valuePaths, dev ? 'main' : undefined), `${src.repoURL} ${src.path}`));
+  return helm(refuseOverrides(gitChart(cache, src.repoURL, src.targetRevision, src.path, valuePaths), `${src.repoURL} ${src.path}`));
 }
 
 export function renderAll(out: string): Record<string, string[]> {

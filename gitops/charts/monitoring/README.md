@@ -40,6 +40,8 @@ real Grafana with a made-up sign-in.
 - After the first install look at `kubectl -n monitoring get grafananotificationpolicy`: it can fail once, because the
   webhooks are written in the same moment. The operator tries again by itself. While it is not ready, Grafana sends nothing.
 - 14, monitoring-behind: Alloy uses its whole CPU or a part writes too many lines.
+- 2c, ets-needs-person, and 2d, ets-look-later: every line of tin and helium with the field `alert` = `ets_...`. A new word goes to 2c by
+  itself (a call in production); the list in both questions names the words that can wait. One message for each word and booking.
 - 15, audit-line-lost: zinc logged "ALERT audit trail: a line could not be written" in the last 5 minutes (a message, not a call).
   Grafana only until `alarms.send`. The lines are listed on the board Needs a person. Production collects the logs of tin and
   helium only (values.yaml `collect.nitrite.logs`): add `zinc` there when production collection goes on, or this alarm is blind there.
