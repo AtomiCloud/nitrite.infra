@@ -8,6 +8,12 @@
 # boost, KtmbNotPaid), Notification + Smtp and api.configChecksum settings in the base. They are repeated below
 # (same values, harmless); the "prod stays off" notes below are history. Staging-only: hosts, bucket, issuer, Guarantee.
 appSettings: &settings
+  # Ending trips whose train KTMB does not run, and the mails about it: BOTH OFF (they go on only together, after a real test mail).
+  # Written out to be seen; zinc's own settings say false too. A false here cannot beat a true in the chart (gap G12 in the base file).
+  App:
+    NotRunning:
+      AutoCancel: false
+      Email: false
   Cors:
     - Name: AllowAll
       Origins: [https://staging.snatcherseal.com]
