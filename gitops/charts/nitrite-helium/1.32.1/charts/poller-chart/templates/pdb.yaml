@@ -1,0 +1,10 @@
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ include "poller-chart.fullname" . }}
+  labels: {{- include "poller-chart.labels" . | nindent 4 }}
+  annotations: {{- include "poller-chart.annotations" . | nindent 4 }}
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels: {{- include "poller-chart.selectorLabels" . | nindent 6 }}

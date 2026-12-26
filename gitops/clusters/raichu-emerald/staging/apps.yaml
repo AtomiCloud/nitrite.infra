@@ -144,7 +144,7 @@ spec:
     # The chart is a checked copy in this repo (scripts/vendor-chart helium <version>, dependencies built clean, checksums): the service repo is private and Argo CD never reads it for the chart. set-image-tags moves it with the image tag.
     - repoURL: git@github.com:AtomiCloud/nitrite.infra.git
       targetRevision: main
-      path: gitops/charts/nitrite-helium/1.29.0
+      path: gitops/charts/nitrite-helium/1.32.1
       helm:
         releaseName: helium
         valueFiles: [$values/gitops/nitrite/values/helium.yaml, $values/gitops/nitrite-staging/values/helium.yaml]
