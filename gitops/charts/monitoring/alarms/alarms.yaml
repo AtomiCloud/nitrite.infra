@@ -232,3 +232,18 @@
   means: 'Monitoring: {{ $labels.why }}{{ if $labels.label_value }} ({{ $labels.label_value }}){{ end }}'
   do: Look at the dashboard Website and pods, which part writes so much. Its log level is probably too low.
   no_data: silent here; without Alloy no sign of life comes, that is alarm 8
+
+- no: 15
+  name: audit-line-lost
+  page: false
+  for: 0s
+  # zinc logs ONE error when the audit trail refuses a line (docs/ops/audit-trail.md of zinc). It is plain text, so the
+  # store has no fields for it, only words inside the message: a first line "fail: App.Modules.Audit.AuditTrailWriter[0]",
+  # then "ALERT audit trail: a line could not be written (late): kind ..., row ..., booking ...", where the word in
+  # brackets is late, lost or act_fails. Any such line in the last 5 minutes. No general "ALERT " rule exists, so this one
+  # names the line
+  logs: |
+    _time:5m {service="zinc"} _msg:"ALERT audit trail: a line could not be written"* | stats by (namespace) count() events
+  means: 'zinc could not write an audit line {{ $values.A.Value }} time(s) in the last 5 minutes. The word in brackets in the line tells which: late = the act went on, the line waits in the table AuditTrailLate; lost = the act went on, the line is gone; act_fails = the act itself (a purchase, cancel or refund) did NOT go through'
+  do: Read the line in the log of zinc (service zinc, the words late, lost or act_fails in brackets, then kind, row and booking) or on the board Needs a person. A late line waits in AuditTrailLate until it is moved by hand (docs/ops/audit-trail.md of zinc); this alarm ends by itself after 5 minutes, the table does not.
+  no_data: normal, zinc logs this only when a line cannot be written
