@@ -100,7 +100,7 @@ spec:
     # nitrite.zinc restarted staging's zinc-api by itself, with new settings and the old image. set-image-tags moves it
     # together with the image. Never older than the image.
     - repoURL: git@github.com:AtomiCloud/nitrite.zinc.git
-      targetRevision: v1.133.0 # chart-ref:zinc (a release tag of nitrite.zinc, with "v")
+      targetRevision: v1.134.0 # chart-ref:zinc (a release tag of nitrite.zinc, with "v")
       path: infra/root_chart
       helm:
         releaseName: zinc
