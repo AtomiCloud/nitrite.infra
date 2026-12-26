@@ -61,6 +61,9 @@ appSettings: &settings
     # At most 3 times per booking, the same as prod (owner, 25 Dec 2026).
     MaxSlotsPerLine: 3
     SlotAwareBuyerConfirmed: true
+    # Orders for trains other than the Shuttle: OFF. Written out to be seen; zinc's own settings say false too, and that is the lock.
+    # A zinc release that does not know this setting may refuse to start: it goes in together with the release that has it.
+    OtherTrainTypes: false
     # Priority boost on a multi-time booking (one boost covers every chosen time, one fee = the highest). Multi-time
     # boosts count in a separate per-train pool (MultiSlotPriorityCap; unset = the train's single-time cap), so
     # single-time priority customers are never crowded out. MaxOpenMultiSlotBookings caps open multi-time bookings per
@@ -115,7 +118,7 @@ api:
   configChecksum:
     enabled: true
   image:
-    tag: 1.131.0@sha256:6b3fe8d0867973167a5ff39a9484805082953b09db038e89ffe990e3b7a13e2e # image-tag:zinc (scripts/set-image-tags --env staging)
+    tag: 1.135.0@sha256:0aa78cde76382ab5163db907995201c79115980a5281b6313fc0dc97a1f2c216 # image-tag:zinc (scripts/set-image-tags --env staging)
   # Two pods, autoscaling, health checks, memory: from the base since the prod day (2026-12-25).
   ingress:
     hosts:
@@ -127,4 +130,4 @@ api:
 migration:
   appSettings: *settings
   image:
-    tag: 1.131.0@sha256:3c0f06c10112fcc025a70e87fa85a085e22f4d8f7408d86a15a57a1d30c670fd # image-tag:zinc (scripts/set-image-tags --env staging)
+    tag: 1.135.0@sha256:2001cb7b51daa8a91148641f4dfaa4f48143efa8f3b1a275e637106e1d1dc9d9 # image-tag:zinc (scripts/set-image-tags --env staging)
