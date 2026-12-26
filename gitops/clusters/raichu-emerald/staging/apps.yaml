@@ -52,7 +52,7 @@ spec:
     # The sign-in chart is kept IN this repo (gitops/charts/aldehyde-lithium/v1.9.0, scripts/vendor-chart lithium <version>, checked by checksums), not read from a package.
     - repoURL: git@github.com:AtomiCloud/nitrite.infra.git
       targetRevision: main
-      path: gitops/charts/aldehyde-lithium/v1.9.0 # STAGING first, two pods: needs chart v1.9.0 (spread, PDB, pre-stop sleep, DB pool size). Prod stays v1.6.0
+      path: gitops/charts/aldehyde-lithium/v1.9.0 # two pods: needs chart v1.9.0 (spread, PDB, pre-stop sleep, DB pool size). Same as prod
       helm:
         releaseName: lithium
         valueFiles: [$values/gitops/nitrite/values/lithium.yaml, $values/gitops/nitrite-staging/values/lithium.yaml]

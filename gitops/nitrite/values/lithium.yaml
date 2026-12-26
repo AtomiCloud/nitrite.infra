@@ -21,12 +21,12 @@ bromine:
 
 fullnameOverride: lithium
 
-# Fork build pinned by commit (aldehyde.logto merge bd9b30560a07688e655648ae7040abf8bfae535d: PR 3 seal loader +
-# Shimmer on top of PR 4 test account; chart >= v1.5.0). CI publishes sha-<full commit> for every aldehyde push, so
+# Fork build pinned by commit (aldehyde.logto c20b0043ae280662ff953872c206d732b7c6a558: PR 6, Logto's own loading picture and
+# buttons, no moving seal (owner 2026-12-24); on top of PR 4 test account; chart >= v1.5.0). CI publishes sha-<full commit> for every aldehyde push, so
 # this never moves under us (the old mutable 1.46.0 tag could). Migrations still target the upstream version.
-# Both envs since the owner prod batch (2026-12-21). The test account (app.testAccount) stays STAGING ONLY.
+# Both envs. The test account (app.testAccount) stays STAGING ONLY.
 image:
-  tag: sha-bd9b30560a07688e655648ae7040abf8bfae535d
+  tag: sha-c20b0043ae280662ff953872c206d732b7c6a558
   alterationTarget: 1.46.0
 
 # Secret "lithium" (DB_URL from the CNPG app user) is made by
@@ -44,10 +44,26 @@ app:
   #   scripts/ss kubectl -n nitrite port-forward svc/lithium 3002:3002
   adminEndpoint: http://localhost:3002
   trustProxyHeader: 1
+  # Logto's default is 20 per pool, up to 60 connections per pod; the database allows 200.
+  databasePoolSize: 10
 
-replicaCount: 1
+replicaCount: 1 # used only while autoscaling is off
+# TWO PODS OR MORE (owner 2026-12-24), needs chart v1.9.0. CPU only (Logto uses ~80-110% of its memory request: a memory target
+# would pin it at the max). The HPA owns the count. Two new pods at once, never fewer ready.
+# One more pod at 200% of what it asks for = 0.2 CPU (limit 1), for the same reason as argon.
+# Drain: 15 s sleep, grace 45.
+autoscaling: { enabled: true, minReplicas: 2, maxReplicas: 3, targetCPUUtilizationPercentage: 200 }
+rollingUpdate: { maxSurge: 2, maxUnavailable: 0 }
+minReadySeconds: 10
+preStopSleepSeconds: 15
+terminationGracePeriodSeconds: 45
+# nodeTaintsPolicy Honor: servers our pods may not use (tainted) are IGNORED; minDomains 2: two pods stay on two servers. With 3 usable servers a 4th pod may share one.
+topologySpreadConstraints:
+  - { maxSkew: 1, topologyKey: kubernetes.io/hostname, whenUnsatisfiable: DoNotSchedule, minDomains: 2, nodeTaintsPolicy: Honor, matchLabelKeys: [pod-template-hash] }
+podDisruptionBudget: { enabled: true, maxUnavailable: 1 }
 resources:
-  requests: { cpu: 100m, memory: 256Mi }
+  # memory: what sign-in really uses (346-370 MiB, measured 2026-12-23), so it is not the first to go when a server runs out of memory.
+  requests: { cpu: 100m, memory: 384Mi }
   limits: { cpu: "1", memory: 768Mi }
 
 ingress:
@@ -63,6 +79,10 @@ ingress:
     alb.ingress.kubernetes.io/success-codes: "200,204"
     # external-dns writes the Cloudflare CNAME (DNS-only); TTL 60 for quick cutovers.
     external-dns.alpha.kubernetes.io/ttl: "60"
+    # A dead server leaves the load balancer after ~20 s (2 failures x 10 s), not ~30 s (15 s x 2) as before.
+    alb.ingress.kubernetes.io/healthcheck-interval-seconds: "10"
+    alb.ingress.kubernetes.io/healthcheck-timeout-seconds: "5"
+    alb.ingress.kubernetes.io/unhealthy-threshold-count: "2"
   hosts:
     - host: auth.snatcherseal.com
       paths:
@@ -81,7 +101,8 @@ maincache:
   storage:
     enabled: false
   resources:
-    requests: { cpu: 25m, memory: 256Mi }
+    # asks only for what it uses (11-16 MB, measured 2026-12-23)
+    requests: { cpu: 25m, memory: 64Mi }
     limits: { memory: 512Mi }
 
 # Bootstrap master M2M (RUNBOOK 6): the chart's Job lithium-bootstrap-m2m
