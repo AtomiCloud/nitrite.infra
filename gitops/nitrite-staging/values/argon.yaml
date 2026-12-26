@@ -16,7 +16,7 @@ env:
   # ETS (KTMB express trains), STAGING ONLY: the ETS pages of the website (prod: unset = no page). Together with zinc's Ets settings.
   ETS_ENABLED: "true"
   # ETS and night trains go through the cart and the checkout, so an order reaches the pods of values/ets.yaml. On LAST, when those
-  # pods run; off FIRST, before they stop: else an order is paid that nobody buys. Needs v1.83.0; an older website does not know it.
+  # pods run. It is no stop: that is zinc's staff page (RUNBOOK "ETS and night pods"). Needs v1.83.0; an older website does not know it.
   ETS_ENGINE: "true"
   # Old links to staff pages (bookings, users ...) go to the back office of this site; unset = off. Staging only until production has one.
   BACKOFFICE_SITE_URL: https://backoffice.staging.snatcherseal.com
