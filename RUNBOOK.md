@@ -942,11 +942,13 @@ Its cookie secret is its own (SSM `/nitrite-staging/raichu/silicon/LOGTO_COOKIE_
   and a removed one with a live rule breaks the shared load balancer); (3) the Logto app by hand last. Its sign-in step is a Sync
   hook of the same app (`gitops/nitrite-staging/lithium/silicon`); the sign-in app `nitrite-staging-lithium` is not involved.
 
-### Two reservers (STAGING ONLY): tin-reserver in Go, helium-reserver in Rust
+### Two reservers: tin-reserver in Go, helium-reserver in Rust
 
 Only one of them calls KTMB. The key `reserver:engine` on STATE says which: no key or `go` = tin-reserver, `rust` =
 helium-reserver, `off` = nobody. Both read it every second; the one that takes over waits 3 more seconds.
-helium-reserver has 0 pods until `gitops/nitrite-staging/values/reserver.yaml` says `enabled: true`.
+helium-reserver has 0 pods until `values/reserver.yaml` of that environment says `enabled: true`. The commands below name staging;
+production has its own app `nitrite-reserver`, its own `gitops/nitrite/values/reserver.yaml` and its own key on its own STATE.
+**Production's tin must be 1.82.0 or newer with `reserver.engineKey` first**: an older one ignores the key and calls beside Rust.
 
 Stop everything: `SET reserver:engine off`. No new call after 1 second; a Reserve that is already on its way ends by itself (60
 seconds at most) and its seat still goes to the buyer. helium-reserver also stops 2 seconds after STATE went silent.
@@ -954,9 +956,10 @@ seconds at most) and its seat still goes to the buyer. helium-reserver also stop
 it does not log `this reserver only watches`: scale tin-reserver to 0. `go` is not a stop: tin-reserver calls then, if
 it has pods. Pods to 0: `enabled: false` and Sync.
 
-The app `nitrite-staging-reserver` has no automated sync, as tin: after every merge a person reads the diff and presses Sync.
+The apps `nitrite-staging-reserver` and `nitrite-reserver` have no automated sync, as tin: after every merge a person reads the diff and presses Sync.
 **After the first merge press Sync at once** (0 pods, harmless): until then the app is `Missing`, so `nitrite-staging` is not
-Healthy and the root may wait there and not go on to monitoring and dev.
+Healthy and the root may wait there and not go on to monitoring and dev. `nitrite-reserver` hangs on the root itself: until its
+Sync the root may not go on to staging either.
 After a change of Secret `tin` restart it by hand, as tin: `scripts/ss kubectl -n nitrite-staging rollout restart deployment/helium-reserver`.
 
 Switch over, in this order. While tin-reserver has no pods (`ktmbLoginReplicas: 0`), set the key to `off` before it gets any:
@@ -964,8 +967,7 @@ that switch starts loginer, enricher, poller and tin-reserver together.
 
 1. `SET reserver:engine off` on STATE, and only then Sync `nitrite-staging-tin` with a tin that has `reserver.engineKey:
    "reserver:engine"` in its values. An older tin goes on calling, whatever the key says. Check its log for `Reserver engine`.
-2. The image is PRIVATE and stays so: the servers must be able to read it, by themselves or with `image.pullSecret`. Else the pod
-   stays in `ImagePullBackOff`. tin-buyer runs with `buyer.reportHolds: true` (staging has it).
+2. The image is public, as those of the other programs. tin-buyer runs with `buyer.reportHolds: true` (staging has it).
    Then `values/reserver.yaml`: the image tag, `ktmbUrl`, every account by loginKey in the order of tin, `enabled: true`. The pod
    only watches. The first account is `ktmb.loginKey` of tin (`login-session`). The others are what this prints, in the same
    order (names only, no mail, no password):

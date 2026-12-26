@@ -7,7 +7,7 @@
 #     scripts/set-image-tags --env staging (default) | --env prod.
 #   - tin stays MANUAL sync, as in prod.
 #   - nitrite-staging-quote (the internal quote service): STAGING ONLY, no prod twin yet.
-#   - nitrite-staging-reserver (the reserver in Rust, 0 pods until values/reserver.yaml says enabled): STAGING ONLY, manual sync as tin.
+#   - nitrite-staging-reserver (the reserver in Rust, 0 pods until values/reserver.yaml says enabled) reads staging's values only, manual sync as tin.
 # environments.test.ts keeps this file in step with prod.
 ---
 apiVersion: argoproj.io/v1alpha1

@@ -233,3 +233,34 @@ spec:
   syncPolicy:
     automated: { prune: true, selfHeal: true }
     syncOptions: [RespectIgnoreDifferences=true]
+---
+# The reserver in Rust beside tin-reserver. OFF: 0 pods until gitops/nitrite/values/reserver.yaml says enabled.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: nitrite-reserver
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "3"
+  labels:
+    durian.cloud/landscape: raichu
+    durian.cloud/platform: nitrite
+    durian.cloud/service: helium
+spec:
+  project: default
+  sources:
+    - repoURL: git@github.com:AtomiCloud/nitrite.infra.git
+      targetRevision: main
+      path: gitops/charts/reserver
+      helm:
+        releaseName: helium-reserver
+        valueFiles: [$values/gitops/nitrite/values/reserver.yaml]
+    - repoURL: git@github.com:AtomiCloud/nitrite.infra.git
+      targetRevision: main
+      ref: values
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: nitrite
+  # It drives real KTMB holds as tin does: NO automated sync, no selfHeal (see nitrite-staging-reserver).
+  syncPolicy:
+    syncOptions: [CreateNamespace=false]

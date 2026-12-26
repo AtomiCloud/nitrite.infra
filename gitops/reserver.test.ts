@@ -1,6 +1,6 @@
-// The reserver in Rust (gitops/charts/reserver), staging only and OFF: 0 pods until values/reserver.yaml says enabled.
+// The reserver in Rust (gitops/charts/reserver), in staging and production, both OFF: 0 pods until values/reserver.yaml says enabled.
 import { expect, test } from 'bun:test';
-import { existsSync, readFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { docsOf } from '../scripts/render-envs';
 
@@ -28,7 +28,6 @@ test('off, one pod at most, and a block of KTMB stops nothing by itself', () => 
   // names only: an account is never written with its mail or password
   for (const a of values.accounts) expect(Object.keys(a).filter((k) => !['loginKey', 'number'].includes(k))).toEqual([]);
   expect(JSON.stringify(values.accounts)).not.toContain('@');
-  expect(existsSync(join(root, 'gitops/nitrite/values/reserver.yaml'))).toBe(false);
 });
 
 test('the accounts are those of tin, in the order of tin: the first one has the plain keys of the login', () => {
@@ -72,6 +71,42 @@ test('tin-reserver of staging reads the key that says which reserver calls, and 
   expect(yaml(`gitops/charts/nitrite-tin/${tin.image.tag}/charts/golang-chart/app/settings.yaml`).reserver.engineKey).toBe('');
   // another name of the keys here would mean another switch than the one tin reads
   expect(values.settings.ATOMI_RESERVER__NAMES__OWN).toBeUndefined();
+});
+
+const PROD = join(root, 'gitops/nitrite/values/reserver.yaml');
+const prod = Bun.YAML.parse(readFileSync(PROD, 'utf8')) as any;
+
+test('production: off, no address of KTMB, and the settings of staging', () => {
+  expect([prod.enabled, prod.ktmbUrl]).toEqual([false, '']);
+  expect(prod).toEqual({ ...values, enabled: false, ktmbUrl: '', image: prod.image });
+  expect(prod.image.tag).toMatch(/^v\d+\.\d+\.\d+$/); // each environment moves its image by itself
+});
+
+// What `enabled` needs in production's tin. Pure, so that the day somebody says enabled is tested today.
+const missing = (tin: any, reserver: any): string[] => [
+  ...(Bun.semver.order(String(tin.image.tag), '1.82.0') < 0 ? ['tin 1.82.0: an older one ignores the key and calls beside Rust'] : []),
+  ...(tin.appSettings.reserver?.engineKey === 'reserver:engine' ? [] : ['reserver.engineKey']),
+  ...(reserver.several.stopAfterWin && tin.appSettings.buyer?.reportHolds !== true ? ['buyer.reportHolds'] : []),
+];
+test('production: enabled only beside a tin that knows which reserver calls', () => {
+  const tin = Bun.YAML.parse(readFileSync(join(root, 'gitops/nitrite/values/tin.yaml'), 'utf8')) as any;
+  if (prod.enabled) expect(missing(tin, prod)).toEqual([]);
+  expect(missing({ image: { tag: '1.66.0' }, appSettings: {} }, prod)).toHaveLength(3);
+  const good = { image: { tag: '1.82.0' }, appSettings: { reserver: { engineKey: 'reserver:engine' }, buyer: { reportHolds: true } } };
+  expect(missing(good, prod)).toEqual([]);
+  expect(missing({ ...good, image: { tag: '1.9.0' } }, prod)).toHaveLength(1); // numbers, not letters
+});
+
+test.skipIf(!helm)('production: 0 pods, no HPA, no address, and every key it reads is in Secret tin of production', () => {
+  const r = Bun.spawnSync([helm!, 'template', 'helium-reserver', join(root, 'gitops/charts/reserver'), '-f', PROD]);
+  expect(r.success).toBe(true);
+  const docs = docsOf(r.stdout.toString());
+  expect(docs.map((d) => [d.kind, d.spec.replicas])).toEqual([['Deployment', 0]]);
+  const env = docs[0].spec.template.spec.containers[0].env;
+  expect(env.find((e: any) => e.name === 'ATOMI_KTMB__APP_URL').value || '').toBe('');
+  const es = Bun.YAML.parse(readFileSync(join(root, 'gitops/nitrite/secrets/tin/externalsecret.yaml'), 'utf8')) as any;
+  const has = [es].flat().flatMap((d: any) => (d?.spec?.data ?? []).map((x: any) => x.secretKey));
+  for (const e of env.filter((x: any) => x.valueFrom)) expect(has).toContain(e.valueFrom.secretKeyRef.key);
 });
 
 test.skipIf(!helm)('the values for several accounts belong together: a mix is refused', () => {

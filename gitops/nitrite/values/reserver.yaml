@@ -1,0 +1,17 @@
+# PRODUCTION: the reserver in Rust beside tin-reserver. OFF: 0 pods. staging's values have the same settings and the reasons.
+#
+# It may start only when production's tin knows the key that says which reserver calls (tin 1.82.0 or newer with
+# reserver.engineKey "reserver:engine" in values/tin.yaml): an older tin ignores the key and calls KTMB beside this one.
+# reserver.test.ts refuses `enabled` before that. The order of the steps: RUNBOOK "Two reservers".
+enabled: false
+image:
+  tag: v1.32.0 # a helium release; v1.31.1 and older have no reserver
+ktmbUrl: "" # which KTMB it calls. The chart refuses `enabled` without it
+# loginKeys in the order of tin (its first account first); add at the end only. No mail, no password.
+accounts:
+  - { loginKey: login-session, number: "1" }
+several:
+  stopAfterWin: true # needs buyer.reportHolds: true in values/tin.yaml
+  maxPods: 1
+settings:
+  ATOMI_RESERVER__STOP_ON_BLOCK: "false" # on only in tests, races and first tries somebody watches, until the owner says yes
