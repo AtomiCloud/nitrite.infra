@@ -45,7 +45,8 @@ test('the switch: the refund job covers the same train types first, else a custo
   const helium = yaml('gitops/nitrite-staging/values/helium.yaml');
   const sorted = (t?: string) => (t ?? '').split(',').filter(Boolean).sort();
   const refunds = (h: any) => (h.refunder.enabled && Bun.semver.order(h.refunder.image.tag.slice(1), '1.31.0') >= 0 ? sorted(h.refunder.appSettings.zinc?.refundTrainTypes) : []);
-  if (values.enabled) expect(refunds(helium)).toEqual(sorted(values.ets.trainTypes));
+  expect(refunds(helium)).toEqual(sorted(values.ets.trainTypes)); // also while the pods are off: an order may still be open
+  expect(yaml('gitops/nitrite/values/helium.yaml').refunder.appSettings?.zinc?.refundTrainTypes).toBeUndefined(); // production sells the Shuttle only
   // the rule itself, today
   const job = (tag: string, types?: string) => ({ refunder: { enabled: true, image: { tag }, appSettings: { zinc: { refundTrainTypes: types } } } });
   expect(refunds(job('v1.32.1', 'night,ets'))).toEqual(['ets', 'night']);
