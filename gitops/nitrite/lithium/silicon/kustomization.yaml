@@ -1,0 +1,25 @@
+# silicon's own sign-in step, part of the Argo app nitrite-silicon (NOT of the sign-in app nitrite-lithium, whose render does not know it).
+# Base = PROD; staging patches it (gitops/nitrite-staging/lithium/silicon). A Sync hook in wave -2: it runs BEFORE silicon's ExternalSecret
+# (wave -1) and the pod, so the ExternalSecret finds the app id and secret on its first try.
+# Also builds the Secret of silicon (the ExternalSecret next door in ../../secrets/silicon).
+# silicon-app.ts is the same file for every environment, only its two addresses differ (job.yaml). Its first comment still says STAGING ONLY:
+# the text of the file is part of its ConfigMap's name, so one changed letter runs staging's Job again. Correct it with the next real change.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: nitrite
+resources:
+  - job.yaml
+  - ../../secrets/silicon
+# The script is mounted from its own ConfigMap (name + content hash), created before the Job.
+configMapGenerator:
+  - name: lithium-silicon-app
+    files:
+      - silicon-app.ts
+generatorOptions:
+  labels:
+    durian.cloud/landscape: raichu
+    durian.cloud/platform: nitrite
+    durian.cloud/service: silicon
+    durian.cloud/module: signin-app
+  annotations:
+    argocd.argoproj.io/sync-wave: "-3"
