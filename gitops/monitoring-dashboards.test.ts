@@ -90,6 +90,23 @@ test('the board texts: "none waiting" where nothing waits, a colour of its own f
   const colours = over.fieldConfig.overrides.filter((o: any) => o.properties.some((x: any) => x.id === 'color')).map((o: any) => o.properties.find((x: any) => x.id === 'color').value.fixedColor);
   expect(colours.length).toBe(15);
   expect(new Set(colours).size).toBe(15);
+  // Grafana applies the overrides IN ORDER and a byName matcher sees the name as it is at that moment: a rename that stands
+  // before a colour rule hides the old name from it (the live board gave two kinds the same yellow). Walk each kind through them.
+  const kinds = over.fieldConfig.overrides.filter((o: any) => o.properties.some((x: any) => x.id === 'color')).map((o: any) => o.matcher.options as string);
+  const finalColours = kinds.map((raw) => {
+    let name = raw;
+    let colour: string | undefined;
+    for (const o of over.fieldConfig.overrides) {
+      if (o.matcher.options !== name) continue;
+      for (const p of o.properties) {
+        if (p.id === 'displayName') name = p.value;
+        if (p.id === 'color') colour = p.value.fixedColor;
+      }
+    }
+    return colour;
+  });
+  expect(finalColours.every((c: unknown) => typeof c === 'string')).toBe(true); // every kind gets a colour, also after its rename
+  expect(new Set(finalColours).size).toBe(15);
   const bought = panels.find((p: any) => p.title === 'Got a ticket');
   const status = panels.find((p: any) => p.title === 'Bookings by status');
   expect(bought.description).toContain('last 7 full days');

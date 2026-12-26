@@ -90,7 +90,8 @@ const lines = (title: string, unit: string, queries: Query[], about: string, o: 
     fieldConfig: {
       // the colour follows the name, so a line keeps its colour when another one comes or goes
       defaults: { color: { mode: 'palette-classic-by-name' }, decimals: o.decimals ?? whole(unit), min: 0, max: o.max, custom: { lineWidth: 2, fillOpacity: 0, showPoints: 'auto', pointSize: 4, spanNulls: 300_000, axisSoftMax: o.softMax ?? 1 } },
-      overrides: [...renamed(o.names), ...(o.colours ?? [])],
+      // a rename that stands before a colour rule hides the old name from it: where a name has a colour rule, the rule renames too
+      overrides: [...renamed(Object.fromEntries(Object.entries(o.names ?? {}).filter(([id]) => !(o.colours ?? []).some((c) => c.matcher.options === id)))), ...(o.colours ?? [])],
     },
     options: { legend: { displayMode: 'list', placement: 'bottom', showLegend: queries.length > 1 || Boolean(queries[0]![1]) }, tooltip: { mode: 'multi', sort: 'desc' } },
   },
@@ -161,9 +162,10 @@ const KIND = {
   card_refund_failed: 'card refund failed', card_refund_unknown_owner: 'card refund, no owner', card_hold_problem: 'card hold problem', paynow_order_manual: 'PayNow, wrong amount',
   paynow_refund_manual: 'PayNow refund by hand', withdrawal_manual: 'withdrawal by hand', group_blocked: 'group needs a decision',
 };
-/** the 15 kinds that wait for a person: each has its own colour (the automatic one gave two of them the same yellow) */
+/** the 15 kinds that wait for a person: each has its own colour (the automatic one gave two of them the same yellow). The rule of a kind
+ *  holds its NAME and its COLOUR together: Grafana applies the rules in order, and a rename before the colour rule hides the old name from it */
 const KIND_COLOURS = ['#257de0', '#e76624', '#00a888', '#b87a00', '#e24d8b', '#7e57c2', '#8bc34a', '#00acc1', '#ef5350', '#6d4c41', '#90a4ae', '#ffd54f', '#1a237e', '#ad1457', '#9e9d24'];
-export const KIND_COLOUR_OVERRIDES = Object.keys(KIND).map((kind, i) => ({ matcher: { id: 'byName', options: kind }, properties: [{ id: 'color', value: { mode: 'fixed', fixedColor: KIND_COLOURS[i] } }] }));
+export const KIND_COLOUR_OVERRIDES = Object.keys(KIND).map((kind, i) => ({ matcher: { id: 'byName', options: kind }, properties: [{ id: 'displayName', value: KIND[kind as keyof typeof KIND] }, { id: 'color', value: { mode: 'fixed', fixedColor: KIND_COLOURS[i] } }] }));
 const jobs = stat('Jobs: last good run', AGO, [[`max(${n('job_last_good_run_seconds')}) by (job) * 1000`, '{{job}}']], 'When each job that runs by the clock last worked.', { w: 24, h: 5 });
 
 export const DASHBOARDS: Record<string, { title: string; about: string; panels: Panel[] }> = {
@@ -231,7 +233,7 @@ export const DASHBOARDS: Record<string, { title: string; about: string; panels: 
       bars('What waits, by kind', 'suffix: cases', [[`sum(${n('needs_person')}) by (kind)`, '{{kind}}']], 'One line for each kind. A kind that is not listed is not known to this version of zinc-api: that is not the same as 0.', { h: 16, redFrom: 1, names: KIND }),
       { type: 'alertlist', title: 'Alarms that are on, both namespaces', about: 'This list does not follow the dropdown: it shows production and staging. The text of each one says what to do.', w: 12, h: 16, more: { options: { viewMode: 'list', groupMode: 'default', maxItems: 30, sortOrder: 1, folder: { uid: 'snatcherseal', title: 'SnatcherSeal' }, alertInstanceLabelFilter: '{alertname!="sign-of-life"}', stateFilter: { firing: true, pending: true, error: true, noData: true, normal: false, recovering: true } } } },
       bars('Set aside: a route tin does not know', 'suffix: cases', [[`max(${n('other_route_waiting')}) by (queue)`, '{{queue}}']], 'Must be 0. Ticket not cancelled = a customer has a ticket that is not cancelled yet. Paid, waits = a paid booking waits. Held seat = a held seat of an unknown route came; that list ends by itself after 24 hours, so it can stay red for a day. A list that is missing could not be read: that is not 0.', { w: 24, h: 6, redFrom: 1, names: { terminator: 'ticket not cancelled', recover: 'paid, waits', reserver: 'held seat' } }),
-      logs('Audit lines that could not be written', '{namespace="$namespace", service="zinc"} _msg:"ALERT audit trail: a line could not be written"*', 'The newest first. The word in brackets says what happened: late = the act went on and the line waits in the table AuditTrailLate until it is moved by hand (docs/ops/audit-trail.md of zinc); lost = the act went on, the line is gone; act_fails = the act itself did not go through. Alarm audit-line-lost looks at the last 5 minutes.', 7),
+      logs('Audit lines that could not be written', '{namespace="$namespace", service="zinc"} _msg:"ALERT audit trail: a line could not be written"*', 'The newest first. The word in brackets says what happened: late = the act went on and the line waits in the table AuditTrailLate until it is moved by hand (docs/ops/audit-trail.md of zinc); lost = the act went on, the line is gone; act_fails = the database connection or transaction was broken, so the act itself did not go through either (the audit did not stop it). Alarm audit-line-lost looks at the last 5 minutes.', 7),
       lines('Over time', 'suffix: cases', [[`sum(${n('needs_person')}) by (kind) > 0`, '{{kind}}']], 'Only kinds that were not 0. Each kind has its own colour.', { w: 24, names: KIND, colours: KIND_COLOUR_OVERRIDES as any }),
     ],
   },
