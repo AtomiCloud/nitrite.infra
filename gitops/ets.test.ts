@@ -58,6 +58,22 @@ test('the switch: the refund job covers the same train types first, else a custo
   expect(missing('ets,night', job('v1.32.1', 'ets'))).toEqual(['night']);
 });
 
+// read as the website reads it (parseFlag in nitrite.argon)
+const flag = (v: unknown) => ['1', 'true', 'yes', 'on'].includes(String(v ?? '').trim().toLowerCase());
+const websiteMay = (env: any, tag: string, pods: any) => !flag(env.ETS_ENGINE) || (pods.enabled === true && flag(env.ETS_ENABLED) && Bun.semver.order(tag.slice(1), '1.83.0') >= 0);
+test('the website sends orders to these pods only while they are on; production never', () => {
+  const [stg, prod] = ['gitops/nitrite-staging/values/argon.yaml', 'gitops/nitrite/values/argon.yaml'].map(yaml);
+  expect(websiteMay(stg.env, stg.image.tag, values)).toBe(true);
+  expect(prod.env.ETS_ENGINE).toBeUndefined(); // staging builds on this file
+  const on = { ETS_ENABLED: 'true', ETS_ENGINE: 'true' };
+  expect(websiteMay(on, 'v1.83.0', { enabled: true })).toBe(true);
+  expect(websiteMay({ ETS_ENABLED: 'true' }, 'v1.82.0', { enabled: false })).toBe(true);
+  expect(websiteMay(on, 'v1.83.0', { enabled: false })).toBe(false);
+  expect(websiteMay(on, 'v1.82.0', { enabled: true })).toBe(false);
+  expect(websiteMay({ ...on, ETS_ENGINE: 'yes' }, 'v1.83.0', { enabled: false })).toBe(false);
+  expect(websiteMay({ ETS_ENGINE: ' TRUE ' }, 'v1.83.0', { enabled: true })).toBe(false); // no ETS pages at all
+});
+
 test('Secret: a key of its own, made-up login, nothing of the Shuttle but a number made from its key', () => {
   const es = yaml('gitops/nitrite-staging/secrets/ets/externalsecret.yaml');
   expect(es.spec.secretStoreRef.name).toBe('aws-ssm-staging');

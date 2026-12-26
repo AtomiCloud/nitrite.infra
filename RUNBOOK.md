@@ -966,6 +966,9 @@ On, in this order:
    fares reader, which calls the REAL KTMB.
 5. Sync `nitrite-staging-ets`. The pods start in order: play KTMB, counter, enricher, then the others, the buyer last.
 
+6. Last, a pull request of its own: `ETS_ENGINE: "true"` in `values/argon.yaml`. The website then puts these trains into the cart and
+   orders reach the pods. The way back begins here: **the website off first**, then the pods.
+
 The buyer stops at its limits, RM 200 a ticket, 300 a day, 500 in 7 days and in all, also with play money (so high only with the
 play KTMB; else 140 / 150 / 150 / 150: four lines in `values/ets.yaml` and four in `values/zinc.yaml`, `gitops/ets-limits.test.ts` says when). To go on: `SET ets:buyer:spent 0` (that is
 only the sum in all) and `DEL ets:buyer:day:<day>` for today and the 6 days before, Malaysia's date, as `ets:buyer:day:2027-02-23`.
