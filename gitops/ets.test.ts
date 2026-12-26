@@ -114,6 +114,8 @@ test.skipIf(!helm)('each pod gets the login data it needs and no more; no passwo
     'ets-recoverer': ['EMAIL', 'KEY'], 'ets-reserver': ['KEY'], 'ets-returner': ['EMAIL', 'KEY', 'PASSWORD'], 'play-ktmb': ['EMAIL', 'PASSWORD'],
   });
   expect(of('play-ktmb', 'tin')).toEqual(['ATOMI_CACHE__STATE__PASSWORD']);
+  // tin starts no command without these two; the play KTMB never signs in to zinc, so not the real ones
+  expect(env(p['play-ktmb'])).toMatchObject({ NITRITE_AUTH__CLIENT_ID: 'made-up', NITRITE_AUTH__CLIENT_SECRET: 'made-up' });
   for (const k of NAMES) {
     // no real account of KTMB, no login of the race: caches, zinc's sign-in and KTMB's public signature only
     for (const x of of(k, 'tin')) expect([k, x]).toEqual([k, expect.stringMatching(/^(ATOMI_CACHE__(MAIN|STATE|LIVE|STREAM)__PASSWORD|NITRITE_AUTH__\w+|ATOMI_KTMB__REQUESTSIGNATURE)$/)]);

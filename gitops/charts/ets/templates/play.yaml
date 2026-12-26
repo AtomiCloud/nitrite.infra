@@ -11,6 +11,9 @@
             - { name: NITRITE_READY_FILE, value: /var/run/nitrite/ready }
             - { name: ATOMI_APP__MODULE, value: play-ktmb }
             - { name: ATOMI_PLAYKTMB__ALLOWED, value: staging-only }
+            # tin starts no command without a sign-in for zinc. This one never signs in, so it gets a made-up one, never the real one
+            - { name: NITRITE_AUTH__CLIENT_ID, value: made-up }
+            - { name: NITRITE_AUTH__CLIENT_SECRET, value: made-up }
             {{- range $k := list "EMAIL" "PASSWORD" }}
             {{- include "ets.secret" (dict "env" (print "ATOMI_PLAYKTMB__" $k) "secret" $e.secret "key" (print "ATOMI_ETS__" $k)) | nindent 12 }}
             {{- end }}
