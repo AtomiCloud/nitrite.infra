@@ -1,10 +1,11 @@
 # helium on raichu-emerald. Layered ON TOP OF the chart's values.yaml only.
 #
 # ============ EFFECT FENCES (owner ruling 2026-12-15) ============
-#   ON   scheduler  real KTMB schedule READS (SnatcherSeal robot account context)
+#   OFF  scheduler  real KTMB schedule READS. ON in staging. Off here since 26 Dec 2026 (owner's order: nothing in prod calls KTMB
+#                   by itself). While it is off, new days and changed trains do not reach prod's timetable.
 #   ON   pollee     (rendered here as config only; tin's poller starts the Jobs)
 #   OFF  refunder   ends bookings whose last train left without a ticket and pays them back (zinc does the money).
-#                   ON in staging. Here only with the owner's yes, and before the first customer.
+#                   ON in staging. Here the same settings, but off: one word (enabled) turns it on, on the owner's yes.
 #   OFF  reverter   STAYS OFF, on staging too, also after launch: it can put a booking
 #                   back on sale while KTMB may already be paid for it = the same seat
 #                   bought twice. tin's recoverer does this job. See RUNBOOK.md, step 7.
@@ -58,7 +59,7 @@ appSettings: &appSettings
 
 image: &image
   repository: ghcr.io/atomicloud/nitrite.helium/nitrite-helium
-  tag: v1.22.1 # image-tag:helium
+  tag: v1.29.0 # image-tag:helium
 
 job: &job
   image: *image
@@ -72,16 +73,25 @@ job: &job
 
 scheduler:
   <<: *job
-  enabled: true
+  enabled: false
   fullnameOverride: helium-scheduler
   resources:
     requests: { cpu: 50m, memory: 64Mi }
     limits: { cpu: 250m, memory: 512Mi }
 
+# Refund right after every departure (owner, 2026-12-24): a booking whose last wanted train has left without a ticket is
+# ended and paid back. Every KTMB train leaves at :00, :15, :30 or :45, so a run every 5 minutes starts in that minute;
+# the later ones catch a seat that was still being bought then, and trains with other times.
 refunder:
   <<: *job
   enabled: false
   fullnameOverride: helium-refunder
+  schedule: '*/5 * * * *'
+  concurrencyPolicy: Forbid
+  activeDeadlineSeconds: 240 # a run that hangs must not block the next one
+  resources: # as the scheduler
+    requests: { cpu: 50m, memory: 64Mi }
+    limits: { cpu: 250m, memory: 512Mi }
 
 reverter:
   <<: *job

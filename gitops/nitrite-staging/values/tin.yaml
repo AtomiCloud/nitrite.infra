@@ -4,12 +4,9 @@
 # module that copied it. gitops/environments.test.ts renders BOTH envs and fails
 # if a prod host, prod namespace or prod bucket leaks into staging.
 #
-# Same fences as prod: buyer OFF and payEnabled false (both from the base).
-# KTMB (owner, 2026-12-16): KTMB allows ONE session per account, and until
-# launch PROD is the test bed on ktmb.* (the current account). So staging's
-# KTMB-login modules are OFF: THE STAGING SWITCH below = 0 for loginer,
-# enricher, poller, reserver (cdc stays). Set it to 1 only in the launch swap,
-# AFTER prod has moved to ktmb_prod.* and logged the current account out
+# Same fences and the same settings as prod (all from the base): buyer OFF, payEnabled false, how the reserver and the poller work.
+# KTMB (owner, 2026-12-16): KTMB allows ONE session per account. THE STAGING SWITCH below = 0 for loginer, enricher, poller,
+# reserver (cdc stays), like prod's own switch. Set it to 1 only in the launch swap, AFTER prod has its own account ktmb_prod.*
 # (RUNBOOK "Launch swap"; CI refuses 1 while ktmb_prod.* is not sealed).
 # Separate DBs and caches: a booking and its seat hold belong to one env.
 ktmbLoginReplicas: &ktmbLogin 0
@@ -22,41 +19,10 @@ appSettings: &appSettings
     logto:
       tokenEndpoint: https://auth.staging.snatcherseal.com/oidc/token
       resource: https://api.staging.snatcherseal.com
-  # Multi-slot: claim bookings on any of their accepted times and fence KTMB Pay in zinc (staging only; the buyer
-  # itself stays OFF in staging, this only makes the deployed code slot-aware). Prod: base default false.
-  buyer:
-    slotAware: true
-    # Tells the reservers which held seats the buyer has. Must run one deploy before reserver.stopAfterWin.
-    # Staging first; prod: base default false.
-    reportHolds: true
-  # Reserver: quicker TLS handshake with KTMB (P-256 and X25519 only; falls back by itself if KTMB refuses).
-  # Staging first; prod: base default false.
-  ktmb:
-    fastTls: true
-  # KTMB really tries only about 2 Reserve calls per 3 s and account, over all trains, however many we send (measured
-  # 2026-12-23): 3 calls for a free seat, then one per 250 ms, catches both and the next ones. Needs ONE reserver.
-  # Staging first; prod: base default 0 = the full burst.
-  reserver:
-    callsAtOnce: 3
-    callPauseMs: 250
-    callSeconds: 10
-    # Which reserver calls KTMB: STATE reserver:engine = off (nobody), go or no key (tin-reserver), rust (helium-reserver).
-    # Set the key to off BEFORE the sync that brings this, RUNBOOK "Two reservers".
-    engineKey: reserver:engine
   poller:
-    # Owner, 2026-12-24: poller -> pollee, and the pollee is helium's Rust poller. Every minute tin starts one Job that
-    # lives 125 s, so two always overlap; each watches every date of tin's list in LIVE Redis: near dates with one open
-    # question, far dates (lightDelay) every 2 s. Staging first; prod: base defaults engine jobs, fullDelay 10.
-    engine: pollee
-    fullDelay: 10
     pollee:
       namespace: nitrite-staging
-      image: ghcr.io/atomicloud/nitrite.helium/helium-poller # base: the Bun poller
       version: v1.29.0 # image-tag:helium (must equal values/helium.yaml image.tag)
-      # Both for all pollees together. A fuse against a bug, not a speed limit; when KTMB says "too many calls" the
-      # pollees pause and go on at half speed.
-      callsPerSecond: 1300
-      callsPerDate: 26 # so that 25 really arrive
 
 cdc:
   image: *image

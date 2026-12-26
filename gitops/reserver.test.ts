@@ -16,6 +16,11 @@ const render = (...set: string[]) => {
 const two = ['accounts[0].loginKey=b', 'accounts[1].loginKey=a', 'several.maxPods=2', 'several.stopAfterWin=true'];
 const on = ['enabled=true', 'image.tag=v0.0.0', 'ktmbUrl=https://ktmb.invalid'];
 
+// tin of staging as Argo CD builds it: production's file is the base, staging's goes on top
+const over = (a: any, b: any): any =>
+  a && b && [a, b].every((x) => typeof x === 'object' && !Array.isArray(x)) ? { ...a, ...Object.fromEntries(Object.entries(b).map(([k, v]) => [k, k in a ? over(a[k], v) : v])) } : b;
+const stagingTin = () => ['nitrite', 'nitrite-staging'].map((e) => Bun.YAML.parse(readFileSync(join(root, `gitops/${e}/values/tin.yaml`), 'utf8')) as any).reduce(over);
+
 test('off, one pod at most, and a block of KTMB stops nothing by itself', () => {
   expect(values.enabled).toBe(false);
   expect(values.several).toEqual({ stopAfterWin: true, maxPods: 1 });
@@ -60,15 +65,13 @@ test.skipIf(!helm)('a pull secret is there only when it has a name', () => {
 
 test('tin-reserver of staging reads the key that says which reserver calls, and its tin knows that key', () => {
   const yaml = (f: string) => Bun.YAML.parse(readFileSync(join(root, f), 'utf8')) as any;
-  const tin = yaml('gitops/nitrite-staging/values/tin.yaml');
+  const tin = stagingTin();
   expect(tin.appSettings.reserver.engineKey).toBe('reserver:engine');
   for (const [name, m] of Object.entries<any>(tin)) if (m?.appSettings) expect([name, m.appSettings.reserver.engineKey]).toEqual([name, 'reserver:engine']);
   // an older tin would ignore the setting and go on calling beside Rust
   expect(yaml(`gitops/charts/nitrite-tin/${tin.image.tag}/charts/golang-chart/app/settings.yaml`).reserver.engineKey).toBe('');
   // another name of the keys here would mean another switch than the one tin reads
   expect(values.settings.ATOMI_RESERVER__NAMES__OWN).toBeUndefined();
-  // production has one reserver
-  expect(yaml('gitops/nitrite/values/tin.yaml').appSettings.reserver?.engineKey ?? '').toBe('');
 });
 
 test.skipIf(!helm)('the values for several accounts belong together: a mix is refused', () => {
@@ -92,7 +95,7 @@ test.skipIf(!helm)('the values for several accounts belong together: a mix is re
 });
 
 test('stopAfterWin needs the buyer that says which holds it has', () => {
-  const tin = Bun.YAML.parse(readFileSync(join(root, 'gitops/nitrite-staging/values/tin.yaml'), 'utf8')) as any;
+  const tin = stagingTin();
   if (values.several.stopAfterWin) expect(tin.appSettings.buyer?.reportHolds).toBe(true);
 });
 
