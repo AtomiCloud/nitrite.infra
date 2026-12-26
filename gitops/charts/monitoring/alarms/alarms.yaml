@@ -58,6 +58,54 @@
     out by itself after 30 minutes, that does not mean it is solved: booking-needs-person (2) follows when nobody did it.
   no_data: normal, tin-buyer writes this line only when it happens
 
+- no: 2c
+  name: ets-needs-person
+  page: true
+  for: 0s
+  # ETS and night trains. tin and helium mark every line that a person must know of with the field alert = ets_<word>. This
+  # alarm takes ALL of them but the ones of 2d, so a new word calls a person until somebody decides that it need not. Most
+  # words are written ONCE, so the alarm stays on for 30 minutes. `case` = the first 8 signs of the booking's id: a second
+  # booking with the same trouble is a new case and is sent at once, the same booking again is not
+  logs: |
+    _time:30m {service=~"tin|helium"} alert:="ets_"* !alert:in("ets_enricher_waits", "ets_poller_blind", "ets_fault_before_claim", "ets_seat_not_given_back", "ets_seat_unreadable", "ets_hold_unclear", "ets_list_not_cleared", "ets_ledger_too_high", "ets_above_unreadable", "ets_train_twice", "ets_trip_incomplete", "ets_place_twice", "ets_map_incomplete") | copy alert as kind | extract "<case>-" from bookingId | stats by (namespace, kind, case) count() events
+  means: '{{ if eq $labels.namespace "nitrite-staging" }}STAGING, play KTMB, no real money: {{ end }}ETS: {{ $labels.kind }}{{ if $labels.case }}, booking {{ $labels.case }}...{{ end }}'
+  do: >-
+    {{ if or (eq $labels.kind "ets_unclear") (eq $labels.kind "ets_buyer_died") }}Nobody knows yet if this ticket was paid. Do NOT send the booking back to waiting: it could be bought twice. The program looks at KTMB's list by itself. When the staff page still shows the booking as unclear after 30 minutes, look at KTMB yourself and answer there.
+    {{ else if or (eq $labels.kind "ets_bought_not_reported") (eq $labels.kind "ets_bought_for_staff") (eq $labels.kind "ets_ticket_after_close") }}The ticket IS bought, but the booking does not say so. Do not buy again and give no money back. Take KTMB's booking number from the log line and settle the booking on the staff page.
+    {{ else if eq $labels.kind "ets_held_seat_is_paid" }}KTMB shows a seat as paid that we did not pay for. Buying of ETS has stopped itself. Look at KTMB's list who has that ticket before anybody starts it again.
+    {{ else if eq $labels.kind "ets_claim_lost" }}Our server took the booking back in the middle of the purchase. Nothing was paid and the seat was not touched. Look at the booking on the staff page: was it cancelled, or is it bought by somebody else?
+    {{ else if eq $labels.kind "ets_price" }}The booking has another price than the seat, so it is not bought. Compare the price table on the staff page with KTMB's fare.
+    {{ else if eq $labels.kind "ets_asked_before" }}This seat has or had another buyer, so it was left alone. Look at KTMB's list if a ticket was bought for it.
+    {{ else if or (eq $labels.kind "ets_return_unclear") (eq $labels.kind "ets_return_refused") (eq $labels.kind "ets_return_unheard") (eq $labels.kind "ets_return_unreadable") }}A customer cancelled and the end of it is open: no money moves until it is clear. Look at KTMB if the ticket is returned, then answer on the staff page.
+    {{ else if eq $labels.kind "ets_ticket_gone" }}KTMB shows a ticket as returned that we did not return. Look at the ticket at KTMB. No money moves by itself.
+    {{ else if eq $labels.kind "ets_look_unreadable" }}The program cannot read which bookings it must look after. Until it is repaired look at the unclear bookings and the late PDFs on the staff page yourself.
+    {{ else if eq $labels.kind "ets_wallet_empty" }}Top up the KTMB wallet of the account that buys ETS. No ETS ticket is bought until then.
+    {{ else if or (eq $labels.kind "ets_ktmb_refused") (eq $labels.kind "ets_stopped") (eq $labels.kind "ets_stop_not_written") }}ETS has stopped itself: nothing new is bought, and after a refusal of KTMB nothing is cancelled either. Do NOT just restart. Read "why" in the log line, then RUNBOOK "ETS and night pods". With ets_stop_not_written write the stop key by hand first, the other pods do not know of the stop.
+    {{ else if eq $labels.kind "ets_no_login" }}Three logins at KTMB in a row gave no clear answer. Without a login nothing is bought. It tries again every 10 minutes: look if KTMB's own site works.
+    {{ else if eq $labels.kind "ets_no_demand" }}The pods no longer hear which trains customers want. After 10 minutes nothing is bought. Look at zinc and ets-counter.
+    {{ else if eq $labels.kind "ets_unknown_station" }}KTMB does not know a station of a waiting booking, so it is never bought. Look at the route on the staff page.
+    {{ else if or (eq $labels.kind "ets_map_unreadable") (eq $labels.kind "ets_map_unknown") }}KTMB changed its seat map: no ETS seat is taken on that train. A developer must look.
+    {{ else }}Read the log line in Grafana: service tin or helium, the field alert with this word. It says what happened.{{ end }}
+    This alarm ends by itself after 30 minutes, that does not mean it is solved.
+  no_data: normal, a line comes only when it happens. Not switched on in a namespace = no line
+
+- no: 2d
+  name: ets-look-later
+  page: false
+  for: 0s
+  # the words that end by themselves or cost nobody money. ets_poller_blind and ets_enricher_waits also come for a moment when
+  # the pods start. A word goes here only when nobody has to get up for it
+  logs: |
+    _time:30m {service=~"tin|helium"} alert:="ets_"* alert:in("ets_enricher_waits", "ets_poller_blind", "ets_fault_before_claim", "ets_seat_not_given_back", "ets_seat_unreadable", "ets_hold_unclear", "ets_list_not_cleared", "ets_ledger_too_high", "ets_above_unreadable", "ets_train_twice", "ets_trip_incomplete", "ets_place_twice", "ets_map_incomplete") | copy alert as kind | extract "<case>-" from bookingId | stats by (namespace, kind, case) count() events
+  means: '{{ if eq $labels.namespace "nitrite-staging" }}STAGING, play KTMB, no real money: {{ end }}ETS: {{ $labels.kind }}{{ if $labels.case }}, booking {{ $labels.case }}...{{ end }}'
+  do: >-
+    {{ if or (eq $labels.kind "ets_enricher_waits") (eq $labels.kind "ets_poller_blind") }}Normal for some minutes after a start. Later: no fresh trains or no login at KTMB, so nothing is bought. Read "why" in the log line of ets-enricher or ets-poller, or look at KTMB's own site.
+    {{ else if or (eq $labels.kind "ets_seat_not_given_back") (eq $labels.kind "ets_seat_unreadable") (eq $labels.kind "ets_hold_unclear") (eq $labels.kind "ets_list_not_cleared") }}A held seat is stuck. It frees itself 20 minutes after the hold. Look only if it comes again and again.
+    {{ else if eq $labels.kind "ets_fault_before_claim" }}One seat was not bought, nothing was paid, and the booking waits for the next seat. After some in a row ETS stops itself, and ets-needs-person (2c) tells you.
+    {{ else if eq $labels.kind "ets_ledger_too_high" }}Our own limit counts a fare that was not paid: it stops buying a little too early. Nothing is lost.
+    {{ else }}KTMB or our server sent a train, place or price that cannot be used. It is left out, the rest goes on. Tell a developer.{{ end }}
+  no_data: normal, a line comes only when it happens
+
 - no: 3
   name: money-needs-person
   page: true
@@ -93,7 +141,7 @@
   logs: |
     _time:70m {service="tin"} _msg:"KTMB wallet is low: holding bookings"* | stats by (namespace, account) count() events
   means: 'KTMB refused to pay from the wallet{{ if $labels.account }} of account {{ $labels.account }}{{ end }} {{ $values.A.Value }} time(s): it is empty'
-  do: Top up that wallet. Nothing is bought until then.
+  do: Top up that wallet. Nothing is bought until then. After the top-up buying goes on by itself within 60 minutes.
   no_data: >-
     normal, this comes only when a purchase fails. ktmb-wallet-under-limit (5b) can tell you before that, but it knows only
     the money at the last login
