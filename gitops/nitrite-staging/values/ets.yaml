@@ -1,9 +1,9 @@
 # STAGING: the pods of the ETS and night trains, with a PLAY KTMB: search, hold, pay, PDF and cancel without a real account
-# and without a call to the real one. OFF: 0 pods. Both charts of the app read this file (gitops/charts/ets, gitops/charts/reserver).
+# and without a call to the real one. ON since 26 Dec 2026: one pod of each. Both charts of the app read this file (gitops/charts/ets, gitops/charts/reserver).
 #
-# To switch on (RUNBOOK "ETS and night pods"): ets.tag 1.87.0 or newer, the refund job with the same train types, two start
-# values on STATE, enabled: true, Sync by hand. Stop at once: SET ets:ktmb:stop on STATE.
-enabled: false
+# Synced by hand, after the looks and the start values of RUNBOOK "ETS and night pods". Stop at once: SET ets:ktmb:stop on
+# STATE. Off: enabled: false and Sync; the refund job stays on while an order is open.
+enabled: true
 ktmbUrl: http://play-ktmb.nitrite-staging.svc:8080
 accounts:
   - { loginKey: play, number: "1" } # a name, never an address. Never the name of a real account beside a play KTMB
@@ -11,14 +11,14 @@ accounts:
 # pays. Not above 14000 / 15000 / 15000 / 15000 unless the KTMB is the play one (gitops/ets-limits.test.ts), and zinc's ceilings
 # (values/zinc.yaml, Booking.TrainBuying, in RM) go with them.
 settings:
-  ATOMI_ETS__LIMITS__TICKET: "14000"
-  ATOMI_ETS__LIMITS__DAY: "15000"
-  ATOMI_ETS__LIMITS__WEEK: "15000"
-  ATOMI_ETS__LIMITS__TOTAL: "15000"
+  ATOMI_ETS__LIMITS__TICKET: "20000"
+  ATOMI_ETS__LIMITS__DAY: "30000"
+  ATOMI_ETS__LIMITS__WEEK: "50000"
+  ATOMI_ETS__LIMITS__TOTAL: "50000"
 ets:
-  tag: 1.86.1
+  tag: 1.87.0
   pollerTag: v1.33.1
-  trainTypes: "ets,night"
+  trainTypes: "ets" # "ets,night" with tag 1.87.1 or newer (the chart refuses it before)
   pay: true # paid at the play KTMB: no money
 # ---- the reserver (gitops/charts/reserver)
 fullname: ets-reserver

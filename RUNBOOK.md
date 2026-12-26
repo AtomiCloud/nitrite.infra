@@ -953,8 +953,9 @@ On, in this order:
 
 1. zinc of staging is a release whose refund list knows `trainType` (none up to v1.131.0: an older one ignores the word and gives
    the Shuttle's list), sells ets and night for the listed test accounts, and its passport guard is on.
-2. One pull request: helium's refund job with the same train types (`refunder.appSettings.zinc.refundTrainTypes: "ets,night"` in
-   `values/helium.yaml`, release v1.31.0 or newer), `ets.tag` 1.87.0 or newer (the play KTMB is in it) and `enabled: true`.
+2. First a pull request with helium's refund job, with every train type of the pods, more is right (`refunder.appSettings.zinc.refundTrainTypes: "ets,night"` in
+   `values/helium.yaml`, release v1.31.0 or newer), then one with
+   `ets.tag` 1.87.0 or newer (the play KTMB is in it; night needs 1.87.1) and `enabled: true`.
    `gitops/ets.test.ts` is red when the refund job is missing.
 3. The old small buyer of the REAL KTMB has the same name, and the keys of step 4 are its locks. So first:
    `scripts/ss kubectl -n nitrite-staging get deploy,configmap,pod -l app=ets-buyer` shows nothing. Else end it (its tool with
@@ -965,13 +966,23 @@ On, in this order:
    fares reader, which calls the REAL KTMB.
 5. Sync `nitrite-staging-ets`. The pods start in order: play KTMB, counter, enricher, then the others, the buyer last.
 
-The buyer stops at its limits, RM 150 a day, in 7 days and in all, also with play money (higher only with the play KTMB: four
-lines in `values/ets.yaml` and four in `values/zinc.yaml`, `gitops/ets-limits.test.ts` says when). To go on: `SET ets:buyer:spent 0` (that is
+The buyer stops at its limits, RM 200 a ticket, 300 a day, 500 in 7 days and in all, also with play money (so high only with the
+play KTMB; else 140 / 150 / 150 / 150: four lines in `values/ets.yaml` and four in `values/zinc.yaml`, `gitops/ets-limits.test.ts` says when). To go on: `SET ets:buyer:spent 0` (that is
 only the sum in all) and `DEL ets:buyer:day:<day>` for today and the 6 days before, Malaysia's date, as `ets:buyer:day:2027-02-23`.
 Stop everything at once: `SET ets:ktmb:stop <why>` on STATE. The fares reader of the real KTMB obeys the same key: before you delete
 it, read who wrote it and why, for deleting frees that reader too. After a refusal the pods themselves write BOTH `ets:ktmb:stop`
 and `ets:buyer:stop`: read why, then delete both. Then restart the pods to go on. Pods to 0:
 `enabled: false` and Sync; buyer, returner and recoverer may take 11 minutes to end, that is right.
+**Off by hand, at once** (no pull request; no automated sync, so it stays until somebody presses Sync). The play KTMB goes last, so that
+a payment that is running can end:
+
+```bash
+scripts/ss kubectl -n nitrite-staging scale --replicas=0 deploy/ets-buyer deploy/ets-returner deploy/ets-recoverer deploy/ets-reserver deploy/ets-poller deploy/ets-enricher deploy/ets-counter
+scripts/ss kubectl -n nitrite-staging get pod -l app.kubernetes.io/instance=ets   # again until only play-ktmb is left: 11 minutes at most
+scripts/ss kubectl -n nitrite-staging scale --replicas=0 deploy/play-ktmb
+scripts/ss kubectl -n nitrite-staging get pod -l app.kubernetes.io/instance=ets   # "No resources found" = off
+```
+
 Rules in `templates/network.yaml` count only while the cluster enforces them (EKS Auto Mode: ConfigMap `amazon-vpc-cni` in
 `kube-system` with `enable-network-policy-controller: "true"`). Without it the programs' own check of the address is the lock.
 
