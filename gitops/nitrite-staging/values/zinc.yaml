@@ -28,9 +28,10 @@ appSettings: &settings
       Require3ds: true
       # Card checkout ON in staging only (Airwallex DEMO sandbox); prod stays false.
       BookingsEnabled: true
-    # PayNow (refund profile, pay at Buy by QR, automatic PayNow refunds) ON in staging
-    # only (Airwallex DEMO sandbox); prod stays off (the ES env pins it false there).
+    # PayNow (refund profile, pay at Buy by QR, automatic PayNow refunds) ON in both environments (Airwallex DEMO sandbox);
+    # the zinc ExternalSecret pins the three switches below (env vars win over this file).
     PayNow:
+      # RULE: to stop SELLING PayNow, use the staff stop button, or BookingsEnabled=false changed in the zinc ExternalSecret, NOT here: here it does nothing (RUNBOOK, Emergency: stop selling). Payment:PayNow:Enabled stays true once PayNow was sold: false stops ALL of PayNow: no new refunds are sent and paid orders are no longer checked.
       Enabled: true
       BookingsEnabled: true
       AutoRefundEnabled: true
