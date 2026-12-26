@@ -45,7 +45,7 @@ appSettings: &settings
     # Always all four: one that is left out counts as 140 / 150 / 150 / 150 in a zinc with the booking engine. gitops/ets-limits.test.ts keeps them.
     TrainBuying: { CeilingTicket: 200, CeilingDay: 300, CeilingWeek: 500, CeilingTotal: 500 }
     # ON = zinc sells other trains than the Shuttle through the cart (which ones: the staff page). The last of zinc's settings, only
-    # when the pods of values/ets.yaml run and every zinc pod has the booking engine: after the first such order zinc must not go back
+    # when the pods of values/ets.yaml run and every zinc pod has the SECOND release with the booking engine: after the first such order zinc must not go back
     # to a release without it. To stop selling use the staff page, not this line.
     OtherTrainTypes: true
     MultiTripSubmitEnabled: true
