@@ -40,6 +40,25 @@ const effective = (env: 'prod' | 'staging', svc: string): any => {
 };
 const BOTH = ['prod', 'staging'] as const;
 
+// A chart that an app names must exist in this repo and stand in its CHECKSUMS. A change that MOVES a chart folder (1.29.0 to 1.32.1) would otherwise
+// delete the one that the other environment still uses, and git takes such a delete without any conflict.
+test('every chart path that an app names exists here and stands in its CHECKSUMS', () => {
+  const paths = new Set<string>();
+  for (const a of [...prod, ...stagingAll]) {
+    for (const s of a.spec?.sources ?? (a.spec?.source ? [a.spec.source] : [])) {
+      if (typeof s.path === 'string' && s.path.startsWith('gitops/charts/') && String(s.repoURL ?? '').includes('nitrite.infra')) paths.add(s.path);
+    }
+  }
+  expect([...paths].length).toBeGreaterThan(0);
+  for (const p of paths) {
+    const [, , chart, version] = p.split('/');
+    expect([p, existsSync(join(root, p))]).toEqual([p, true]);
+    if (!version || !existsSync(join(root, `gitops/charts/${chart}/CHECKSUMS`))) continue; // a chart that lives here unversioned has no list
+    const sums = read(`gitops/charts/${chart}/CHECKSUMS`).split('\n').filter((l) => l.includes(`  ${version}/`));
+    expect([p, sums.length > 0]).toEqual([p, true]);
+  }
+});
+
 test('guarantee: FAQ preview and paid sales are on in staging only', () => {
   const prod = Bun.YAML.parse(read('gitops/nitrite/values/argon.yaml')) as any;
   const staging = Bun.YAML.parse(read('gitops/nitrite-staging/values/argon.yaml')) as any;
