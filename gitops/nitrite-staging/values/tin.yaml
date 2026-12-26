@@ -22,7 +22,7 @@ appSettings: &appSettings
   poller:
     pollee:
       namespace: nitrite-staging
-      version: v1.29.0 # image-tag:helium (must equal values/helium.yaml image.tag)
+      version: v1.32.1 # image-tag:helium (must equal values/helium.yaml image.tag)
 
 cdc:
   image: *image

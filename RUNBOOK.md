@@ -949,6 +949,65 @@ Its cookie secret is its own (SSM `/nitrite-staging/raichu/silicon/LOGTO_COOKIE_
   and a removed one with a live rule breaks the shared load balancer); (3) the Logto app by hand last. Its sign-in step is a Sync
   hook of the same app (`gitops/nitrite-staging/lithium/silicon`); the sign-in app `nitrite-staging-lithium` is not involved.
 
+### ETS and night pods with a play KTMB (STAGING ONLY)
+
+App `nitrite-staging-ets`, one values file: `gitops/nitrite-staging/values/ets.yaml`. Eight pods, one of each, never two: the play
+KTMB, five of tin (counter, enricher, recoverer, returner, buyer), helium's poller and reserver. The chart refuses the real KTMB, any
+account but `play` and any other namespace. Tickets of the play KTMB have numbers that begin with `PLAY`; no money moves there.
+No automated sync. **After the first merge press Sync at once** (0 pods, harmless): the root waits for an app that is `Missing`.
+
+On, in this order:
+
+1. zinc of staging is a release whose refund list knows `trainType` (none up to v1.131.0: an older one ignores the word and gives
+   the Shuttle's list), sells only the kinds that are in `ets.trainTypes`, for the listed test accounts, and its passport guard is on.
+2. First a pull request with helium's refund job, with every train type of the pods, more is right (`refunder.appSettings.zinc.refundTrainTypes: "ets,night"` in
+   `values/helium.yaml`, release v1.31.0 or newer), then one with
+   `ets.tag` 1.87.0 or newer (the play KTMB is in it; night needs 1.88.0) and `enabled: true`.
+   `gitops/ets.test.ts` is red when the refund job is missing.
+3. The old small buyer of the REAL KTMB has the same name, and the keys of step 4 are its locks. So first:
+   `scripts/ss kubectl -n nitrite-staging get deploy,configmap,pod -l app=ets-buyer` shows nothing. Else end it (its tool with
+   `MODE=stop`) and wait until its pod is gone. The Sync would fail on it too.
+4. On STATE, before the Sync: `SET ets:buyer:spent 0` (without it the buyer does not pay; an older number is of the old small
+   buyer, whose books are written down), `SET ets:reserver:engine rust` (without it the reserver calls nobody), and
+   `DEL ets:buyer:stop` after a look at why it is there. **Leave `ets:reader:stop` alone**: no pod here reads it, it holds back the
+   fares reader, which calls the REAL KTMB.
+5. Sync `nitrite-staging-ets`. The pods start in order: play KTMB, counter, enricher, then the others, the buyer last.
+6. When all eight run and every zinc pod has the SECOND release with the booking engine: the pull request with zinc's `Booking.OtherTrainTypes: true` (zinc rolls out). Before a kind goes on, all of this must
+   stand, else every train is only "not sold" and nobody sees why: passport guard on, an exchange rate, the ETS fees, the cancel rule (50
+   percent, closes 130 minutes before departure), fares younger than 26 hours, and the
+   testers' old waiting ETS orders cancelled (else the same train says "already ordered"). Then on the staff page: limits, routes, and the kinds of
+   `ets.trainTypes` last. After the first such order zinc must not go back to a release without the booking engine.
+7. Last, a pull request of its own: `ETS_ENGINE: "true"` in `values/argon.yaml`. The website then puts these trains into the cart and
+   orders reach the pods. The way back begins on zinc's staff page ("Off by hand"), then the pods,
+   the website last: its switch only hides the button.
+
+The buyer stops at its limits, RM 200 a ticket, 300 a day, 500 in 7 days and in all, also with play money (so high only with the
+play KTMB; else 140 / 150 / 150 / 150: four lines in `values/ets.yaml` and four in `values/zinc.yaml`, `gitops/ets-limits.test.ts` says when). To go on: `SET ets:buyer:spent 0` (that is
+only the sum in all) and `DEL ets:buyer:day:<day>` for today and the 6 days before, Malaysia's date, as `ets:buyer:day:2027-02-23`.
+Stop everything at once: `SET ets:ktmb:stop <why>` on STATE. The fares reader of the real KTMB obeys the same key: before you delete
+it, read who wrote it and why, for deleting frees that reader too. After a refusal the pods themselves write BOTH `ets:ktmb:stop`
+and `ets:buyer:stop`: read why, then delete both. Then restart the pods to go on. Pods to 0:
+`enabled: false` and Sync; buyer, returner and recoverer may take 11 minutes to end, that is right.
+**Off by hand** (no pull request; no automated sync and no HPA, so it stays until somebody presses Sync). **First the staff page of zinc: ets
+and night off**, and see one quote refused. That alone stops new orders at once, from open pages and the API too; the website's switch
+only hides the button and comes after the pods. An order that was paid before is not lost: it is bought when the pods are on again, or
+the money comes back after departure. Then the pods: begin 15 minutes before they must be off. With time, `SET ets:buyer:stop <why>`
+on STATE: no new purchase begins. A pod that buys ends only when its purchase has
+its end, so "pod gone" also says "no purchase is running". The play KTMB goes last, so that a payment can end:
+
+```bash
+scripts/ss kubectl -n nitrite-staging scale --replicas=0 deploy/ets-buyer deploy/ets-returner deploy/ets-recoverer deploy/ets-reserver deploy/ets-poller deploy/ets-enricher deploy/ets-counter
+scripts/ss kubectl -n nitrite-staging get pod -l app.kubernetes.io/instance=ets   # again until only play-ktmb is left: 11 minutes at most
+scripts/ss kubectl -n nitrite-staging scale --replicas=0 deploy/play-ktmb
+scripts/ss kubectl -n nitrite-staging get pod -l app.kubernetes.io/instance=ets   # "No resources found" = off
+```
+
+**On again**: `DEL ets:buyer:stop` after a look at why it is there, then Sync `nitrite-staging-ets` (it puts back one pod of each). Leave
+`ets:buyer:spent` and `ets:reserver:engine` as they are. Last, when the pods run: the kinds of `ets.trainTypes` on again on the staff page.
+
+Rules in `templates/network.yaml` count only while the cluster enforces them (EKS Auto Mode: ConfigMap `amazon-vpc-cni` in
+`kube-system` with `enable-network-policy-controller: "true"`). Without it the programs' own check of the address is the lock.
+
 ### Two reservers: tin-reserver in Go, helium-reserver in Rust
 
 Only one of them calls KTMB. The key `reserver:engine` on STATE says which: no key or `go` = tin-reserver, `rust` =

@@ -1,0 +1,8 @@
+apiVersion: v2
+name: nitrite-ets
+description: >-
+  The pods of the ETS and night trains (nitrite.tin ets-*, helium-poller ets) and the play KTMB they talk to. STAGING ONLY,
+  and only with the play KTMB. Their reserver is a second install of gitops/charts/reserver, from the same values file.
+type: application
+version: 0.1.0
+appVersion: "0.0.0"
