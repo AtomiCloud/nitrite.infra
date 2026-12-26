@@ -1,0 +1,46 @@
+{{- /* The five programs of tin. `login`: which parts of the made-up login the pod gets, and no more. The buyer comes last. */}}
+{{- $e := .Values.ets }}
+{{- $pods := list
+  (dict "name" "ets-counter" "wave" "2" "grace" 18 "login" list)
+  (dict "name" "ets-enricher" "wave" "3" "grace" 90 "login" (list "KEY" "EMAIL" "PASSWORD"))
+  (dict "name" "ets-recoverer" "wave" "4" "grace" 660 "login" (list "KEY" "EMAIL"))
+  (dict "name" "ets-returner" "wave" "4" "grace" 660 "login" (list "KEY" "EMAIL" "PASSWORD"))
+  (dict "name" "ets-buyer" "wave" "5" "grace" 660 "login" (list "KEY" "EMAIL" "CONTACTNUMBER"))
+}}
+{{- range $p := $pods }}
+---
+{{ include "ets.deployment" (merge (dict "root" $ "service" "tin") $p) }}
+        - name: {{ $p.name }}
+          image: "ghcr.io/atomicloud/nitrite.tin/nitrite-tin:{{ $e.tag }}"
+          command: [/app/nitrite-tin, {{ $p.name }}]
+          securityContext: {{ include "ets.security" $ }}
+          env:
+            - { name: LANDSCAPE, value: raichu }
+            - { name: BASE_CONFIG, value: /app/config }
+            - { name: NITRITE_READY_FILE, value: /var/run/nitrite/ready }
+            - { name: ATOMI_APP__MODULE, value: {{ $p.name }} }
+            - { name: ATOMI_ETS__TRAINTYPES, value: {{ $e.trainTypes | quote }} }
+            - { name: ATOMI_ETS__KTMBURL, value: {{ $.Values.ktmbUrl | quote }} }
+            - { name: ATOMI_ETS__ACCOUNT, value: {{ (first $.Values.accounts).loginKey | quote }} }
+            - { name: ATOMI_ETS__SIGN, value: {{ $e.sign | quote }} }
+            - { name: ATOMI_ETS__OFF, value: {{ $e.silentTimes | quote }} }
+            # zinc's orders to give a ticket back. Never the Shuttle's queue: its tickets are not of this account
+            - { name: ATOMI_ETS__RETURNS, value: BookingTerminationTrains }
+            - { name: ATOMI_ETS__PAY, value: {{ $e.pay | quote }} }
+            {{- range $k := $p.login }}
+            {{- include "ets.secret" (dict "env" (print "ATOMI_ETS__" $k) "secret" $e.secret "key" (print "ATOMI_ETS__" $k)) | nindent 12 }}
+            {{- end }}
+            {{- range $k := list "ATOMI_CACHE__MAIN__PASSWORD" "ATOMI_CACHE__STATE__PASSWORD" "ATOMI_CACHE__LIVE__PASSWORD" "ATOMI_CACHE__STREAM__PASSWORD" "ATOMI_KTMB__REQUESTSIGNATURE" "NITRITE_AUTH__CLIENT_ID" "NITRITE_AUTH__CLIENT_SECRET" "NITRITE_AUTH__RESOURCE" "NITRITE_AUTH__SCOPES" "NITRITE_AUTH__TIMEOUT_SECONDS" "NITRITE_AUTH__TOKEN_ENDPOINT" }}
+            {{- include "ets.secret" (dict "env" $k "secret" $e.tinSecret "key" $k) | nindent 12 }}
+            {{- end }}
+          readinessProbe:
+            exec: { command: [/bin/sh, -c, test -f /var/run/nitrite/ready] }
+            periodSeconds: 5
+          volumeMounts:
+            - { name: run, mountPath: /var/run/nitrite }
+            - { name: config, mountPath: /app/config, readOnly: true }
+          resources: { requests: { cpu: 10m, memory: 48Mi }, limits: { cpu: 250m, memory: 256Mi } }
+      volumes:
+        - { name: run, emptyDir: { sizeLimit: 1Mi } }
+        - { name: config, configMap: { name: {{ $e.tinConfig }} } }
+{{- end }}

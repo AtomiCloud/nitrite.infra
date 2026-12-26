@@ -1,0 +1,27 @@
+apiVersion: v2
+appVersion: v1.32.1
+dependencies:
+- alias: scheduler
+  condition: scheduler.enabled
+  name: bun-cron-chart
+  repository: file://../cron_chart
+  version: 0.1.0
+- alias: refunder
+  condition: refunder.enabled
+  name: bun-cron-chart
+  repository: file://../cron_chart
+  version: 0.1.0
+- alias: reverter
+  condition: reverter.enabled
+  name: bun-cron-chart
+  repository: file://../cron_chart
+  version: 0.1.0
+- alias: poller
+  condition: poller.enabled
+  name: poller-chart
+  repository: file://../poller_chart
+  version: 0.1.0
+description: Root Chart to a single Service
+name: root-chart
+type: application
+version: 1.32.1

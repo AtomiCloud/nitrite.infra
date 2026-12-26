@@ -1,0 +1,38 @@
+{{- /* The play KTMB: answers like KTMB, sells tickets whose numbers begin with PLAY, knows nobody's real login. */}}
+{{- $e := .Values.ets }}
+{{ include "ets.deployment" (dict "root" . "name" "play-ktmb" "service" "tin" "wave" "1" "grace" 18) }}
+        - name: play-ktmb
+          image: "ghcr.io/atomicloud/nitrite.tin/nitrite-tin:{{ $e.tag }}"
+          command: [/app/nitrite-tin, play-ktmb]
+          securityContext: {{ include "ets.security" . }}
+          env:
+            - { name: LANDSCAPE, value: raichu }
+            - { name: BASE_CONFIG, value: /app/config }
+            - { name: NITRITE_READY_FILE, value: /var/run/nitrite/ready }
+            - { name: ATOMI_APP__MODULE, value: play-ktmb }
+            - { name: ATOMI_PLAYKTMB__ALLOWED, value: staging-only }
+            {{- range $k := list "EMAIL" "PASSWORD" }}
+            {{- include "ets.secret" (dict "env" (print "ATOMI_PLAYKTMB__" $k) "secret" $e.secret "key" (print "ATOMI_ETS__" $k)) | nindent 12 }}
+            {{- end }}
+            {{- include "ets.secret" (dict "env" "ATOMI_CACHE__STATE__PASSWORD" "secret" $e.tinSecret "key" "ATOMI_CACHE__STATE__PASSWORD") | nindent 12 }}
+          ports: [{ name: http, containerPort: 8080 }]
+          readinessProbe:
+            exec: { command: [/bin/sh, -c, test -f /var/run/nitrite/ready] }
+            periodSeconds: 5
+          volumeMounts:
+            - { name: run, mountPath: /var/run/nitrite }
+            - { name: config, mountPath: /app/config, readOnly: true }
+          resources: { requests: { cpu: 10m, memory: 48Mi }, limits: { cpu: 250m, memory: 256Mi } }
+      volumes:
+        - { name: run, emptyDir: { sizeLimit: 1Mi } }
+        - { name: config, configMap: { name: {{ $e.tinConfig }} } }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: play-ktmb
+  labels: {{- include "ets.labels" (dict "root" . "name" "play-ktmb" "service" "tin") | nindent 4 }}
+  annotations: { argocd.argoproj.io/sync-wave: "1" }
+spec:
+  selector: { app.kubernetes.io/name: play-ktmb, app.kubernetes.io/instance: {{ .Release.Name }} }
+  ports: [{ name: http, port: 8080, targetPort: http }]

@@ -1,0 +1,176 @@
+// The pods of the ETS and night trains with a play KTMB (gitops/charts/ets + gitops/charts/reserver), staging only and OFF.
+import { expect, test } from 'bun:test';
+import { existsSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { docsOf } from '../scripts/render-envs';
+
+const root = join(import.meta.dir, '..');
+const read = (f: string) => readFileSync(join(root, f), 'utf8');
+const yaml = (f: string) => Bun.YAML.parse(read(f)) as any;
+const file = 'gitops/nitrite-staging/values/ets.yaml';
+const values = yaml(file);
+const PLAY = 'http://play-ktmb.nitrite-staging.svc:8080';
+const helm = Bun.which('helm');
+const render = (chart: string, set: string[] = [], ns = 'nitrite-staging') => {
+  const r = Bun.spawnSync([helm!, 'template', 'ets', join(root, 'gitops/charts', chart), '-n', ns, '-f', join(root, file), ...set.flatMap((s) => ['--set', s])]);
+  return { ok: r.success, err: r.stderr.toString(), docs: r.success ? docsOf(r.stdout.toString()) : [] };
+};
+const both = (...set: string[]) => ['ets', 'reserver'].flatMap((c) => {
+  const r = render(c, set);
+  expect(r.err).toBe('');
+  return r.docs;
+});
+const pods = (docs: any[]) => Object.fromEntries(docs.filter((d) => d.kind === 'Deployment').map((d) => [d.metadata.name, d]));
+const env = (d: any) => Object.fromEntries(d.spec.template.spec.containers[0].env.map((e: any) => [e.name, e.value ?? e.valueFrom.secretKeyRef]));
+const on = ['enabled=true', 'ets.tag=1.87.0'];
+const NAMES = ['ets-buyer', 'ets-counter', 'ets-enricher', 'ets-poller', 'ets-recoverer', 'ets-reserver', 'ets-returner', 'play-ktmb'];
+
+test('off, the play KTMB only, and nothing of it in production', () => {
+  expect(values).toMatchObject({ enabled: false, ktmbUrl: PLAY, accounts: [{ loginKey: 'play', number: '1' }], line: 'ets' });
+  for (const f of ['gitops/nitrite/values/ets.yaml', 'gitops/nitrite/secrets/ets']) expect(existsSync(join(root, f))).toBe(false);
+  expect(read('gitops/clusters/raichu-emerald/nitrite.yaml')).not.toMatch(/charts\/ets|play-ktmb/);
+});
+
+// Staging and production run as the same landscape, so no program can tell them apart: this is the wall.
+const playIn = (text: string) => /play-?ktmb|ktmb[^\s"']*\.svc\b|charts\/ets\b/i.test(text);
+test('production never names a play KTMB, in no file', () => {
+  const files = [...new Bun.Glob('gitops/nitrite/**/*').scanSync({ cwd: root }), 'gitops/clusters/raichu-emerald/nitrite.yaml'];
+  expect(files.length).toBeGreaterThan(20);
+  expect(files.filter((f) => playIn(read(f)))).toEqual([]);
+  for (const bad of ['ktmbUrl: http://play-ktmb.nitrite-staging.svc:8080', 'ATOMI_PLAYKTMB__ALLOWED', 'apiUrl: "http://my-ktmb.other.svc"', 'path: gitops/charts/ets']) expect([bad, playIn(bad)]).toEqual([bad, true]);
+  expect(playIn('ktmbUrl: https://online-api.ktmb.com.my')).toBe(false);
+});
+
+test('the switch: the refund job covers the same train types first, else a customer without a seat never gets the money back', () => {
+  const helium = yaml('gitops/nitrite-staging/values/helium.yaml');
+  const sorted = (t?: string) => (t ?? '').split(',').filter(Boolean).sort();
+  const refunds = (h: any) => (h.refunder.enabled && Bun.semver.order(h.refunder.image.tag.slice(1), '1.31.0') >= 0 ? sorted(h.refunder.appSettings.zinc?.refundTrainTypes) : []);
+  if (values.enabled) expect(refunds(helium)).toEqual(sorted(values.ets.trainTypes));
+  // the rule itself, today
+  const job = (tag: string, types?: string) => ({ refunder: { enabled: true, image: { tag }, appSettings: { zinc: { refundTrainTypes: types } } } });
+  expect(refunds(job('v1.32.1', 'night,ets'))).toEqual(['ets', 'night']);
+  expect(refunds(job('v1.29.0', 'ets,night'))).toEqual([]); // that release does not know the setting
+  expect(refunds(job('v1.32.1'))).toEqual([]);
+});
+
+test('Secret: a key of its own, made-up login, nothing of the Shuttle but a number made from its key', () => {
+  const es = yaml('gitops/nitrite-staging/secrets/ets/externalsecret.yaml');
+  expect(es.spec.secretStoreRef.name).toBe('aws-ssm-staging');
+  expect(es.spec.data).toEqual([{ secretKey: 'tinKey', remoteRef: { key: 'tin/ATOMI_ENCRYPTOR__KEY' } }]);
+  const d = es.spec.target.template.data;
+  expect(Object.keys(d).sort()).toEqual(['ATOMI_ETS__CONTACTNUMBER', 'ATOMI_ETS__EMAIL', 'ATOMI_ETS__KEY', 'ATOMI_ETS__PASSWORD']);
+  expect(d.ATOMI_ETS__EMAIL).toEndWith('}}@ktmb.invalid');
+  for (const v of Object.values<string>(d)) expect(v).toMatch(/^\{\{ printf "[^"]+: %s" \.tinKey \| sha256sum \| (trunc \d+|adler32sum) \}\}(@ktmb\.invalid)?$/); // no value stands here
+  expect(d.ATOMI_ETS__KEY).toContain('trunc 32 '); // the programs want exactly 32
+});
+
+test.skipIf(!helm)('off = 0 pods, no HPA; on = ONE pod of each, never two at once', () => {
+  const [o, n] = [both(), both(...on)];
+  for (const docs of [o, n]) expect(docs.filter((d) => d.kind === 'HorizontalPodAutoscaler')).toEqual([]);
+  for (const [docs, count] of [[o, 0], [n, 1]] as const) {
+    const p = pods(docs);
+    expect(Object.keys(p).sort()).toEqual(NAMES);
+    for (const k of NAMES) {
+      expect([k, p[k].spec.replicas, p[k].spec.strategy]).toEqual([k, count, { type: 'Recreate' }]);
+      // the old pod may take its whole time to end before the new one starts: not a failed rollout
+      expect(p[k].spec.progressDeadlineSeconds ?? 600).toBeGreaterThan(p[k].spec.template.spec.terminationGracePeriodSeconds + 60);
+    }
+  }
+});
+
+test.skipIf(!helm)('time to end: what was paid is followed to its end', () => {
+  const p = pods(both(...on));
+  const grace = Object.fromEntries(NAMES.map((k) => [k, p[k].spec.template.spec.terminationGracePeriodSeconds]));
+  expect(grace).toMatchObject({ 'ets-buyer': 660, 'ets-returner': 660, 'ets-recoverer': 660, 'ets-enricher': 90, 'ets-reserver': 40 });
+});
+
+test.skipIf(!helm)('one address, one account, one key and one set of train types in all pods', () => {
+  const p = pods(both(...on));
+  const key = { name: 'ets', key: 'ATOMI_ETS__KEY' };
+  for (const k of NAMES.filter((x) => !['ets-poller', 'ets-reserver', 'play-ktmb'].includes(x))) {
+    const e = env(p[k]);
+    expect([k, e.ATOMI_ETS__KTMBURL, e.ATOMI_ETS__ACCOUNT, e.ATOMI_ETS__TRAINTYPES, e.ATOMI_ETS__SIGN]).toEqual([k, PLAY, 'play', 'ets,night', 'ets line']);
+    if (k !== 'ets-counter') expect(e.ATOMI_ETS__KEY).toEqual(key);
+  }
+  const w = env(p['ets-poller']);
+  expect([w.ATOMI_APP__SEARCHER__APP_URL, w.ATOMI_APP__SEARCHER__API_URL, w.ATOMI_APP__POLLER__ETS__ACCOUNT, w.ATOMI_APP__POLLER__ETS__TRAIN_TYPES, w.ATOMI_ZINC__REFUND_TRAIN_TYPES, w.ATOMI_APP__POLLER__ETS__SIGN]).toEqual([PLAY, PLAY, 'play', 'ets,night', 'ets,night', 'ets line']);
+  expect(w.ATOMI_APP__POLLER__ETS__KEY).toEqual(key);
+  const r = env(p['ets-reserver']);
+  expect([r.ATOMI_KTMB__APP_URL, JSON.parse(r.ATOMI_RESERVER__ACCOUNTS), r.ATOMI_RESERVER__MAX_PODS]).toEqual([PLAY, [{ loginKey: 'play', number: '1' }], '1']);
+  expect(r.ATOMI_ENCRYPTOR__KEY).toEqual(key); // not the Shuttle's
+  expect(p['ets-reserver'].spec.template.spec.containers[0].args).toEqual(['run', 'ets']);
+});
+
+test.skipIf(!helm)('each pod gets the login data it needs and no more; no password of the Shuttle', () => {
+  const p = pods(both(...on));
+  const of = (k: string, secret: string) => Object.values(env(p[k])).filter((v: any) => v?.name === secret).map((v: any) => v.key.replace('ATOMI_ETS__', '')).sort();
+  expect(Object.fromEntries(NAMES.map((k) => [k, of(k, 'ets')]))).toEqual({
+    'ets-buyer': ['CONTACTNUMBER', 'EMAIL', 'KEY'], 'ets-counter': [], 'ets-enricher': ['EMAIL', 'KEY', 'PASSWORD'], 'ets-poller': ['KEY'],
+    'ets-recoverer': ['EMAIL', 'KEY'], 'ets-reserver': ['KEY'], 'ets-returner': ['EMAIL', 'KEY', 'PASSWORD'], 'play-ktmb': ['EMAIL', 'PASSWORD'],
+  });
+  expect(of('play-ktmb', 'tin')).toEqual(['ATOMI_CACHE__STATE__PASSWORD']);
+  for (const k of NAMES) {
+    // no real account of KTMB, no login of the race: caches, zinc's sign-in and KTMB's public signature only
+    for (const x of of(k, 'tin')) expect([k, x]).toEqual([k, expect.stringMatching(/^(ATOMI_CACHE__(MAIN|STATE|LIVE|STREAM)__PASSWORD|NITRITE_AUTH__\w+|ATOMI_KTMB__REQUESTSIGNATURE)$/)]);
+    expect([k, [...new Set(Object.values(env(p[k])).filter((v: any) => v?.key).map((v: any) => v.name))].filter((n) => !['ets', 'tin'].includes(n as string))]).toEqual([k, []]);
+    const c = p[k].spec.template.spec.containers[0];
+    expect([k, c.envFrom, c.securityContext.readOnlyRootFilesystem, p[k].spec.template.spec.securityContext.runAsNonRoot]).toEqual([k, undefined, true, true]);
+    // an empty value here means a key Helm did not find (a key named `off` is `false` to it)
+    for (const e of c.env) if (!e.valueFrom) expect([k, e.name, typeof e.value]).toEqual([k, e.name, 'string']);
+  }
+});
+
+test.skipIf(!helm)("tickets to give back: this line's own queue, never the Shuttle's, and tin-terminator stays away from staging", () => {
+  const p = pods(both(...on));
+  const tag = yaml('gitops/nitrite-staging/values/tin.yaml').image.tag;
+  const shuttle = [yaml(`gitops/charts/nitrite-tin/${tag}/charts/golang-chart/app/settings.yaml`).terminator.queueName, 'BookingTermination', 'terminator'];
+  for (const k of NAMES.filter((x) => !['ets-poller', 'ets-reserver', 'play-ktmb'].includes(x))) {
+    expect([k, env(p[k]).ATOMI_ETS__RETURNS]).toEqual([k, 'BookingTerminationTrains']);
+    // no value of a pod is the name of a queue of the Shuttle, and none runs the Shuttle's command
+    expect([k, Object.values(env(p[k])).filter((v) => shuttle.includes(v as string))]).toEqual([k, []]);
+    expect(p[k].spec.template.spec.containers[0].command).toEqual(['/app/nitrite-tin', k]);
+  }
+  // what staging ends up with: its own value, else production's
+  const [base, stg] = ['gitops/nitrite/values/tin.yaml', 'gitops/nitrite-staging/values/tin.yaml'].map((f) => yaml(f).terminator);
+  expect(stg.enabled ?? base.enabled).toBe(false);
+});
+
+test.skipIf(!helm)('refused: the real KTMB, another account, another namespace, old programs, a second pod', () => {
+  const bad: [string, string, string[], string?][] = [
+    ['ets', 'play KTMB', ['ktmbUrl=https://online-api.ktmb.com.my']],
+    ['ets', 'play KTMB', ['ktmbUrl=http://play-ktmb.nitrite.svc:8080']],
+    ['ets', 'accounts', ['accounts[0].loginKey=other']],
+    ['ets', 'accounts', ['accounts[1].loginKey=play']],
+    ['ets', 'nitrite-staging only', [], 'nitrite'],
+    ['ets', 'trainTypes', ['ets.trainTypes=shuttle']],
+    ['ets', 'line', ['line=shuttle']],
+    ['ets', '1.87.0', ['enabled=true', 'ets.tag=1.86.1']],
+    ['ets', 'pollerTag', ['ets.pollerTag=v1.32.1']],
+    ['reserver', 'onePod', ['accounts[1].loginKey=b', 'several.maxPods=2']],
+  ];
+  for (const [chart, why, set, ns] of bad) {
+    const r = render(chart, set, ns);
+    expect([why, set, r.ok, r.err.includes(why)]).toEqual([why, set, false, true]);
+  }
+});
+
+test.skipIf(!helm)('network: the play KTMB talks to STATE only and hears only this line; poller and reserver have no way out', () => {
+  const np = Object.fromEntries(both(...on).filter((d) => d.kind === 'NetworkPolicy').map((d) => [d.metadata.name, d.spec]));
+  expect(np['play-ktmb'].ingress[0].from[0].podSelector.matchExpressions[0].values.sort()).toEqual(NAMES.filter((n) => n !== 'play-ktmb'));
+  expect(np['ets-no-way-out'].podSelector.matchExpressions[0].values).toEqual(['ets-poller', 'ets-reserver']);
+  for (const p of Object.values<any>(np)) {
+    // the one rule without `to` is for names (DNS); no address block anywhere
+    expect(p.egress.filter((e: any) => !e.to)).toEqual([{ ports: [{ protocol: 'UDP', port: 53 }, { protocol: 'TCP', port: 53 }] }]);
+    expect(JSON.stringify(p)).not.toContain('ipBlock');
+  }
+  // the labels the operator puts on the pods of the caches (spec.labels)
+  const caches = docsOf(read('gitops/nitrite/data/dragonfly.yaml')).filter((d) => d.kind === 'Dragonfly').map((d) => d.spec.labels['durian.cloud/module']);
+  for (const c of ['maincache', 'statecache', 'livecache', 'streamcache']) expect(caches).toContain(c);
+});
+
+test.skipIf(!helm)("tin's settings come from the ConfigMap of tin-cdc, which staging's tin has", () => {
+  const tag = yaml('gitops/nitrite-staging/values/tin.yaml').image.tag;
+  const r = Bun.spawnSync([helm!, 'template', 'tin', join(root, 'gitops/charts/nitrite-tin', tag), '-f', join(root, 'gitops/nitrite/values/tin.yaml'), '-f', join(root, 'gitops/nitrite-staging/values/tin.yaml')]);
+  const cm = docsOf(r.stdout.toString()).find((d) => d.kind === 'ConfigMap' && d.metadata.name === yaml('gitops/charts/ets/values.yaml').ets.tinConfig);
+  expect(Object.keys(cm?.data ?? {}).sort()).toEqual(['settings.raichu.yaml', 'settings.yaml']);
+});

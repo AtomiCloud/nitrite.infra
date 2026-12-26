@@ -1,0 +1,90 @@
+serviceTree: &serviceTree
+  landscape: lapras
+  platform: nitrite
+  service: &service helium
+  module: pollee
+  layer: '2'
+
+appSettings: {}
+
+# -- Logto M2M wiring shared by every job. Reads the Secret `helium` (made by nitrite.infra), whose keys are
+# prefixed (HELIUM_<KEY>); the pod env keeps the NITRITE_AUTH__* names the app reads.
+logtoAuth: &logtoAuth
+  enabled: true
+  secretName: *service
+  keys:
+    TOKEN_ENDPOINT: HELIUM_NITRITE_AUTH__TOKEN_ENDPOINT
+    CLIENT_ID: HELIUM_NITRITE_AUTH__CLIENT_ID
+    CLIENT_SECRET: HELIUM_NITRITE_AUTH__CLIENT_SECRET
+    RESOURCE: HELIUM_NITRITE_AUTH__RESOURCE
+    SCOPES: HELIUM_NITRITE_AUTH__SCOPES
+
+scheduler:
+  # -- Explicit flag read by Chart.yaml `condition: scheduler.enabled`. Read-only against zinc and KTMB schedule pages.
+  enabled: true
+  serviceTree:
+    <<: *serviceTree
+    module: scheduler
+
+  # every 10 minutes: catch a KTMB release fast (cheap when nothing changed)
+  schedule: '*/10 * * * *'
+  concurrencyPolicy: 'Forbid'
+  # a hung run must not block later runs (Forbid) for long
+  activeDeadlineSeconds: 900
+  command:
+    - 'bun'
+    - 'run'
+    - 'index.js'
+    - 'schedule'
+
+  restartPolicy: 'Never'
+
+  envFromSecret: ''
+  logtoAuth: *logtoAuth
+
+refunder:
+  # -- Mutating job (posts refunds to zinc). Fail closed: off unless a landscape overlay opts in.
+  enabled: false
+  serviceTree:
+    <<: *serviceTree
+    module: refunder
+
+  schedule: '30 5-23 * * *'
+  timeZone: 'Asia/Singapore'
+  command:
+    - 'bun'
+    - 'run'
+    - 'index.js'
+    - 'refunder'
+
+  restartPolicy: 'Never'
+
+  envFromSecret: ''
+  logtoAuth: *logtoAuth
+
+reverter:
+  # -- Mutating job (reverts bookings in zinc). Fail closed: off unless a landscape overlay opts in.
+  enabled: false
+  serviceTree:
+    <<: *serviceTree
+    module: reverter
+
+  schedule: '*/5 * * * *'
+  timeZone: 'Asia/Singapore'
+  command:
+    - 'bun'
+    - 'run'
+    - 'index.js'
+    - 'reverter'
+
+  restartPolicy: 'Never'
+
+  envFromSecret: ''
+  logtoAuth: *logtoAuth
+
+poller:
+  # -- The long-running Rust poller; replaces the poller Jobs of tin (its setting `poller.engine`). Off until switched on.
+  enabled: false
+  serviceTree:
+    <<: *serviceTree
+    module: poller

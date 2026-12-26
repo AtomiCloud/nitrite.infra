@@ -4,7 +4,7 @@
 # module that copied it. gitops/environments.test.ts renders BOTH envs and fails
 # if a prod host, prod namespace or prod bucket leaks into staging.
 image: &image
-  tag: v1.29.0 # image-tag:helium (scripts/set-image-tags --env staging)
+  tag: v1.32.1 # image-tag:helium (scripts/set-image-tags --env staging)
 
 # Top level = ConfigMap helium-pollee-config (tin poller configRef; the Rust pollee reads it too).
 appSettings:
@@ -18,10 +18,17 @@ cronSettings: &appSettings
   auth: *auth
 
 # Both ON in staging, off in prod (the base): the scheduler reads KTMB, the refunder waits for a yes. How they work: base.
+# Only the scheduler (the job that walks KTMB's timetable) reads open days again where bookings wait, "list only":
+# it tells zinc what KTMB listed and, with the guards in helium, may change the excluded times of open days.
+# At most 5 days per run. Listening to the pollers' lists (pollerlists) stays off: not set here.
 scheduler:
   enabled: true
   image: *image
-  appSettings: *appSettings
+  appSettings:
+    <<: *appSettings
+    app:
+      populator:
+        recheck: 5
 
 refunder:
   enabled: true

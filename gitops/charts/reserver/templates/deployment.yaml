@@ -5,6 +5,7 @@
 {{- if and .Values.enabled (not .Values.ktmbUrl) }}{{ fail "ktmbUrl must be set: which KTMB shall it call?" }}{{ end }}
 {{- if gt (int .Values.autoscaling.minReplicas) $max }}{{ fail "autoscaling.minReplicas is above several.maxPods" }}{{ end }}
 {{- range list "ACCOUNTS" "STOP_AFTER_WIN" "MAX_PODS" }}{{ if hasKey $.Values.settings (print "ATOMI_RESERVER__" .) }}{{ fail (print "ATOMI_RESERVER__" . " comes from accounts and several, not from settings") }}{{ end }}{{ end }}
+{{- if and .Values.onePod (gt $max 1) }}{{ fail "onePod and several.maxPods above 1" }}{{ end }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -13,10 +14,16 @@ metadata:
 spec:
   {{- if not .Values.enabled }}
   replicas: 0
+  {{- else if .Values.onePod }}
+  replicas: 1
   {{- end }}
+  {{- if .Values.onePod }}
+  strategy: { type: Recreate }
+  {{- else }}
   strategy:
     # the new pod has its accounts before the old one stops
     rollingUpdate: { maxSurge: 1, maxUnavailable: 0 }
+  {{- end }}
   minReadySeconds: 10
   selector:
     matchLabels: {{- include "reserver.selectorLabels" . | nindent 6 }}
@@ -66,7 +73,7 @@ spec:
             - name: ATOMI_KTMB__REQUEST_SIGNATURE
               valueFrom: { secretKeyRef: { name: {{ .Values.secret }}, key: ATOMI_KTMB__REQUESTSIGNATURE } }
             - name: ATOMI_ENCRYPTOR__KEY
-              valueFrom: { secretKeyRef: { name: {{ .Values.secret }}, key: ATOMI_ENCRYPTOR__KEY } }
+              valueFrom: { secretKeyRef: { name: {{ .Values.encryptor.secret | default .Values.secret }}, key: {{ .Values.encryptor.key }} } }
             {{- range $name, $at := .Values.caches }}
             - { name: ATOMI_KV__{{ upper $name }}__ENDPOINTS__0, value: {{ $at | quote }} }
             - name: ATOMI_KV__{{ upper $name }}__PASSWORD

@@ -1,0 +1,6 @@
+apiVersion: v2
+appVersion: v1.32.1
+description: The long-running Rust poller (poller/) as a Deployment
+name: poller-chart
+type: application
+version: 0.1.0
