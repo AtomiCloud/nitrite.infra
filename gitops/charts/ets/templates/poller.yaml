@@ -1,0 +1,47 @@
+{{- $e := .Values.ets }}
+{{ include "ets.deployment" (dict "root" . "name" "ets-poller" "service" "helium" "wave" "4" "grace" 20) }}
+        - name: ets-poller
+          image: "ghcr.io/atomicloud/nitrite.helium/helium-poller:{{ $e.pollerTag }}"
+          args: [ets]
+          securityContext: {{ include "ets.security" . }}
+          env:
+            - { name: LANDSCAPE, value: raichu }
+            - { name: HELIUM_READY_FILE, value: /ready/ready }
+            - { name: ATOMI_APP__LANDSCAPE, value: raichu }
+            - { name: ATOMI_APP__MODULE, value: ets-poller }
+            - { name: ATOMI_APP__SEARCHER__APP_URL, value: {{ .Values.ktmbUrl | quote }} }
+            # the Shuttle's host, not used by `ets`. Without this line it is the real one, one lost argument away
+            - { name: ATOMI_APP__SEARCHER__API_URL, value: {{ .Values.ktmbUrl | quote }} }
+            # the poller only compares: it does not start for a type without a refund job. That the job itself has these
+            # types is checked in gitops/ets.test.ts
+            - { name: ATOMI_ZINC__REFUND_TRAIN_TYPES, value: {{ $e.trainTypes | quote }} }
+            - { name: ATOMI_APP__POLLER__ETS__TRAIN_TYPES, value: {{ $e.trainTypes | quote }} }
+            - { name: ATOMI_APP__POLLER__ETS__ACCOUNT, value: {{ (first .Values.accounts).loginKey | quote }} }
+            - { name: ATOMI_APP__POLLER__ETS__SIGN, value: {{ $e.sign | quote }} }
+            - { name: ATOMI_APP__POLLER__ETS__OFF, value: {{ $e.silentTimes | quote }} }
+            - { name: ATOMI_APP__POLLER__ETS__DEMAND_KEY, value: "nitrite.tin:ets:count" }
+            - { name: ATOMI_APP__POLLER__ETS__LOGIN_KEY, value: "ets:userData" }
+            - { name: ATOMI_APP__POLLER__ETS__CHANNEL, value: "ets:schedule:" }
+            {{- range $k, $v := $e.poller }}
+            - { name: ATOMI_APP__POLLER__ETS__{{ $k }}, value: {{ $v | quote }} }
+            {{- end }}
+            {{- include "ets.secret" (dict "env" "ATOMI_APP__POLLER__ETS__KEY" "secret" $e.secret "key" "ATOMI_ETS__KEY") | nindent 12 }}
+            {{- range $n, $at := dict "MAIN" "zinc-maincache:6379" "STATE" "tin-statecache:6379" "LIVE" "tin-livecache:6379" }}
+            - { name: ATOMI_KV__{{ $n }}__ENDPOINTS__0, value: {{ $at | quote }} }
+            - { name: ATOMI_KV__{{ $n }}__CONNECT_TIMEOUT, value: "3000" }
+            - { name: ATOMI_KV__{{ $n }}__COMMAND_TIMEOUT, value: "3000" }
+            {{- include "ets.secret" (dict "env" (printf "ATOMI_KV__%s__PASSWORD" $n) "secret" $e.tinSecret "key" (printf "ATOMI_CACHE__%s__PASSWORD" $n)) | nindent 12 }}
+            {{- end }}
+          readinessProbe:
+            exec: { command: [/helium-poller, ready] }
+            periodSeconds: 5
+            timeoutSeconds: 2
+          livenessProbe:
+            exec: { command: [/helium-poller, ready] }
+            initialDelaySeconds: 20
+            timeoutSeconds: 5
+          volumeMounts:
+            - { name: ready, mountPath: /ready }
+          resources: { requests: { cpu: 25m, memory: 32Mi }, limits: { cpu: "1", memory: 128Mi } }
+      volumes:
+        - { name: ready, emptyDir: { sizeLimit: 1Mi } }

@@ -1,0 +1,15 @@
+{{- /* Refused here, so that a wrong mix never reaches a pod. Nothing is rendered by this file. */}}
+{{- $e := .Values.ets }}
+{{- $play := printf "http://play-ktmb.%s.svc:8080" .Release.Namespace }}
+{{- if ne .Release.Namespace "nitrite-staging" }}{{ fail "this chart is for nitrite-staging only" }}{{ end }}
+{{- if ne .Values.ktmbUrl $play }}{{ fail (printf "ktmbUrl must be the play KTMB, %s: the real one needs a Secret with a real login, which this chart does not have" $play) }}{{ end }}
+{{- if or (ne (len .Values.accounts) 1) (ne (get (first .Values.accounts | default dict) "loginKey") "play") }}{{ fail "accounts must be the one account of the play KTMB: play" }}{{ end }}
+{{- if not (has $e.trainTypes (list "ets" "night" "ets,night")) }}{{ fail "ets.trainTypes must be ets, night or ets,night" }}{{ end }}
+{{- if ne (toString .Values.line) "ets" }}{{ fail "line must be ets: the reserver reads the same file" }}{{ end }}
+{{- /* a name that is there twice: Kubernetes takes the last one. So nothing but the limits may come in this way, above all no address */}}
+{{- range $k, $v := .Values.settings }}{{ if not (has $k (list "ATOMI_ETS__LIMITS__TICKET" "ATOMI_ETS__LIMITS__DAY" "ATOMI_ETS__LIMITS__WEEK" "ATOMI_ETS__LIMITS__TOTAL")) }}{{ fail (printf "settings may hold only the four limits, not %s" $k) }}{{ end }}{{ end }}
+{{- range list "TICKET" "DAY" "WEEK" "TOTAL" }}{{ if not (get $.Values.settings (print "ATOMI_ETS__LIMITS__" .)) }}{{ fail (print "settings must have ATOMI_ETS__LIMITS__" .) }}{{ end }}{{ end }}
+{{- if semverCompare "<1.86.1" (required "ets.tag is required" $e.tag) }}{{ fail "ets.tag: older than 1.86.1, the release of the test of the whole line" }}{{ end }}
+{{- if semverCompare "<1.33.0" (required "ets.pollerTag is required" $e.pollerTag) }}{{ fail "ets.pollerTag: only v1.33.0 and newer know the ETS line" }}{{ end }}
+{{- if and .Values.enabled (semverCompare "<1.87.0" $e.tag) }}{{ fail "enabled needs ets.tag 1.87.0 or newer: the play KTMB is not in an older one" }}{{ end }}
+{{- if and .Values.enabled (ne $e.trainTypes "ets") (semverCompare "<1.88.0" $e.tag) }}{{ fail "night needs ets.tag 1.88.0 or newer: the play KTMB of an older one names no coach, so every night order would go to staff" }}{{ end }}

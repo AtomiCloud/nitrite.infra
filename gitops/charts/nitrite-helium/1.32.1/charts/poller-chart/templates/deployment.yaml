@@ -1,0 +1,99 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "poller-chart.fullname" . }}
+  labels: {{- include "poller-chart.labels" . | nindent 4 }}
+  annotations: {{- include "poller-chart.annotations" . | nindent 4 }}
+spec:
+  replicas: {{ .Values.replicaCount }}
+  # the new process polls every date before the other one is stopped
+  minReadySeconds: 30
+  strategy:
+    # never a third process: it would need a third free core
+    rollingUpdate:
+      maxSurge: 0
+      maxUnavailable: 1
+  selector:
+    matchLabels: {{- include "poller-chart.selectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      annotations: {{- include "poller-chart.annotations" . | nindent 8 }}
+      {{- with .Values.podAnnotations }}
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      labels:
+        {{- include "poller-chart.labels" . | nindent 8 }}
+        {{- include "poller-chart.originLabels" . | nindent 8 }}
+    spec:
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: {{ .Values.terminationGracePeriodSeconds }}
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext: {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      containers:
+        - name: poller
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          args: ['service']
+          securityContext: {{- toYaml .Values.securityContext | nindent 12 }}
+          envFrom:
+            - secretRef:
+                name: {{ .Values.envFromSecret }}
+          env:
+            - name: LANDSCAPE
+              value: {{ .Values.serviceTree.landscape }}
+            - name: HELIUM_READY_FILE
+              value: /ready/ready
+            - name: ATOMI_APP__MODULE
+              value: {{ .Values.serviceTree.module }}
+            - name: ATOMI_APP__POLLER__SERVICE__CALLS_PER_SECOND
+              value: {{ .Values.settings.callsPerSecond | quote }}
+            - name: ATOMI_APP__POLLER__SERVICE__CALLS_PER_DATE
+              value: {{ .Values.settings.callsPerDate | quote }}
+            - name: ATOMI_APP__POLLER__SERVICE__CALLS_AT_ONCE
+              value: {{ .Values.settings.callsAtOnce | quote }}
+            # fixed: a stopping process has 2 s to tell the others about a refusal, whatever the shared file says
+            - name: ATOMI_KV__LIVE__COMMAND_TIMEOUT
+              value: "500"
+            - name: ATOMI_KV__LIVE__CONNECT_TIMEOUT
+              value: "1000"
+            - name: ATOMI_APP__POLLER__SERVICE__SESSION_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.sessionKey.secret }}
+                  key: {{ .Values.sessionKey.key }}
+          readinessProbe:
+            exec:
+              command: ['/helium-poller', 'ready']
+            periodSeconds: 5
+            timeoutSeconds: 2
+          # the same file is rewritten every second: an old one means the process hangs
+          livenessProbe:
+            exec:
+              command: ['/helium-poller', 'ready']
+            initialDelaySeconds: 20
+            periodSeconds: 10
+            timeoutSeconds: 5
+          volumeMounts:
+            - name: ready
+              mountPath: /ready
+            - name: config
+              mountPath: /app/config/app/{{ .Values.serviceTree.landscape }}.config.yaml
+              subPath: {{ .Values.serviceTree.landscape }}.config.yaml
+          resources: {{- toYaml .Values.resources | nindent 12 }}
+      volumes:
+        - name: ready
+          emptyDir: {}
+        - name: config
+          configMap:
+            name: {{ .Values.configMap }}
+      {{- with .Values.nodeSelector }}
+      nodeSelector: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.affinity }}
+      affinity: {{- toYaml . | nindent 8 }}
+      {{- end }}

@@ -1,0 +1,23 @@
+serviceTree:
+  landscape: &landscape tauros
+  # -- LPSM cluster slot: the physical cluster mark, not the landscape (see values.lapras.yaml)
+  cluster: &cluster k3d
+
+scheduler:
+  enabled: true
+  serviceTree:
+    landscape: *landscape
+    cluster: *cluster
+
+# MUTATING jobs never render on a local landscape
+refunder:
+  enabled: false
+  serviceTree:
+    landscape: *landscape
+    cluster: *cluster
+
+reverter:
+  enabled: false
+  serviceTree:
+    landscape: *landscape
+    cluster: *cluster

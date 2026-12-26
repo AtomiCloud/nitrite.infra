@@ -1,0 +1,24 @@
+# One values file feeds this chart and gitops/charts/reserver (line: ets), so that address, account and switch are the same in
+# all pods. `enabled`, `ktmbUrl` and `accounts` are those of the reserver's chart.
+enabled: false # false = 0 pods, also no play KTMB
+ktmbUrl: ""
+accounts: []
+settings: {} # ATOMI_* variables for every tin pod here and for the reserver: the four limits. All four are required
+ets:
+  tag: "" # nitrite-tin: the play KTMB and every ets-* command. The play KTMB is there from 1.87.0 on
+  pollerTag: "" # helium-poller, from v1.33.0 on
+  trainTypes: "" # ets, night or "ets,night". The refund job of helium must cover the same types BEFORE the first order
+  playRules: "" # when seats of a train free up at the play KTMB, by train number: "9042=never,9050=now". Empty = its own times
+  pay: false # false = a seat is held and given back, nothing is paid. The buyer only: with the play KTMB no money moves
+  sign: ets line
+  # times without a new step: 2026-12-25T17:40Z/2026-12-25T21:45Z,.... Not named `off`: Helm reads that key as false
+  silentTimes: ""
+  secret: ets # made-up login of the play KTMB and the key for login data (gitops/nitrite-staging/secrets/ets)
+  tinSecret: tin # only the passwords of the caches and the way into zinc: no pod here knows a real KTMB account
+  # tin's settings files, from the app of tin: the same addresses of zinc, Logto and the caches as every other tin pod
+  tinConfig: tin-cdc-config
+  poller: # as in the test of the whole line (nitrite.tin test/etsline)
+    TOO_SOON_MINUTES: "30"
+    LOOKS_PER_SECOND: "10"
+    CALLS_PER_SECOND: "50"
+    SEARCH_SECONDS: "1800"

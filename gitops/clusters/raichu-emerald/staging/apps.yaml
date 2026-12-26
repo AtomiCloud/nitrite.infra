@@ -8,6 +8,7 @@
 #   - tin stays MANUAL sync, as in prod.
 #   - nitrite-staging-quote (the internal quote service): STAGING ONLY, no prod twin yet.
 #   - nitrite-staging-reserver (the reserver in Rust, 0 pods until values/reserver.yaml says enabled) reads staging's values only, manual sync as tin.
+#   - nitrite-staging-ets (the pods of the ETS and night trains with a play KTMB, 0 pods until values/ets.yaml says enabled): STAGING ONLY, manual sync.
 # environments.test.ts keeps this file in step with prod.
 ---
 apiVersion: argoproj.io/v1alpha1
@@ -143,7 +144,7 @@ spec:
     # The chart is a checked copy in this repo (scripts/vendor-chart helium <version>, dependencies built clean, checksums): the service repo is private and Argo CD never reads it for the chart. set-image-tags moves it with the image tag.
     - repoURL: git@github.com:AtomiCloud/nitrite.infra.git
       targetRevision: main
-      path: gitops/charts/nitrite-helium/1.29.0
+      path: gitops/charts/nitrite-helium/1.32.1
       helm:
         releaseName: helium
         valueFiles: [$values/gitops/nitrite/values/helium.yaml, $values/gitops/nitrite-staging/values/helium.yaml]
@@ -367,5 +368,46 @@ spec:
   # It drives real KTMB holds as tin does: NO automated sync, no selfHeal. A person presses Sync after reading the diff, and
   # what a person sets on the Deployment stays (a test sets another address for KTMB: Argo CD must not put the real one back).
   # Nothing restarts the pods when Secret tin changes (it has no label durian.cloud/reload): RUNBOOK "Two reservers".
+  syncPolicy:
+    syncOptions: [CreateNamespace=false]
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: nitrite-staging-ets
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "3"
+  labels:
+    durian.cloud/landscape: raichu
+    durian.cloud/platform: nitrite
+    durian.cloud/environment: staging
+    durian.cloud/service: tin
+spec:
+  project: default
+  sources:
+    - repoURL: git@github.com:AtomiCloud/nitrite.infra.git
+      targetRevision: main
+      path: gitops/charts/ets
+      helm:
+        releaseName: ets
+        valueFiles: [$values/gitops/nitrite-staging/values/ets.yaml]
+    # their reserver: the same chart as the Shuttle's, the same values file as above
+    - repoURL: git@github.com:AtomiCloud/nitrite.infra.git
+      targetRevision: main
+      path: gitops/charts/reserver
+      helm:
+        releaseName: ets
+        valueFiles: [$values/gitops/nitrite-staging/values/ets.yaml]
+    - repoURL: git@github.com:AtomiCloud/nitrite.infra.git
+      targetRevision: main
+      ref: values
+    - repoURL: git@github.com:AtomiCloud/nitrite.infra.git
+      targetRevision: main
+      path: gitops/nitrite-staging/secrets/ets
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: nitrite-staging
+  # As tin: NO automated sync. The start values on STATE come first (RUNBOOK "ETS and night pods").
   syncPolicy:
     syncOptions: [CreateNamespace=false]
