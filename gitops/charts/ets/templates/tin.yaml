@@ -27,6 +27,9 @@
             # zinc's orders to give a ticket back. Never the Shuttle's queue: its tickets are not of this account
             - { name: ATOMI_ETS__RETURNS, value: BookingTerminationTrains }
             - { name: ATOMI_ETS__PAY, value: {{ $e.pay | quote }} }
+            {{- range $k, $v := $.Values.settings }}
+            - { name: {{ $k }}, value: {{ $v | quote }} }
+            {{- end }}
             {{- range $k := $p.login }}
             {{- include "ets.secret" (dict "env" (print "ATOMI_ETS__" $k) "secret" $e.secret "key" (print "ATOMI_ETS__" $k)) | nindent 12 }}
             {{- end }}

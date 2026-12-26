@@ -3,6 +3,7 @@
 enabled: false # false = 0 pods, also no play KTMB
 ktmbUrl: ""
 accounts: []
+settings: {} # ATOMI_* variables for every tin pod here and for the reserver: the four limits. All four are required
 ets:
   tag: "" # nitrite-tin: the play KTMB and every ets-* command. The play KTMB is there from 1.87.0 on
   pollerTag: "" # helium-poller, from v1.33.0 on

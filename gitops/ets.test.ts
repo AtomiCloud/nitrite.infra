@@ -115,6 +115,8 @@ test.skipIf(!helm)('each pod gets the login data it needs and no more; no passwo
     expect([k, [...new Set(Object.values(env(p[k])).filter((v: any) => v?.key).map((v: any) => v.name))].filter((n) => !['ets', 'tin'].includes(n as string))]).toEqual([k, []]);
     const c = p[k].spec.template.spec.containers[0];
     expect([k, c.envFrom, c.securityContext.readOnlyRootFilesystem, p[k].spec.template.spec.securityContext.runAsNonRoot]).toEqual([k, undefined, true, true]);
+    const names = c.env.map((e: any) => e.name);
+    expect([k, names.filter((n: string, i: number) => names.indexOf(n) !== i)]).toEqual([k, []]); // twice = the last one counts
     // an empty value here means a key Helm did not find (a key named `off` is `false` to it)
     for (const e of c.env) if (!e.valueFrom) expect([k, e.name, typeof e.value]).toEqual([k, e.name, 'string']);
   }
@@ -144,6 +146,8 @@ test.skipIf(!helm)('refused: the real KTMB, another account, another namespace, 
     ['ets', 'nitrite-staging only', [], 'nitrite'],
     ['ets', 'trainTypes', ['ets.trainTypes=shuttle']],
     ['ets', 'line', ['line=shuttle']],
+    ['ets', 'only the four limits', ['settings.ATOMI_ETS__KTMBURL=https://online-api.ktmb.com.my']],
+    ['ets', 'only the four limits', ['settings.ATOMI_KTMB__APP_URL=https://online-api.ktmb.com.my']], // the reserver reads the same file
     ['ets', '1.87.0', ['enabled=true', 'ets.tag=1.86.1']],
     ['ets', 'pollerTag', ['ets.pollerTag=v1.32.1']],
     ['reserver', 'onePod', ['accounts[1].loginKey=b', 'several.maxPods=2']],

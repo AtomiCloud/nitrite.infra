@@ -972,8 +972,9 @@ On, in this order:
    fares reader, which calls the REAL KTMB.
 5. Sync `nitrite-staging-ets`. The pods start in order: play KTMB, counter, enricher, then the others, the buyer last.
 
-The buyer stops at its limits, RM 150 a day, a week and in all, also with play money. To go on: `SET ets:buyer:spent 0` (that is
-only the sum in all) and `DEL ets:buyer:day:<day>` for each of the last 7 days, Malaysia's date, as `ets:buyer:day:2027-02-23`.
+The buyer stops at its limits, RM 150 a day, in 7 days and in all, also with play money (higher only with the play KTMB: four
+lines in `values/ets.yaml` and four in `values/zinc.yaml`, `gitops/ets-limits.test.ts` says when). To go on: `SET ets:buyer:spent 0` (that is
+only the sum in all) and `DEL ets:buyer:day:<day>` for today and the 6 days before, Malaysia's date, as `ets:buyer:day:2027-02-23`.
 Stop everything at once: `SET ets:ktmb:stop <why>` on STATE. The fares reader of the real KTMB obeys the same key: before you delete
 it, read who wrote it and why, for deleting frees that reader too. After a refusal the pods themselves write BOTH `ets:ktmb:stop`
 and `ets:buyer:stop`: read why, then delete both. Then restart the pods to go on. Pods to 0:
