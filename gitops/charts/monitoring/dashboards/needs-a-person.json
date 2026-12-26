@@ -836,7 +836,7 @@
    "id": 9,
    "type": "logs",
    "title": "Audit lines that could not be written",
-   "description": "The newest first. Each one is a line the audit page may not show: Outcome late = it waits in the table AuditTrailLate until it is moved by hand (docs/ops/audit-trail.md of zinc). Alarm audit-line-lost looks at the last 5 minutes.",
+   "description": "The newest first. The word in brackets says what happened: late = the act went on and the line waits in the table AuditTrailLate until it is moved by hand (docs/ops/audit-trail.md of zinc); lost = the act went on, the line is gone; act_fails = the act itself did not go through. Alarm audit-line-lost looks at the last 5 minutes.",
    "gridPos": {
     "x": 0,
     "y": 30,

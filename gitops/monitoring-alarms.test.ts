@@ -185,9 +185,12 @@ const REFUSED = 'KTMB refused the login';
 const UNCLEAR = 'Payment outcome uncertain, parking booking for reconciliation (seat NOT released)';
 const LOW = 'KTMB wallet is low: holding bookings (no Duplicate refunds) until it can pay again';
 const AUDIT = 'ALERT audit trail: a line could not be written';
+// the line as zinc writes it: the logger's first line, a line break, six blanks, the message (plain text, no fields)
+const AUDIT_REAL = 'fail: App.Modules.Audit.AuditTrailWriter[0]\n      ALERT audit trail: a line could not be written (act_fails): kind MadeUp, row 1, booking 2';
 const LOG_CASES: LogCase[] = [
   { name: '15 fires: one audit line that could not be written', alarm: 'audit-line-lost', service: 'zinc', lines: [[3, 'nitrite-staging', AUDIT]], fires: [{ namespace: 'nitrite-staging' }] },
   { name: '15 fires for each namespace on its own, any number of lines', alarm: 'audit-line-lost', service: 'zinc', lines: [[4, 'nitrite-staging', AUDIT], [1, 'nitrite-staging', AUDIT], [2, 'nitrite', AUDIT]], fires: [{ namespace: 'nitrite' }, { namespace: 'nitrite-staging' }] },
+  { name: '15 fires: the line in the real two-line form, and another "fail:" line of the same logger is quiet', alarm: 'audit-line-lost', service: 'zinc', lines: [[2, 'nitrite-staging', AUDIT_REAL], [1, 'nitrite-staging', 'fail: App.Modules.Audit.AuditTrailWriter[0]\n      something else went wrong']], fires: [{ namespace: 'nitrite-staging' }] },
   { name: '15: normal lines of zinc are quiet, and so is the same text from another service, or an older line than 5 minutes', alarm: 'audit-line-lost', service: 'zinc', lines: [[1, 'nitrite-staging', 'fail: App.Made.Up[0]'], [2, 'nitrite-staging', 'Booking purchased'], [7, 'nitrite-staging', AUDIT]], fires: [] },
   { name: '15: the same text written by tin is not zinc', alarm: 'audit-line-lost', service: 'tin', lines: [[1, 'nitrite-staging', AUDIT]], fires: [] },
   { name: '2b fires: one unclear payment', alarm: 'payment-unclear', lines: [[25, 'nitrite', UNCLEAR]], fires: [{ namespace: 'nitrite' }] },
