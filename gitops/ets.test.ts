@@ -58,18 +58,41 @@ test('the switch: the refund job covers the same train types first, else a custo
   expect(missing('ets,night', job('v1.32.1', 'ets'))).toEqual(['night']);
 });
 
+// Two lists of zinc say who may order. In only one of them = refused, or paid and never bought.
+const list = (patches: string, name: string) => (Bun.YAML.parse(patches) as any[]).map((p) => p.value).filter((v) => new RegExp(`^ATOMI_${name}__\\d+$`, 'i').test(v?.secretKey ?? ''))
+  .map((v) => ({ n: Number(v.secretKey.match(/\d+$/)[0]), from: JSON.stringify([v.sourceRef, v.remoteRef]) })).sort((a, b) => a.n - b.n);
+const sameBuyers = (patches: string) => { const [a, b] = [list(patches, 'Ets__Buying__UserIds'), list(patches, 'Booking__OtherTrainAccounts')]; return a.length > 0 && a.every((x, i) => x.n === i) && Bun.deepEquals(a, b); };
+test('who may order: both lists of zinc are the same, and no id stands in this repo', () => {
+  const zinc = yaml('gitops/nitrite-staging/secrets/zinc/kustomization.yaml').patches.find((p: any) => p.target.name === 'zinc').patch as string;
+  expect(sameBuyers(zinc)).toBe(true);
+  expect(sameBuyers(zinc.replace(/OtherTrainAccounts__1/, 'Other'))).toBe(false); // one is missing
+  expect(sameBuyers(zinc.replace(/(OtherTrainAccounts__1.*)STAFF_TEST/, '$1SOMEBODY'))).toBe(false); // another person
+  for (const f of ['gitops/nitrite-staging/values/zinc.yaml', 'gitops/nitrite/values/zinc.yaml']) expect(read(f)).not.toMatch(/OtherTrainAccounts|UserIds/i);
+});
+
+const maySell = (s: any, pods: any) => s.Booking?.OtherTrainTypes !== true || (s.Ets?.Enabled === true && s.Ets?.Buying?.Enabled === true && pods.enabled === true);
+test('zinc sells other trains only while they can be bought: buying on and the pods enabled; production never', () => {
+  const v = yaml('gitops/nitrite-staging/values/zinc.yaml');
+  for (const s of [v.appSettings, v.api.appSettings, v.migration.appSettings]) expect(maySell(s, values)).toBe(true);
+  expect(read('gitops/nitrite/values/zinc.yaml') + read('gitops/nitrite/secrets/zinc/externalsecret.yaml')).not.toMatch(/OtherTrain(Types|Accounts)/i);
+  const s = (sell: boolean, buy: boolean) => ({ Booking: { OtherTrainTypes: sell }, Ets: { Enabled: true, Buying: { Enabled: buy } } });
+  expect([maySell(s(true, true), { enabled: true }), maySell(s(false, false), { enabled: false })]).toEqual([true, true]);
+  expect([maySell(s(true, false), { enabled: true }), maySell(s(true, true), { enabled: false })]).toEqual([false, false]);
+});
+
 // read as the website reads it (parseFlag in nitrite.argon)
 const flag = (v: unknown) => ['1', 'true', 'yes', 'on'].includes(String(v ?? '').trim().toLowerCase());
-const websiteMay = (env: any, tag: string, pods: any) => !flag(env.ETS_ENGINE) || (pods.enabled === true && flag(env.ETS_ENABLED) && Bun.semver.order(tag.slice(1), '1.83.0') >= 0);
+const websiteMay = (env: any, tag: string, pods: any, sells = true) => !flag(env.ETS_ENGINE) || (pods.enabled === true && sells && flag(env.ETS_ENABLED) && Bun.semver.order(tag.slice(1), '1.83.0') >= 0);
 test('the website sends orders to these pods only while they are on; production never', () => {
   const [stg, prod] = ['gitops/nitrite-staging/values/argon.yaml', 'gitops/nitrite/values/argon.yaml'].map(yaml);
-  expect(websiteMay(stg.env, stg.image.tag, values)).toBe(true);
+  expect(websiteMay(stg.env, stg.image.tag, values, yaml('gitops/nitrite-staging/values/zinc.yaml').appSettings.Booking.OtherTrainTypes === true)).toBe(true);
   expect(prod.env.ETS_ENGINE).toBeUndefined(); // staging builds on this file
   const on = { ETS_ENABLED: 'true', ETS_ENGINE: 'true' };
   expect(websiteMay(on, 'v1.83.0', { enabled: true })).toBe(true);
   expect(websiteMay({ ETS_ENABLED: 'true' }, 'v1.82.0', { enabled: false })).toBe(true);
   expect(websiteMay(on, 'v1.83.0', { enabled: false })).toBe(false);
   expect(websiteMay(on, 'v1.82.0', { enabled: true })).toBe(false);
+  expect(websiteMay(on, 'v1.83.0', { enabled: true }, false)).toBe(false); // zinc would refuse every order
   expect(websiteMay({ ...on, ETS_ENGINE: 'yes' }, 'v1.83.0', { enabled: false })).toBe(false);
   expect(websiteMay({ ETS_ENGINE: ' TRUE ' }, 'v1.83.0', { enabled: true })).toBe(false); // no ETS pages at all
 });
