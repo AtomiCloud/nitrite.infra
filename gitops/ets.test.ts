@@ -22,7 +22,7 @@ const both = (...set: string[]) => ['ets', 'reserver'].flatMap((c) => {
 });
 const pods = (docs: any[]) => Object.fromEntries(docs.filter((d) => d.kind === 'Deployment').map((d) => [d.metadata.name, d]));
 const env = (d: any) => Object.fromEntries(d.spec.template.spec.containers[0].env.map((e: any) => [e.name, e.value ?? e.valueFrom.secretKeyRef]));
-const on = ['enabled=true', 'ets.tag=1.87.0'];
+const on = ['enabled=true']; // with the release and the train types of the file
 const NAMES = ['ets-buyer', 'ets-counter', 'ets-enricher', 'ets-poller', 'ets-recoverer', 'ets-reserver', 'ets-returner', 'play-ktmb'];
 
 test('on, the play KTMB only, and nothing of it in production', () => {
