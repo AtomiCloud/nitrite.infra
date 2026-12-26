@@ -15,7 +15,6 @@ env:
   LOGTO_API_RESOURCE: https://api.staging.snatcherseal.com
   # ETS (KTMB express trains), STAGING ONLY: the ETS pages of the website (prod: unset = no page). Together with zinc's Ets settings.
   ETS_ENABLED: "true"
-  # Old links to staff pages (bookings, users ...) go to the back office of this site; unset = off. Staging only until production has one.
   BACKOFFICE_SITE_URL: https://backoffice.staging.snatcherseal.com
 # Two pods, autoscaling, drain, sticky load balancer: from the base since the prod day (2026-12-25).
 ingress:
