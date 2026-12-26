@@ -1,4 +1,4 @@
-// The pods of the ETS and night trains with a play KTMB (gitops/charts/ets + gitops/charts/reserver), staging only and OFF.
+// The pods of the ETS and night trains with a play KTMB (gitops/charts/ets + gitops/charts/reserver), staging only.
 import { expect, test } from 'bun:test';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -22,11 +22,11 @@ const both = (...set: string[]) => ['ets', 'reserver'].flatMap((c) => {
 });
 const pods = (docs: any[]) => Object.fromEntries(docs.filter((d) => d.kind === 'Deployment').map((d) => [d.metadata.name, d]));
 const env = (d: any) => Object.fromEntries(d.spec.template.spec.containers[0].env.map((e: any) => [e.name, e.value ?? e.valueFrom.secretKeyRef]));
-const on = ['enabled=true', 'ets.tag=1.87.0'];
+const on = ['enabled=true']; // with the release and the train types of the file
 const NAMES = ['ets-buyer', 'ets-counter', 'ets-enricher', 'ets-poller', 'ets-recoverer', 'ets-reserver', 'ets-returner', 'play-ktmb'];
 
-test('off, the play KTMB only, and nothing of it in production', () => {
-  expect(values).toMatchObject({ enabled: false, ktmbUrl: PLAY, accounts: [{ loginKey: 'play', number: '1' }], line: 'ets' });
+test('on, the play KTMB only, and nothing of it in production', () => {
+  expect(values).toMatchObject({ enabled: true, ktmbUrl: PLAY, accounts: [{ loginKey: 'play', number: '1' }], line: 'ets' });
   for (const f of ['gitops/nitrite/values/ets.yaml', 'gitops/nitrite/secrets/ets']) expect(existsSync(join(root, f))).toBe(false);
   expect(read('gitops/clusters/raichu-emerald/nitrite.yaml')).not.toMatch(/charts\/ets|play-ktmb/);
 });
@@ -45,12 +45,29 @@ test('the switch: the refund job covers the same train types first, else a custo
   const helium = yaml('gitops/nitrite-staging/values/helium.yaml');
   const sorted = (t?: string) => (t ?? '').split(',').filter(Boolean).sort();
   const refunds = (h: any) => (h.refunder.enabled && Bun.semver.order(h.refunder.image.tag.slice(1), '1.31.0') >= 0 ? sorted(h.refunder.appSettings.zinc?.refundTrainTypes) : []);
-  if (values.enabled) expect(refunds(helium)).toEqual(sorted(values.ets.trainTypes));
+  // more is right (a type the pods stopped may still have an open order), fewer never; also while the pods are off
+  const missing = (pods: string, h: any) => sorted(pods).filter((t) => !refunds(h).includes(t));
+  expect(missing(values.ets.trainTypes, helium)).toEqual([]);
+  expect(yaml('gitops/nitrite/values/helium.yaml').refunder.appSettings?.zinc?.refundTrainTypes).toBeUndefined(); // production sells the Shuttle only
   // the rule itself, today
   const job = (tag: string, types?: string) => ({ refunder: { enabled: true, image: { tag }, appSettings: { zinc: { refundTrainTypes: types } } } });
   expect(refunds(job('v1.32.1', 'night,ets'))).toEqual(['ets', 'night']);
   expect(refunds(job('v1.29.0', 'ets,night'))).toEqual([]); // that release does not know the setting
   expect(refunds(job('v1.32.1'))).toEqual([]);
+  expect(missing('ets', job('v1.32.1', 'ets,night'))).toEqual([]);
+  expect(missing('ets,night', job('v1.32.1', 'ets'))).toEqual(['night']);
+});
+
+// Two lists of zinc say who may order. In only one of them = refused, or paid and never bought.
+const list = (patches: string, name: string) => (Bun.YAML.parse(patches) as any[]).map((p) => p.value).filter((v) => new RegExp(`^ATOMI_${name}__\\d+$`, 'i').test(v?.secretKey ?? ''))
+  .map((v) => ({ n: Number(v.secretKey.match(/\d+$/)[0]), from: JSON.stringify([v.sourceRef, v.remoteRef]) })).sort((a, b) => a.n - b.n);
+const sameBuyers = (patches: string) => { const [a, b] = [list(patches, 'Ets__Buying__UserIds'), list(patches, 'Booking__OtherTrainAccounts')]; return a.length > 0 && a.every((x, i) => x.n === i) && Bun.deepEquals(a, b); };
+test('who may order: both lists of zinc are the same, and no id stands in this repo', () => {
+  const zinc = yaml('gitops/nitrite-staging/secrets/zinc/kustomization.yaml').patches.find((p: any) => p.target.name === 'zinc').patch as string;
+  expect(sameBuyers(zinc)).toBe(true);
+  expect(sameBuyers(zinc.replace(/OtherTrainAccounts__1/, 'Other'))).toBe(false); // one is missing
+  expect(sameBuyers(zinc.replace(/(OtherTrainAccounts__1.*)STAFF_TEST/, '$1SOMEBODY'))).toBe(false); // another person
+  for (const f of ['gitops/nitrite-staging/values/zinc.yaml', 'gitops/nitrite/values/zinc.yaml']) expect(read(f)).not.toMatch(/OtherTrainAccounts|UserIds/i);
 });
 
 test('Secret: a key of its own, made-up login, nothing of the Shuttle but a number made from its key', () => {
@@ -65,7 +82,7 @@ test('Secret: a key of its own, made-up login, nothing of the Shuttle but a numb
 });
 
 test.skipIf(!helm)('off = 0 pods, no HPA; on = ONE pod of each, never two at once', () => {
-  const [o, n] = [both(), both(...on)];
+  const [o, n] = [both('enabled=false'), both()];
   for (const docs of [o, n]) expect(docs.filter((d) => d.kind === 'HorizontalPodAutoscaler')).toEqual([]);
   for (const [docs, count] of [[o, 0], [n, 1]] as const) {
     const p = pods(docs);
@@ -89,11 +106,11 @@ test.skipIf(!helm)('one address, one account, one key and one set of train types
   const key = { name: 'ets', key: 'ATOMI_ETS__KEY' };
   for (const k of NAMES.filter((x) => !['ets-poller', 'ets-reserver', 'play-ktmb'].includes(x))) {
     const e = env(p[k]);
-    expect([k, e.ATOMI_ETS__KTMBURL, e.ATOMI_ETS__ACCOUNT, e.ATOMI_ETS__TRAINTYPES, e.ATOMI_ETS__SIGN]).toEqual([k, PLAY, 'play', 'ets,night', 'ets line']);
+    expect([k, e.ATOMI_ETS__KTMBURL, e.ATOMI_ETS__ACCOUNT, e.ATOMI_ETS__TRAINTYPES, e.ATOMI_ETS__SIGN]).toEqual([k, PLAY, 'play', values.ets.trainTypes, 'ets line']);
     if (k !== 'ets-counter') expect(e.ATOMI_ETS__KEY).toEqual(key);
   }
   const w = env(p['ets-poller']);
-  expect([w.ATOMI_APP__SEARCHER__APP_URL, w.ATOMI_APP__SEARCHER__API_URL, w.ATOMI_APP__POLLER__ETS__ACCOUNT, w.ATOMI_APP__POLLER__ETS__TRAIN_TYPES, w.ATOMI_ZINC__REFUND_TRAIN_TYPES, w.ATOMI_APP__POLLER__ETS__SIGN]).toEqual([PLAY, PLAY, 'play', 'ets,night', 'ets,night', 'ets line']);
+  expect([w.ATOMI_APP__SEARCHER__APP_URL, w.ATOMI_APP__SEARCHER__API_URL, w.ATOMI_APP__POLLER__ETS__ACCOUNT, w.ATOMI_APP__POLLER__ETS__TRAIN_TYPES, w.ATOMI_ZINC__REFUND_TRAIN_TYPES, w.ATOMI_APP__POLLER__ETS__SIGN]).toEqual([PLAY, PLAY, 'play', values.ets.trainTypes, values.ets.trainTypes, 'ets line']);
   expect(w.ATOMI_APP__POLLER__ETS__KEY).toEqual(key);
   const r = env(p['ets-reserver']);
   expect([r.ATOMI_KTMB__APP_URL, JSON.parse(r.ATOMI_RESERVER__ACCOUNTS), r.ATOMI_RESERVER__MAX_PODS]).toEqual([PLAY, [{ loginKey: 'play', number: '1' }], '1']);
@@ -109,6 +126,11 @@ test.skipIf(!helm)('each pod gets the login data it needs and no more; no passwo
     'ets-recoverer': ['EMAIL', 'KEY'], 'ets-reserver': ['KEY'], 'ets-returner': ['EMAIL', 'KEY', 'PASSWORD'], 'play-ktmb': ['EMAIL', 'PASSWORD'],
   });
   expect(of('play-ktmb', 'tin')).toEqual(['ATOMI_CACHE__STATE__PASSWORD']);
+  const rules = (set: string[] = []) => pods(both(...on, ...set)) as any;
+  for (const [k, d] of Object.entries<any>(rules())) expect([k, env(d).ATOMI_PLAYKTMB__RULES]).toEqual([k, k === 'play-ktmb' ? '9442=now' : undefined]);
+  expect(env(rules(['ets.playRules='])['play-ktmb'])).not.toHaveProperty('ATOMI_PLAYKTMB__RULES');
+  // tin starts no command without these two; the play KTMB never signs in to zinc, so not the real ones
+  expect(env(p['play-ktmb'])).toMatchObject({ NITRITE_AUTH__CLIENT_ID: 'made-up', NITRITE_AUTH__CLIENT_SECRET: 'made-up' });
   for (const k of NAMES) {
     // no real account of KTMB, no login of the race: caches, zinc's sign-in and KTMB's public signature only
     for (const x of of(k, 'tin')) expect([k, x]).toEqual([k, expect.stringMatching(/^(ATOMI_CACHE__(MAIN|STATE|LIVE|STREAM)__PASSWORD|NITRITE_AUTH__\w+|ATOMI_KTMB__REQUESTSIGNATURE)$/)]);
@@ -149,6 +171,9 @@ test.skipIf(!helm)('refused: the real KTMB, another account, another namespace, 
     ['ets', 'only the four limits', ['settings.ATOMI_ETS__KTMBURL=https://online-api.ktmb.com.my']],
     ['ets', 'only the four limits', ['settings.ATOMI_KTMB__APP_URL=https://online-api.ktmb.com.my']], // the reserver reads the same file
     ['ets', '1.87.0', ['enabled=true', 'ets.tag=1.86.1']],
+    ['ets', 'night needs', ['enabled=true', 'ets.tag=1.87.0', 'ets.trainTypes=ets\\,night']],
+    ['ets', 'night needs', ['enabled=true', 'ets.tag=1.87.0', 'ets.trainTypes=night']],
+    ['ets', 'night needs', ['enabled=true', 'ets.tag=1.87.1', 'ets.trainTypes=ets\\,night']],
     ['ets', 'pollerTag', ['ets.pollerTag=v1.32.1']],
     ['reserver', 'onePod', ['accounts[1].loginKey=b', 'several.maxPods=2']],
   ];
@@ -156,6 +181,11 @@ test.skipIf(!helm)('refused: the real KTMB, another account, another namespace, 
     const r = render(chart, set, ns);
     expect([why, set, r.ok, r.err.includes(why)]).toEqual([why, set, false, true]);
   }
+});
+
+test.skipIf(!helm)('night: with a release whose play KTMB names the coach', () => {
+  const p = pods(both('enabled=true', 'ets.tag=1.88.0', 'ets.trainTypes=ets\\,night'));
+  expect(env(p['ets-buyer']).ATOMI_ETS__TRAINTYPES).toBe('ets,night');
 });
 
 test.skipIf(!helm)('network: the play KTMB talks to STATE only and hears only this line; poller and reserver have no way out', () => {

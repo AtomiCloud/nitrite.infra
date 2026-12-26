@@ -33,7 +33,12 @@ scheduler:
 refunder:
   enabled: true
   image: *image
-  appSettings: *appSettings
+  appSettings:
+    <<: *appSettings
+    # Beside the Shuttle: a customer of these trains who gets no seat has the money back after departure. ON before the first
+    # order, OFF only when no order is open any more (RUNBOOK "ETS and night pods"). Needs helium v1.31.0 or newer, and a zinc
+    # whose refund list knows `trainType`: an older one ignores the word and gives the Shuttle's list again.
+    zinc: { refundTrainTypes: "ets,night" }
 
 reverter:
   image: *image
