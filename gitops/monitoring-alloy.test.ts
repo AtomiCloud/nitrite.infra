@@ -19,6 +19,18 @@ const run = Boolean(process.env.RENDER_DIR && existsSync(rendered)) && docker('v
 if (!run && process.env.CI && process.env.RENDER_DIR) throw new Error('monitoring-alloy: CI must run this test (needs docker)');
 if (!run) console.warn('monitoring-alloy: skipped (needs RENDER_DIR and docker)');
 
+// The echo prints every line with the clock of Alloy's own logger (ts=...) and the entry's time (entry_timestamp=...), with 9 digits after the second:
+// a short secret (a card of 15 digits has 6 in its middle part) can be one of them by chance. Those two fields are NOT the stored text and are cut off
+// BEFORE a secret is looked for; the message text (entry="...") stays complete, so a number that is really inside a message is still found.
+const ISO = String.raw`\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})`;
+export const withoutClock = (text: string): string =>
+  text
+    .split('\n')
+    .map((l) => l.replace(new RegExp(`^ts=${ISO} `), '').replace(new RegExp(`(entry="(?:\\\\.|[^"\\\\])*") entry_timestamp=${ISO}`), (_m, entry: string) => entry))
+    .join('\n');
+/** The first line of the echo that holds `secret` in its text (all values in these tests are made up), or 'none': a red test then SHOWS the line. */
+export const leakIn = (stored: string, secret: string): string => withoutClock(stored).split('\n').find((l) => l.includes(secret)) ?? 'none';
+
 // ------------------------------------------------------------------ 1. private data. `secret` must be gone, `keep` must stay
 const PRIVATE = [
   { kind: 'field email (tin, KTMB login)', line: '{"level":"info","poolKey":"ktmb:pool","email":"robot-login","message":"Logging in new account mark01"}', secret: 'robot-login', keep: 'mark01' },
@@ -301,11 +313,30 @@ afterAll(() => {
   rmSync(dir, { recursive: true, force: true });
 });
 
+describe('the echo check ignores the clock fields, and only those', () => {
+  const clock = 'ts=2026-12-26T01:02:03.822463123Z level=info msg="" component_path=/ component_id=loki.echo.out receiver=x ';
+  test('a timestamp that holds the digits of a secret is NOT a leak', () => {
+    const line = `${clock}entry="case07 card ok" entry_timestamp=2026-12-26T01:02:03.822463Z labels="{a=\\"b\\"}" structured_metadata="{}"`;
+    expect(line).toContain('822463');
+    expect(leakIn(line, '822463')).toBe('none');
+  });
+  test('the same digits inside the message ARE a leak, and the line is shown', () => {
+    const line = `${clock}entry="case07 card 3782 822463 10005" entry_timestamp=2026-12-26T01:02:03.100000Z labels="{a=\\"b\\"}"`;
+    expect(leakIn(line, '822463')).toContain('case07 card 3782 822463 10005');
+    expect(leakIn(line, '822463')).not.toBe('none');
+  });
+  test('a message that itself looks like a clock field stays complete', () => {
+    const line = `${clock}entry="said entry_timestamp=2026-12-26T01:02:03Z and SECRETX" entry_timestamp=2026-12-26T01:02:03Z`;
+    expect(leakIn(line, 'SECRETX')).not.toBe('none');
+    expect(leakIn(line, 'said entry_timestamp=2026-12-26T01:02:03Z')).not.toBe('none');
+  });
+});
+
 describe.skipIf(!run)('real Alloy, rendered rules', () => {
   for (const c of PRIVATE) {
     test(`stored without: ${c.kind}`, () => {
       expect(stored).toContain(c.keep);
-      expect(stored).not.toContain(c.secret);
+      expect(leakIn(stored, c.secret)).toBe('none');
     });
   }
 
@@ -319,7 +350,7 @@ describe.skipIf(!run)('real Alloy, rendered rules', () => {
       const line = entries.find((e) => e.includes(word))!;
       expect(() => JSON.parse(line)).not.toThrow();
     }
-    expect(stored).not.toContain('NO1');
+    expect(leakIn(stored, 'NO1')).toBe('none');
   });
 
   test('zinc writes one message in several lines: one entry, with its reason and its level, and every line is cleaned', () => {
