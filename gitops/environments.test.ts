@@ -428,7 +428,7 @@ describe('Rust pollee: only on staging, with a fuse', () => {
   });
 });
 
-describe('KTMB: one session per account (owner 2026-12-16: prod is the test bed until launch)', () => {
+describe('KTMB: one session per account', () => {
   const base = Bun.YAML.parse(read('gitops/nitrite/values/tin.yaml')) as any;
   const stg = Bun.YAML.parse(read('gitops/nitrite-staging/values/tin.yaml')) as any;
   const LOGIN_MODULES = ['enricher', 'loginer', 'poller', 'reserver'];
@@ -457,8 +457,27 @@ describe('KTMB: one session per account (owner 2026-12-16: prod is the test bed 
     expect(stg.reserver.appSettings.pool?.key ?? 'default').toBe('default');
   });
 
-  test('never both envs on the current account: staging stays OFF until ktmb_prod.* is sealed', () => {
-    if (!prodSealed) expect(stg.ktmbLoginReplicas).toBe(0);
+  test('nobody logs in at KTMB by itself: both envs stay at 0 until ktmb_prod.* is sealed (owner, 25 Dec 2026)', () => {
+    if (!prodSealed) expect({ prod: base.ktmbLoginReplicas, staging: stg.ktmbLoginReplicas }).toEqual({ prod: 0, staging: 0 });
+  });
+
+  // Every program of tin is on one of two lists. A new one in a chart fails here until somebody has read whether it can sign in.
+  const NO_KTMB = ['cdc', 'withdrawer'];
+  const NO_PROGRAM = ['serviceTree', 'tags', 'bromine', 'livecache'];
+  const CAN_SIGN_IN = ['enricher', 'loginer', 'poller', 'reserver', 'terminator', 'recoverer', 'spawner', 'ktmbcostbackfill', 'buyer'];
+  test('prod: every program of tin that can sign in at KTMB is off or has 0 pods, and all of them are counted', () => {
+    if (prodSealed) return;
+    const charts = readdirSync(join(root, 'gitops/charts/nitrite-tin')).filter((d) => /^\d/.test(d));
+    expect(charts.length).toBeGreaterThan(0);
+    const parts = new Set(Object.keys(base).filter((k) => base[k] && typeof base[k] === 'object' && Array.isArray(base[k].command)));
+    for (const c of charts) {
+      const v = Bun.YAML.parse(read(`gitops/charts/nitrite-tin/${c}/values.yaml`)) as any;
+      for (const k of Object.keys(v)) if (v[k] && typeof v[k] === 'object' && !NO_PROGRAM.includes(k)) parts.add(k);
+    }
+    for (const p of parts) expect([...NO_KTMB, ...CAN_SIGN_IN]).toContain(p);
+    const runs = CAN_SIGN_IN.filter((m) => !(base[m]?.enabled === false || base[m]?.replicaCount === 0));
+    expect(runs).toEqual([]);
+    expect(CAN_SIGN_IN.filter((m) => base[m] === undefined)).toEqual([]);
   });
 
   test('the tin Secret turns "__UNSET__" into NO login (exactly [] and an empty enricher)', () => {

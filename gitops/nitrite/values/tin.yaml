@@ -7,10 +7,11 @@
 # account (fy secret SNATCHERSEAL_KTMB_*), never the BunnyBooker one.
 #
 #   ON   cdc        reads zinc booking counts, no KTMB
-#   ON   poller     starts helium pollee Jobs = real KTMB availability READS
-#   ON   enricher   logs in, reads KTMB trip/station metadata (feeds the reserver)
-#   ON   loginer    keeps the robot account's KTMB session fresh
-#   ON   reserver   real KTMB seat HOLDS (allowed). Holds expire on KTMB's side
+#   0 PODS (ktmbLoginReplicas below, owner's order of 25 Dec 2026; nothing in prod calls KTMB by itself):
+#        poller     starts helium pollee Jobs = real KTMB availability READS
+#        enricher   logs in, reads KTMB trip/station metadata (feeds the reserver)
+#        loginer    keeps the robot account's KTMB session fresh
+#        reserver   real KTMB seat HOLDS. Holds expire on KTMB's side
 #                   because nothing buys them; the Reserver queue just drains/ages.
 #   OFF  buyer      THE FINAL BUY (BookStart->Pay->Complete). OFF until the owner flips it.
 #                   Two fences: buyer.enabled (no pod) AND appSettings.buyer.payEnabled
@@ -125,11 +126,12 @@ common: &common
     limits: { cpu: 250m, memory: 256Mi }
 
 # KTMB-LOGIN SWITCH: replicas of every module that logs in to KTMB or needs a
-# pool token (enricher, loginer, poller, reserver). PROD = 1: until launch prod
-# is the test bed on ktmb.* (the current account). KTMB allows ONE session per
-# account, so STAGING has its own switch at 0 until the launch swap
-# (gitops/nitrite-staging/values/tin.yaml; RUNBOOK "Launch swap").
-ktmbLoginReplicas: &ktmbLogin 1
+# pool token (enricher, loginer, poller, reserver). PROD = 0 since 25 Dec 2026, like
+# STAGING (its own switch: gitops/nitrite-staging/values/tin.yaml). KTMB allows ONE session
+# per account, and a new login may end the only good one: a Sync of nitrite-tin must never
+# start a login. The other programs that can sign in (terminator, recoverer, spawner,
+# ktmbcostbackfill, buyer) are off below. RUNBOOK "Launch swap" says when this becomes 1.
+ktmbLoginReplicas: &ktmbLogin 0
 
 # ---------------- ON ----------------
 cdc:

@@ -355,8 +355,8 @@ The Airwallex demo keys still come from SOPS: `import.ts airwallex` → `scripts
 ```bash
 # In the Argo CD UI: nitrite-tin -> App Diff. Confirm in the diff:
 #   - Deployments: tin-cdc, tin-poller, tin-enricher, tin-loginer; StatefulSet tin-reserver
-#     (STAGING until launch: loginer/enricher/poller/reserver at replicas 0, only tin-cdc:
-#     ktmbLoginReplicas, "Environments")
+#     (BOTH environments until launch: loginer/enricher/poller/reserver at replicas 0, only tin-cdc
+#     runs: ktmbLoginReplicas, "Environments")
 #   - NO tin-buyer, tin-terminator, tin-recoverer, tin-withdrawer
 #   - ConfigMap tin-*-config: buyer.payEnabled: false
 # then press Sync.
@@ -471,7 +471,7 @@ there, then prod.**
 | Ticket bucket | `…-raichu-store` | `…-raichu-staging-store` |
 | Backup bucket | `…-raichu-backup` | `…-raichu-staging-backup` (own, so a staging role never reaches prod's backups) |
 | Airwallex | sandbox (DEMO) until launch, then live (launch PR, `airwallex.live_*`, owner only). The webhook stays on prod's `api.` host | the same sandbox keys, permanently |
-| KTMB login (ONE session per account: never shared) | until launch: `ktmb.*` (the current account; prod is the test bed). At launch: `ktmb_prod.*` | OFF until launch (`ktmbLoginReplicas: 0`); after the launch swap: `ktmb.*` |
+| KTMB login (ONE session per account: never shared) | OFF until launch (`ktmbLoginReplicas: 0` since 25 Dec 2026). At launch: `ktmb_prod.*` and 1 | OFF until launch (`ktmbLoginReplicas: 0`); after the launch swap: `ktmb.*` |
 | tin | manual sync, buyer + pay OFF | manual sync, buyer + pay OFF |
 
 **Promotion.** Files under `gitops/nitrite/**` are the base of BOTH envs, so a change there
@@ -505,10 +505,10 @@ Until launch its KTMB-login modules (loginer, enricher, poller, reserver) are OF
 account: a second login is rejected ("Not allow multiple login") while the first session is
 live. Scaling a pod to 0 does NOT log it out; only an explicit logout frees the account.
 
-**Until launch (owner, 2026-12-16): PROD is the test bed.**
-- Prod: Airwallex sandbox + `ktmb.*` (the CURRENT robot account). `ktmb_prod.*` is not sealed,
-  so terraform falls back to `ktmb.*` (output `prod_ktmb_account` = `ktmb (the current account…)`).
-  Prod's switch `ktmbLoginReplicas: 1` (`gitops/nitrite/values/tin.yaml`).
+**Until launch: NEITHER environment logs in to KTMB by itself.**
+- Prod: Airwallex sandbox, KTMB-login modules OFF (`ktmbLoginReplicas: 0` in `gitops/nitrite/values/tin.yaml`, since 25 Dec 2026;
+  `tin-cdc` stays). `ktmb_prod.*` is not sealed, so its SSM login is still `ktmb.*` (output `prod_ktmb_account` =
+  `ktmb (the current account…)`): never switch prod on before step 1 of the launch swap. KTMB refused that login since 23 Dec.
 - Staging: its KTMB-login modules are OFF (`ktmbLoginReplicas: 0` in
   `gitops/nitrite-staging/values/tin.yaml`; `tin-cdc` stays). Its SSM login is `ktmb.*`, unused.
 - Airwallex: both envs use the same sandbox keys; the webhook stays on prod's `api.` host.
@@ -544,14 +544,10 @@ the Rust poller replaces them); without it all Jobs send the same metric series.
    `["tin/KTMB_PASSWORD"]` change in place; output `prod_ktmb_account` =
    `ktmb_prod (prod's own account)`. The plan FAILS on a half pair, or if `ktmb_prod.email`
    equals `ktmb.email`. Apply, then commit `secrets/`.
-3. `scripts/refresh-secrets tin` (prod), then restart the prod loginer (tin is never auto-rolled):
-   `scripts/ss kubectl -n nitrite rollout restart deploy/tin-loginer`. Its reconcile logs in
-   with the new account and LOGS OUT the old one.
-4. Confirm: `scripts/ss kubectl -n nitrite logs deploy/tin-loginer | grep 'Logged out of KTMB session'`.
-   A not-Ready loginer meanwhile is expected: after a failed logout it keeps the token and
-   retries until KTMB answers. Do not restart or scale it while it retries.
-   Then restart the prod enricher so it logs in with the new account:
-   `scripts/ss kubectl -n nitrite rollout restart deploy/tin-enricher`.
+3. `scripts/refresh-secrets tin` (prod). Then a PR: `ktmbLoginReplicas: 1` in `gitops/nitrite/values/tin.yaml` (CI allows 1 only once
+   `ktmb_prod.*` is sealed). Merge, then Sync `nitrite-tin` by hand (step 7 checks): the loginer starts and logs in with the NEW account.
+4. Confirm: `scripts/ss kubectl -n nitrite logs deploy/tin-loginer | grep 'Pool reconcile complete'` says `"added":1`, and no
+   `Login rejected`. Refused = stop, do not try again and again.
 5. PR: `ktmbLoginReplicas: 1` in `gitops/nitrite-staging/values/tin.yaml` (CI allows 1 only once
    `ktmb_prod.*` is in `secrets/secrets.sops.yaml`). Merge.
 6. Sync `nitrite-staging-tin` by hand (step 7 checks). Staging now logs in with `ktmb.*`.
