@@ -98,6 +98,8 @@ appSettings: &settings
     Enabled: true
     Source: ktmb
     AllowServing: true
+    # The price of the booking engine: highest stored fare of the band plus our fee. It also closes the old order form (409).
+    PriceByBand: true
     Buying: { Enabled: true, MaxFare: 140, MaxPerDay: 150, MaxTotal: 150 }
 
 api:

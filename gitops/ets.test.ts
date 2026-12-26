@@ -58,6 +58,18 @@ test('the switch: the refund job covers the same train types first, else a custo
   expect(missing('ets,night', job('v1.32.1', 'ets'))).toEqual(['night']);
 });
 
+// Two lists of zinc say who may order. In only one of them = refused, or paid and never bought.
+const list = (patches: string, name: string) => (Bun.YAML.parse(patches) as any[]).map((p) => p.value).filter((v) => new RegExp(`^ATOMI_${name}__\\d+$`, 'i').test(v?.secretKey ?? ''))
+  .map((v) => ({ n: Number(v.secretKey.match(/\d+$/)[0]), from: JSON.stringify([v.sourceRef, v.remoteRef]) })).sort((a, b) => a.n - b.n);
+const sameBuyers = (patches: string) => { const [a, b] = [list(patches, 'Ets__Buying__UserIds'), list(patches, 'Booking__OtherTrainAccounts')]; return a.length > 0 && a.every((x, i) => x.n === i) && Bun.deepEquals(a, b); };
+test('who may order: both lists of zinc are the same, and no id stands in this repo', () => {
+  const zinc = yaml('gitops/nitrite-staging/secrets/zinc/kustomization.yaml').patches.find((p: any) => p.target.name === 'zinc').patch as string;
+  expect(sameBuyers(zinc)).toBe(true);
+  expect(sameBuyers(zinc.replace(/OtherTrainAccounts__1/, 'Other'))).toBe(false); // one is missing
+  expect(sameBuyers(zinc.replace(/(OtherTrainAccounts__1.*)STAFF_TEST/, '$1SOMEBODY'))).toBe(false); // another person
+  for (const f of ['gitops/nitrite-staging/values/zinc.yaml', 'gitops/nitrite/values/zinc.yaml']) expect(read(f)).not.toMatch(/OtherTrainAccounts|UserIds/i);
+});
+
 test('Secret: a key of its own, made-up login, nothing of the Shuttle but a number made from its key', () => {
   const es = yaml('gitops/nitrite-staging/secrets/ets/externalsecret.yaml');
   expect(es.spec.secretStoreRef.name).toBe('aws-ssm-staging');
