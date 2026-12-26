@@ -972,6 +972,8 @@ On, in this order:
    `DEL ets:buyer:stop` after a look at why it is there. **Leave `ets:reader:stop` alone**: no pod here reads it, it holds back the
    fares reader, which calls the REAL KTMB.
 5. Sync `nitrite-staging-ets`. The pods start in order: play KTMB, counter, enricher, then the others, the buyer last.
+6. When all eight run: the pull request with zinc's `Booking.OtherTrainTypes: true` (zinc rolls out). Then zinc's staff page: limits, routes,
+   and the kinds of `ets.trainTypes` last. After the first such order zinc must not go back to a release without the booking engine.
 
 The buyer stops at its limits, RM 200 a ticket, 300 a day, 500 in 7 days and in all, also with play money (so high only with the
 play KTMB; else 140 / 150 / 150 / 150: four lines in `values/ets.yaml` and four in `values/zinc.yaml`, `gitops/ets-limits.test.ts` says when). To go on: `SET ets:buyer:spent 0` (that is
